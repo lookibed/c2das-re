@@ -127,9 +127,9 @@ def test_specifier_combinations(t : T?) {
         }
     }
     t |> run("a typedef name after a type specifier is no type specifier") @(t : T?) {
-        t |> equal(parsed("(long T)x"), "error: t.c:1:7: expected ')', got 'T'")
-        t |> equal(parsed("(typeof(x) T)x"), "error: t.c:1:12: expected ')', got 'T'")
-        t |> equal(parsed("(int static)x"), "error: t.c:1:6: expected ')', got 'static'")
+        t |> equal(parsed("(long T)x"), "error: t.c:1:7: expected ')'")
+        t |> equal(parsed("(typeof(x) T)x"), "error: t.c:1:12: expected ')'")
+        t |> equal(parsed("(int static)x"), "error: t.c:1:6: type name does not allow storage class to be specified")
     }
     t |> run("no type specifier at all: C99 has no implicit int") @(t : T?) {
         t |> equal(parsed("(const)x"), "error: t.c:1:7: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
@@ -144,7 +144,7 @@ def test_specifier_combinations(t : T?) {
         t |> equal(parsed("__builtin_va_arg(ap, const *)"), "error: t.c:1:28: expected a type")
         t |> equal(parsed("__builtin_offsetof(const, a)"), "error: t.c:1:25: expected a type")
         t |> equal(parsed("__builtin_types_compatible_p(int, const [2])"), "error: t.c:1:41: expected a type")
-        t |> equal(parsed("(const x)1"), "error: t.c:1:8: expected ')', got 'x'")
+        t |> equal(parsed("(const x)1"), "error: t.c:1:8: expected ')'")
         t |> equal(parsed("(void (*)(register x))f"), "error: t.c:1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
     }
 }
@@ -186,7 +186,7 @@ def test_ambiguities(t : T?) {
         t |> equal(parsed("(x)\{0\}"), "error: t.c:1:4: expected end of input, got '\{'")
     }
     t |> run("a typedef name after a type specifier is no type: `(long T)` leaves `T` unread") @(t : T?) {
-        t |> equal(parsed("(long T)x"), "error: t.c:1:7: expected ')', got 'T'")
+        t |> equal(parsed("(long T)x"), "error: t.c:1:7: expected ')'")
         t |> equal(parsed("(const T)x"), "(cast (type_name [(spec const) (typedef_name T)] -) (ident x))")
     }
     t |> run("an ordinary identifier in an inner scope shadows the typedef name until the scope closes") @(t : T?) {
@@ -344,8 +344,8 @@ def test_refusals(t : T?) {
 def test_malformed(t : T?) {
     let cases = fixed_array(
         ("", "t.c:1:1: expected an expression, got end of input"),
-        ("(a", "t.c:1:3: expected ')', got end of input"),
-        ("((a", "t.c:1:4: expected ')', got end of input"),
+        ("(a", "t.c:1:3: expected ')'"),
+        ("((a", "t.c:1:4: expected ')'"),
         ("a)", "t.c:1:2: expected end of input, got ')'"),
         ("f(g(", "t.c:1:5: expected an expression, got end of input"),
         ("f(a, ", "t.c:1:5: expected an expression, got end of input"),
@@ -358,7 +358,7 @@ def test_malformed(t : T?) {
         ("(T)\{1, ", "t.c:1:7: expected an expression, got end of input"),
         ("(T)\{.x", "t.c:1:7: expected '=', got end of input"),
         ("(T)\{[1 = 2\}", "t.c:1:8: expected ']', got '='"),
-        ("sizeof(int", "t.c:1:11: expected ')', got end of input"),
+        ("sizeof(int", "t.c:1:11: expected ')'"),
         ("sizeof(T)\{", "t.c:1:11: expected an expression, got end of input"),
         ("(int [3)x", "t.c:1:8: expected ']', got ')'"),
         ("(int (*)(int,))f", "t.c:1:14: expected a parameter declaration, got ')'"),
@@ -366,7 +366,7 @@ def test_malformed(t : T?) {
         ("s.", "t.c:1:3: expected a member name, got end of input"),
         ("p->1", "t.c:1:4: expected a member name, got '1'"),
         ("__builtin_offsetof(T, )", "t.c:1:23: expected a member name, got ')'"),
-        ("__builtin_offsetof(T, a+)", "t.c:1:24: expected ')', got '+'"),
+        ("__builtin_offsetof(T, a+)", "t.c:1:24: expected ')'"),
         ("__builtin_va_arg(ap)", "t.c:1:20: expected ',', got ')'"),
         ("__builtin_va_arg(ap, 1)", "t.c:1:22: expected a type name, got '1'"),
         ("(T)\{. = 2\}", "t.c:1:7: expected a member name, got '='"),
@@ -392,10 +392,10 @@ def test_malformed(t : T?) {
         ("__builtin_offsetof(T, a[1 ... 2])", "t.c:1:27: expected ']', got '...'"),
         ("(T)\{1", "t.c:1:6: expected '\}', got end of input"),
         ("__builtin_types_compatible_p(int T)", "t.c:1:34: expected ',', got 'T'"),
-        ("__builtin_types_compatible_p(int, int", "t.c:1:38: expected ')', got end of input"),
+        ("__builtin_types_compatible_p(int, int", "t.c:1:38: expected ')'"),
         ("__builtin_offsetof(T a)", "t.c:1:22: expected ',', got 'a'"),
-        ("(void (*)(int (*, int))f", "t.c:1:17: expected ')', got ','"),
-        ("(int (*)(int, ...[2]))f", "t.c:1:18: expected ')', got '['"))
+        ("(void (*)(int (*, int))f", "t.c:1:17: expected ')'"),
+        ("(int (*)(int, ...[2]))f", "t.c:1:18: expected ')'"))
     for (c in cases) {
         t |> equal(parsed(c._0), "error: {c._1}", c._0)
     }

@@ -217,7 +217,7 @@ def test_malformed(t : T?) {
     let cases = fixed_array(
         ("\{ x; ", "t.c:1:5: expected '\}', got end of input"),
         ("if x) ;", "t.c:1:4: expected '(', got 'x'"),
-        ("if (x ;", "t.c:1:7: expected ')', got ';'"),
+        ("if (x ;", "t.c:1:7: expected ')'"),
         ("if (x) int y;", "t.c:1:8: expected an expression, got 'int'"),
         ("while (x) ", "t.c:1:10: expected an expression, got end of input"),
         ("switch x;", "t.c:1:8: expected '(', got 'x'"),
@@ -244,14 +244,14 @@ def test_malformed(t : T?) {
         ("asm(\"\" : [1] \"r\"(x));", "t.c:1:11: expected an asm operand name, got '1'"),
         ("asm(\"\" : [o \"r\"(x));", "t.c:1:13: expected ']', got '\"r\"'"),
         ("asm(\"\" : \"=r\" x);", "t.c:1:15: expected '(', got 'x'"),
-        ("asm(\"\" : \"=r\"(x);", "t.c:1:17: expected ')', got ';'"),
+        ("asm(\"\" : \"=r\"(x);", "t.c:1:17: expected ')'"),
         ("if (1) l: int x;", "t.c:1:11: expected an expression, got 'int'"),
         ("switch (1) case 1: int x;", "t.c:1:20: expected an expression, got 'int'"),
         ("while (1) l: int x;", "t.c:1:14: expected an expression, got 'int'"),
-        ("asm(\"\" : \"r\"(x) : : : );", "t.c:1:21: expected ')', got ':'"),
-        ("asm(\"\" : \"r\"(x", "t.c:1:15: expected ')', got end of input"),
-        ("asm(\"\" : \"=r\"(x) : \"r\"(x) :", "t.c:1:28: expected ')', got end of input"),
-        ("asm(\"\" : : :", "t.c:1:13: expected ')', got end of input"),
+        ("asm(\"\" : \"r\"(x) : : : );", "t.c:1:21: expected ')'"),
+        ("asm(\"\" : \"r\"(x", "t.c:1:15: expected ')'"),
+        ("asm(\"\" : \"=r\"(x) : \"r\"(x) :", "t.c:1:28: expected ')'"),
+        ("asm(\"\" : : :", "t.c:1:13: expected ')'"),
         ("asm(\"\" :", "t.c:1:9: expected a string literal, got end of input"),
         ("asm(\"nop\")", "t.c:1:11: expected ';' after asm statement"))
     for (c in cases) {
@@ -333,12 +333,12 @@ def test_whole_unit(t : T?) {
 
 [test(description = "the audit's arms: each required parenthesis is located when missing; an `else if` chain closes every scope it opened; the lookahead past several `__extension__` and attribute groups reaches a declaration, and an unclosed attribute ends at the input's end; an asm statement with outputs alone keeps them; a `_Static_assert` as a `for` declaration; 256 nested `if`s with null bodies are exactly the bound")]
 def test_audit_arms(t : T?) {
-    t |> equal(stmt("x = (\{ 1; \};"), "error: t.c:1:12: expected ')', got ';'")
-    t |> equal(stmt("while (1 ;"), "error: t.c:1:10: expected ')', got ';'")
+    t |> equal(stmt("x = (\{ 1; \};"), "error: t.c:1:12: expected ')'")
+    t |> equal(stmt("while (1 ;"), "error: t.c:1:10: expected ')'")
     t |> equal(stmt("do ; while 1);"), "error: t.c:1:12: expected '(', got '1'")
-    t |> equal(stmt("do ; while (1;"), "error: t.c:1:14: expected ')', got ';'")
+    t |> equal(stmt("do ; while (1;"), "error: t.c:1:14: expected ')'")
     t |> equal(stmt("for ;;) ;"), "error: t.c:1:5: expected '(', got ';'")
-    t |> equal(stmt("for (;;i ;"), "error: t.c:1:10: expected ')', got ';'")
+    t |> equal(stmt("for (;;i ;"), "error: t.c:1:10: expected ')'")
     t |> equal(stmt("\{ if (sizeof(enum \{ T \})) ; else if (1) ; T x; \}"),
                "(compound [(if (sizeof_type (type_name [(enum - 1 [(enumerator T -)])] -)) (null) (if (int 1) (null) -)) (decl 0 [(typedef_name T)] [(init_decl (d_name x) - -)])])")
     t |> equal(stmt("\{ __extension__ __extension__ int x; \}"), "(compound [(decl 1 [(spec int)] [(init_decl (d_name x) - -)])])")

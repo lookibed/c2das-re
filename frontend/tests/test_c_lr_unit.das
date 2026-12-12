@@ -320,10 +320,11 @@ def private text_unit(text : string; lr : bool) : string {
 // declaration's refused specifier words in clang's order (S26-k), `__extension__` ending an old-style declaration list
 // where clang wants the body (S27-x) and an asm label or `=` after an old-style declarator, which clang refuses
 // after the name's checks without reading it (S27-a), a missing `;` after each construct clang names, in each place it
-// stands (S29-s), a token after a file-scope function declarator where clang wants the body (S29-f) and a `case` or `default`
-// label's missing `:` (S29-l); the third
-// field both parsers' error, "" for a unit both take with equal trees: a missing `;` or label `:` in clang's text at
-// clang's place, other missing tokens in the repo's `expected <what>, got <token>` convention
+// stands (S29-s), a token after a file-scope function declarator where clang wants the body (S29-f), a `case` or `default`
+// label's missing `:` (S29-l), a missing `)` (S29-p) and a storage class or function specifier after a type name's
+// specifiers (S29-n); the third
+// field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:` or `)` in clang's text
+// at clang's place, other missing tokens in the repo's `expected <what>, got <token>` convention
 let private CLANG_UNIT_ROWS = fixed_array(
     ("_Alignas(", "B2n-1 1:10: expected expression", "error: t.c:1:10: expected an expression, got end of input"),
     ("_Alignas((", "B2n-2 1:11: expected expression", "error: t.c:1:11: expected an expression, got end of input"),
@@ -527,7 +528,38 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("void f(int a) \{ switch (a) \{ case 1 ) ; \} \}\n", "S29-l18 1:36: expected ':' after 'case'", "error: t.c:1:36: expected ':' after 'case'"),
     ("void f(int a) \{ switch (a) \{ case 1 ; \} \}\n", "S29-l19 1:37: expected ':' after 'case'", "error: t.c:1:37: expected ':' after 'case'"),
     ("void f(int a) \{ switch (a) \{ default ; \} \}\n", "S29-l20 1:38: expected ':' after 'default'", "error: t.c:1:38: expected ':' after 'default'"),
-    ("void f(int a) \{ switch (a) \{ case 1 , 2: break; \} \}\n", "S29-l21 1:36: expected ':' after 'case'", "error: t.c:1:36: expected ':' after 'case'"))
+    ("void f(int a) \{ switch (a) \{ case 1 , 2: break; \} \}\n", "S29-l21 1:36: expected ':' after 'case'", "error: t.c:1:36: expected ':' after 'case'"),
+    ("void f(int a \{ \}\n", "S29-p01 1:14: expected ')'", "error: t.c:1:14: expected ')'"),
+    ("void f(int a\n", "S29-p02 1:13: expected ')'", "error: t.c:1:13: expected ')'"),
+    ("void g(int); void f(void) \{ g(1; \}\n", "S29-p03 1:32: expected ')'", "error: t.c:1:32: expected ')'"),
+    ("void g(int); void f(void) \{ g(1 2); \}\n", "S29-p04 1:33: expected ')'", "error: t.c:1:33: expected ')'"),
+    ("void f(void) \{ int a = (1 + 2; \}\n", "S29-p05 1:30: expected ')'", "error: t.c:1:30: expected ')'"),
+    ("void f(void) \{ long a = (long 1; \}\n", "S29-p06 1:31: expected ')'", "error: t.c:1:31: expected ')'"),
+    ("void f(int a) \{ if (a \{ \} \}\n", "S29-p07 1:23: expected ')'", "error: t.c:1:23: expected ')'"),
+    ("void f(int a) \{ while (a a--; \}\n", "S29-p08 1:26: expected ')'", "error: t.c:1:26: expected ')'"),
+    ("void f(int a) \{ for (;; a++ ; \}\n", "S29-p09 1:29: expected ')'", "error: t.c:1:29: expected ')'"),
+    ("void f(void) \{ int a = sizeof(int; \}\n", "S29-p10 1:34: expected ')'", "error: t.c:1:34: expected ')'"),
+    ("int (*p;\n", "S29-p11 1:8: expected ')'", "error: t.c:1:8: expected ')'"),
+    ("void f(int a) \{ switch (a \{ \} \}\n", "S29-p12 1:27: expected ')'", "error: t.c:1:27: expected ')'"),
+    ("void f(void) \{ asm(\"nop\" ; \}\n", "S29-p13 1:26: expected ')'", "error: t.c:1:26: expected ')'"),
+    ("int x __attribute__((unused) ;\n", "S29-p14 1:29: expected ')'", "error: t.c:1:29: expected ')'"),
+    ("void g(int); void f(void) \{ g(1\n; \}\n", "S29-p15 2:1: expected ')'", "error: t.c:2:1: expected ')'"),
+    ("_Static_assert(1, \"x\";\n", "S29-p16 1:22: expected ')'", "error: t.c:1:22: expected ')'"),
+    ("void f(int a) \{ do ; while (a; \}\n", "S29-p17 1:30: expected ')'", "error: t.c:1:30: expected ')'"),
+    ("void f(int a) \{ if (a ; \}\n", "S29-p18 1:23: expected ')'", "error: t.c:1:23: expected ')'"),
+    ("int x; int y = (int static)x;\n", "S29-n01 1:21: type name does not allow storage class to be specified", "error: t.c:1:21: type name does not allow storage class to be specified"),
+    ("int x; int y = (int extern)x;\n", "S29-n02 1:21: type name does not allow storage class to be specified", "error: t.c:1:21: type name does not allow storage class to be specified"),
+    ("int x; int y = (int inline)x;\n", "S29-n03 1:21: type name does not allow function specifier to be specified", "error: t.c:1:21: type name does not allow function specifier to be specified"),
+    ("int x; int y = (int _Noreturn)x;\n", "S29-n04 1:21: type name does not allow function specifier to be specified", "error: t.c:1:21: type name does not allow function specifier to be specified"),
+    ("int y = sizeof(int static);\n", "S29-n05 1:20: type name does not allow storage class to be specified", "error: t.c:1:20: type name does not allow storage class to be specified"),
+    ("int x; int y = (int typedef)x;\n", "S29-n06 1:21: type name does not allow storage class to be specified", "error: t.c:1:21: type name does not allow storage class to be specified"),
+    ("int x; int y = (int register)x;\n", "S29-n07 1:21: type name does not allow storage class to be specified", "error: t.c:1:21: type name does not allow storage class to be specified"),
+    ("int x; int y = (int auto)x;\n", "S29-n08 1:21: type name does not allow storage class to be specified", "error: t.c:1:21: type name does not allow storage class to be specified"),
+    ("int x; int y = (int _Thread_local)x;\n", "S29-n09 1:21: type name does not allow storage class to be specified", "error: t.c:1:21: type name does not allow storage class to be specified"),
+    ("int x; int y = (int const static)x;\n", "S29-n11 1:27: type name does not allow storage class to be specified", "error: t.c:1:27: type name does not allow storage class to be specified"),
+    ("int f(int); int y = f(1 static);\n", "S29-n12 1:25: expected ')'", "error: t.c:1:25: expected ')'"),
+    ("int x; int y = (int * static)x;\n", "S29-n13 1:23: expected ')'", "error: t.c:1:23: expected ')'"),
+    ("int x; int y = (int __thread)x;\n", "S29-n15 1:21: type name does not allow storage class to be specified", "error: t.c:1:21: type name does not allow storage class to be specified"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -536,7 +568,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, a missing `;` after each construct clang names, a token where clang wants a function's body and a label's missing `:`, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)`, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
@@ -1316,8 +1348,8 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 let private READING_DIGESTS <- {
     "text" => 0xd0ecdb425f0f62e8ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
     "definition" => 0xf4125b89418c3948ul, "file" => 0x18cd4d516430c478ul, "fixtures" => 0xed92d1a36882197ul,
-    "program" => 0x97678e468ad26a29ul, "prefix" => 0xc4c296881e22e71dul, "seam" => 0x39b28320143f1dbbul,
-    "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0xa896199da0d22b55ul, "type names" => 0x84103fd7fcb7144ful
+    "program" => 0x97678e468ad26a29ul, "prefix" => 0x3b5fb3b90aba6831ul, "seam" => 0xce4ac3dacbf38dabul,
+    "statements" => 0x7f39d2a61d7a8f50ul, "expressions" => 0xa896199da0d22b55ul, "type names" => 0xcb6a184a853ba7cful
 }
 
 [test(description = "what the LR grammar reads - the tree, typedef-name table and side tables, or the error's text and place and the side tables - over every unit input of this file (text, built, source, definition, file-scope, fixture and whole-program rows), the prefix and seam rows each read with its prefix re-read, and statements, expressions and type names read by their own entries, whole and cut, folds into the pinned digest of each input set")]

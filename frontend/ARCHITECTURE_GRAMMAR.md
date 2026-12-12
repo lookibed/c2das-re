@@ -239,11 +239,11 @@ member name; a type name when it holds `INT` (every type keyword is its own term
 its words those of the innermost kernel item on the parse stack that waits for a `;`, a statement or a block item
 (`semi_words`, `ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`) -, a string literal or `'('` when that is all it holds,
 else the first closer it holds of `:` (a `case` or `default` label's clang's missing `:`, `label_words`), `]`, `}`,
-`)`, `=` (where no compound assignment operator is expected), `,`. At a bad byte the text is clang's, as the RD
-parser's `fail` words it, and at a `...` right after a parameter list's `(`. The place is the token's file, line and
-column, read from the token and named in the answer's `file` - clang's identifier-list error met at a later token is
-placed at the list's first name, in that name's file - so the hook reads no stack position and the driver keeps none
-(`positions = false`).
+`)` (clang's `c_missing_rparen`), `=` (where no compound assignment operator is expected), `,`. At a bad byte the text
+is clang's, as the RD parser's `fail` words it, and at a `...` right after a parameter list's `(`. The place is the
+token's file, line and column, read from the token and named in the answer's `file` - clang's identifier-list error
+met at a later token is placed at the list's first name, in that name's file - so the hook reads no stack position and
+the driver keeps none (`positions = false`).
 
 ## A prefix's end {#c-lr-prefix}
 

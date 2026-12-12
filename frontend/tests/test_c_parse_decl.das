@@ -129,7 +129,7 @@ def test_specifiers(t : T?) {
         t |> equal(decls("void f(register x, int y);"), "error: t.c:1:17: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
         // a syntax error inside the declarator comes first
         t |> equal(decls("static x[+];"), "error: t.c:1:11: expected an expression, got ']'")
-        t |> equal(decls("static (x ++;"), "error: t.c:1:11: expected ')', got '++'")
+        t |> equal(decls("static (x ++;"), "error: t.c:1:11: expected ')'")
         t |> equal(decls("x;"), "error: t.c:1:1: expected a declaration, got 'x'")
         t |> equal(decls("int int x;"), "error: t.c:1:5: expected a type specifier that combines with those before it, got 'int'")
     }
@@ -289,15 +289,15 @@ let private MALFORMED_ROWS = fixed_array(
     ("int = 3;", "t.c:1:5: expected a declarator, got '='"),
     ("int x = ;", "t.c:1:9: expected an expression, got ';'"),
     ("int x = \{1,", "t.c:1:12: expected an expression, got end of input"),
-    ("int (x;", "t.c:1:7: expected ')', got ';'"),
+    ("int (x;", "t.c:1:7: expected ')'"),
     ("int *;", "t.c:1:6: expected a declarator, got ';'"),
     ("int x[3;", "t.c:1:8: expected ']', got ';'"),
     ("int f(int,);", "t.c:1:11: expected a parameter declaration, got ')'"),
-    ("int f(int x", "t.c:1:12: expected ')', got end of input"),
+    ("int f(int x", "t.c:1:12: expected ')'"),
     ("int f(a,);", "t.c:1:9: expected a parameter name, got ')'"),
     ("int x, ;", "t.c:1:8: expected a declarator, got ';'"),
     ("char *s __asm__(x);", "t.c:1:17: expected a string literal, got 'x'"),
-    ("char *s __asm__(\"n\";", "t.c:1:20: expected ')', got ';'"),
+    ("char *s __asm__(\"n\";", "t.c:1:20: expected ')'"),
     // clang refuses, probe: j2c_unclosed_decl
     ("int x __attribute__((u);", "t.c:1:24: expected ')'"),
     // clang refuses, probe: j2c_unclosed_section
@@ -313,17 +313,17 @@ let private MALFORMED_ROWS = fixed_array(
     ("int n = sizeof(int (__attribute__((unused)) x));", "t.c:1:45: type-id cannot have a name"),
     ("int n = sizeof(int (__attribute__((unused)) x[2]));", "t.c:1:45: type-id cannot have a name"),
     ("int n = sizeof(int (__attribute__((unused)) foo bar));", "t.c:1:45: type-id cannot have a name"),
-    ("void f(int (__attribute__((unused)) ,));", "t.c:1:37: expected ')', got ','"),
+    ("void f(int (__attribute__((unused)) ,));", "t.c:1:37: expected ')'"),
     ("void f(int (__attribute__((unused))));", "t.c:1:36: argument required after attribute"),
     ("void f(int (__attribute__((unused)) ;));", "t.c:1:37: unexpected ';' before ')'"),
-    ("void f(int (__attribute__((unused)) = 1));", "t.c:1:37: expected ')', got '='"),
-    ("void f(int (__attribute__((unused)) ...));", "t.c:1:37: expected ')', got '...'"),
-    ("void f(int (__attribute__((unused))", "t.c:1:36: expected ')', got end of input"),
+    ("void f(int (__attribute__((unused)) = 1));", "t.c:1:37: expected ')'"),
+    ("void f(int (__attribute__((unused)) ...));", "t.c:1:37: expected ')'"),
+    ("void f(int (__attribute__((unused))", "t.c:1:36: expected ')'"),
     // a parameter's or a type name's `(` opens a list only before `)` or a specifier word (clang's isGrouping)
-    ("void f(int (...));", "t.c:1:13: expected ')', got '...'"),
-    ("void f(int (,));", "t.c:1:13: expected ')', got ','"),
-    ("void f(int (1));", "t.c:1:13: expected ')', got '1'"),
-    ("void f(int (", "t.c:1:13: expected ')', got end of input"),
+    ("void f(int (...));", "t.c:1:13: expected ')'"),
+    ("void f(int (,));", "t.c:1:13: expected ')'"),
+    ("void f(int (1));", "t.c:1:13: expected ')'"),
+    ("void f(int (", "t.c:1:13: expected ')'"),
     ("int n = sizeof(int (x));", "t.c:1:21: type-id cannot have a name"),
     ("int n = sizeof(int (*x));", "t.c:1:22: type-id cannot have a name"),
     ("int n = sizeof(int ((x)));", "t.c:1:22: type-id cannot have a name"),
@@ -331,7 +331,7 @@ let private MALFORMED_ROWS = fixed_array(
     ("int n = sizeof(int (*x)(int));", "t.c:1:22: type-id cannot have a name"),
     ("int n = sizeof(int (__attribute__((unused)) *x));", "t.c:1:46: type-id cannot have a name"),
     ("int n = sizeof(int (__attribute__((unused))));", "t.c:1:44: argument required after attribute"),
-    ("int n = sizeof(int (__attribute__((unused)) ...));", "t.c:1:45: expected ')', got '...'"),
+    ("int n = sizeof(int (__attribute__((unused)) ...));", "t.c:1:45: expected ')'"),
     // a member's `(` always opens a group - clang's "expected member name or ';' after declaration specifiers" at its next token
     ("struct S \{ int (); \};", "t.c:1:17: expected a declarator, got ')'"),
     ("struct S \{ int (int); \};", "t.c:1:17: expected a declarator, got 'int'"),
@@ -345,7 +345,7 @@ let private MALFORMED_ROWS = fixed_array(
     // block: "variable has incomplete type 'struct S'" at 1:10, a check the parser does not make, then "expected ';' at end of
     // declaration" at 1:11; "expected ')'" at 1:19 and at 1:17)
     ("struct S x y;", "t.c:1:11: expected ';' at end of declaration"),
-    ("void f(struct S x y);", "t.c:1:19: expected ')', got 'y'"),
+    ("void f(struct S x y);", "t.c:1:19: expected ')'"),
     ("void f(struct S @);", "t.c:1:17: expected ')'"),
     // a bad byte after a member's specifiers, a tag's among them (clang 22.1.8, at the byte)
     ("struct R \{ struct S @; \} r;", "t.c:1:21: expected member name or ';' after declaration specifiers"),
@@ -364,7 +364,7 @@ let private MALFORMED_ROWS = fixed_array(
     ("int n = sizeof(int;);", "t.c:1:19: unexpected ';' before ')'"),
     ("int a[3;];", "t.c:1:8: unexpected ';' before ']'"),
     ("int a = (1;);", "t.c:1:11: unexpected ';' before ')'"),
-    ("int a = (1; 2);", "t.c:1:11: expected ')', got ';'"),
+    ("int a = (1; 2);", "t.c:1:11: expected ')'"),
     ("int a[3;", "t.c:1:8: expected ']', got ';'"),
     // clang 22.1.8: a parameter whose specifiers are attributes only and whose declarator is empty
     ("void f(int x, __attribute__((unused)) ,);", "t.c:1:15: expected parameter declarator"),

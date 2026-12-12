@@ -3144,9 +3144,8 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     } elif (tk.kind == int(CTok.IDENTIFIER) && has_value(kernel_at(r.read_states, 0), "idlist ::= idlist COMMA . IDENTIFIER")) {
         return BisonAnswer(text = "unexpected type name '{c_spelling(p.lexer.cp.unit, idx)}': expected identifier", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     } elif (kernel_names(r.read_states, 0, [ "gmark" ])) {
-        let got = tk.kind == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.lexer.cp.unit, idx)}'"
         let text = (tk.kind == int(CTok.RPAREN) ? "argument required after attribute"
-            : tk.kind == int(CTok.UNKNOWN) ? "expected ')'" : semi_before(p.lexer, idx, "')'") ? "unexpected ';' before ')'" : "expected ')', got {got}")
+            : tk.kind == int(CTok.UNKNOWN) ? "expected ')'" : semi_before(p.lexer, idx, "')'") ? "unexpected ';' before ')'" : c_missing_rparen(p.lexer.cp, idx))
         return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     }
     if (tk.kind == int(CTok.ELLIPSIS) && idx > 0 && p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN)) {
@@ -3229,7 +3228,8 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     }
     let got = tk.kind == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.lexer.cp.unit, idx)}'"
     let text = (tk.kind == int(CTok.UNKNOWN) || what == "';'" || !empty(labelled) ? (empty(clang) ? "expected {what}" : clang)
-        : semi_before(p.lexer, idx, what) ? "unexpected ';' before {what}" : "expected {what}, got {got}")
+        : semi_before(p.lexer, idx, what) ? "unexpected ';' before {what}" : what == "')'" ? c_missing_rparen(p.lexer.cp, idx)
+        : "expected {what}, got {got}")
     return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
 }
 
@@ -4111,7 +4111,10 @@ def c_lr_file_scope_asm(var cp : CParser) {
 // the RD parser's `take` of punctuator `k` in a file-scope asm, `clang` its text at a bad byte
 def private file_asm_take(var cp : CParser; k : CTok; clang : string) {
     return if (cp.failed || cp_accept(cp, k))
-    if (cp_kind(cp) == int(CTok.UNKNOWN) && !empty(clang)) {
+    if (k == CTok.RPAREN) {
+        cp_stop(cp, c_missing_rparen(cp, cp.pos))
+        return
+    } elif (cp_kind(cp) == int(CTok.UNKNOWN) && !empty(clang)) {
         cp_stop(cp, clang)
         return
     }

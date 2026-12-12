@@ -404,6 +404,16 @@ def c_missing_label_colon(unit : CUnit; t : int; after : string) : string {
     return "{at}: expected ':' {after}"
 }
 
+//! clang's text where a `)` is missing at token `t`: `expected ')'` at the token, or where a storage class
+//! or function specifier follows a type name's specifiers, the type name's error for it
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def c_missing_rparen(p : CParser; t : int) : string {
+    let k = p.unit.toks[t].kind
+    let word = k >= int(CTok.TYPEDEF) && k <= int(CTok.THREAD_LOCAL) ? "storage class" : k >= int(CTok.INLINE) && k <= int(CTok.NORETURN) ? "function specifier" : ""
+    return "expected ')'" if (empty(word) || t == 0 || !type_starts_at(p, t - 1) || p.unit.toks[t - 1].kind == int(CTok.ATTRIBUTE))
+    return "type name does not allow {word} to be specified"
+}
+
 // the constructs whose `;` clang takes with `ExpectAndConsumeSemi`, which reads a stray `)` or `]` before it
 let private SEMI_WORDS_CHECKED = fixed_array("after expression", "after top level declarator", "at end of declaration", "after '_Static_assert'")
 
@@ -488,7 +498,7 @@ def private take(var p : CParser; k : CTok; clang : string = "") {
 
 //! the punctuator `k` refused at the cursor: a `for` header's `;` is clang's `clang` at the token, a `;`
 //! that ends the construct `clang` names (`take_ending`'s words) clang's error for it (`c_semi_missed`),
-//! a label's `:` clang's (`c_missing_label_colon`); else `fail`
+//! a label's `:` clang's (`c_missing_label_colon`), a `)` clang's (`c_missing_rparen`); else `fail`
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
 def private take_failed(var p : CParser; k : CTok; clang : string) {
     if (k == CTok.SEMI && clang == FOR_SEMI) {
@@ -503,6 +513,8 @@ def private take_failed(var p : CParser; k : CTok; clang : string) {
             failure(p, p.pos, c_missing_label_colon(p.unit, p.pos, clang))
         }
         p.pos = p.last
+    } elif (k == CTok.RPAREN) {
+        stop(p, c_missing_rparen(p, p.pos))
     } else {
         fail(p, "'{c_kind_name(int(k))}'", clang)
     }
@@ -3168,7 +3180,7 @@ def private asm_operands(var p : CParser; clobbers : bool) : int {
         let at = p.pos
         if (clobbers && list.head < 0 && (kind(p) == int(CTok.UNKNOWN) || kind(p) == int(CTok.EOF))) {
             break if (closes_at_end(p, CTok.RPAREN))
-            fail(p, "')'")
+            stop(p, "expected ')'")
         } elif (clobbers) {
             c_append(p.ast, list, asm_literal(p))
         } else {

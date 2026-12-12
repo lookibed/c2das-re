@@ -769,7 +769,7 @@ let private STATIC_ASSERT_ROWS = fixed_array(
     ("_Static_assert(1", "1:17: expected ','", "error: t.c:1:17: expected ',', got end of input"),
     ("struct S \{ _Static_assert(1", "1:28: expected ','", "error: t.c:1:28: expected ',', got end of input"),
     ("_Static_assert(1,", "1:18: expected string literal for diagnostic message in static_assert", "error: t.c:1:18: expected a string literal, got end of input"),
-    ("_Static_assert(1, \"m\"", "1:22: expected ')'", "error: t.c:1:22: expected ')', got end of input"),
+    ("_Static_assert(1, \"m\"", "1:22: expected ')'", "error: t.c:1:22: expected ')'"),
     ("_Static_assert(", "1:16: expected expression", "error: t.c:1:16: expected an expression, got end of input"))
 
 [test(description = "a `_Static_assert` whose condition is followed by neither `,` nor `)`, the end of a whole unit's input included, is clang's `expected ','`: both parsers' answer, each row with clang's")]
