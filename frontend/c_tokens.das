@@ -176,6 +176,7 @@ struct CToken {
     read_file : int     //!< an index of the preprocessor's `names`; a preprocessed unit's tokens have only their presumed place
     read_line : int
     expanded : bool
+    at_bol : bool       //!< the first token of its line as clang's lexer marks it: a comment counts as one space, a line splice joins its lines, an expansion's first token takes its macro name's mark
     call : int = -1     //!< the outermost macro call whose expansion made it, an index of the expansion's `calls`; -1 for none
     made_by : int = -1  //!< the innermost macro call whose expansion made it; -1 for none
     copy : int          //!< an index of the expansion's `copies`; 0 for none
@@ -469,7 +470,7 @@ def private kept(var unit : CUnit; kind : int) : CToken {
     let as_read = unit.pp.expansion != null
     var tok = CToken(kind = kind, sym = out.tok.sym, spelled = out.spelled, buffer = out.buffer, at = out.at, len = out.len,
                      file = out.pname, line = int(out.pline), col = at.col, read_file = as_read ? unit.pp.files[at.file].name : out.pname,
-                     read_line = as_read ? at.line : int(out.pline), expanded = out.call >= 0, call = call,
+                     read_line = as_read ? at.line : int(out.pline), expanded = out.call >= 0, at_bol = out.tok.at_bol, call = call,
                      made_by = out.call, copy = out.copy)
     if (out.spelled == PpSpelled.scratch || out.spelled == PpSpelled.symbol) {
         let span = pp_token_span(unit.pp)

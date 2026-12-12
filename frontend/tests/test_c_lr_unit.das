@@ -767,6 +767,8 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int a[2] = \{ [0] = 1 2 \};\n", "S29-y20 1:22: expected '\}'", "error: t.c:1:22: expected '\}'"),
     ("enum E \{ A = sizeof \"s\" @ \} x;\n", "RF32-e1 1:25: expected '\}' or ','", "error: t.c:1:25: expected '\}' or ','"),
     ("enum E \{ A = sizeof \"s\" \"t\" @ \} x;\n", "RF32-e2 1:29: expected '\}' or ','", "error: t.c:1:29: expected '\}' or ','"),
+    ("int x = sizeof(int[2])\{1,2\}[0];\n", "RF32-a01 accepted", ""),
+    ("int a[2]; int x = sizeof (a)[1];\n", "RF32-a02 accepted", ""),
     ("void f(int T) \{ typedef int T; \}\n", "S30-b1 1:29: redefinition of 'T' as different kind of symbol", "error: t.c:1:29: redefinition of 'T' as different kind of symbol"),
     ("void f(enum \{ A \} x) \{ typedef int A; \}\n", "S30-b2 1:36: redefinition of 'A' as different kind of symbol", "error: t.c:1:36: redefinition of 'A' as different kind of symbol"),
     ("void f(a) int a; \{ typedef int a; \}\n", "S30-b3 1:32: redefinition of 'a' as different kind of symbol", "error: t.c:1:32: redefinition of 'a' as different kind of symbol"),
@@ -964,7 +966,10 @@ let private CLANG_SOURCE_ROWS = fixed_array(
     ("#define C 1\n_Static_assert(C \"x\");\n", "S29-k13 2:17: expected ','", "error: main.c:2:17: expected ','"),
     ("#define SZ sizeof\ntypedef int T; int a = SZ T;\n", "S29-x12 2:26: expected parentheses around type name in sizeof expression", "error: main.c:2:26: expected parentheses around type name in sizeof expression"),
     ("#define END \}\nstruct S \{ int a; END int y;\n", "S29-g46 2:22: expected ';' after struct", "error: main.c:2:22: expected ';' after struct"),
-    ("#define IF if\nvoid f(int a) \{ IF a) ; \}\n", "S29-q23 2:20: expected '(' after 'if'", "error: main.c:2:20: expected '(' after 'if'"))
+    ("#define IF if\nvoid f(int a) \{ IF a) ; \}\n", "S29-q23 2:20: expected '(' after 'if'", "error: main.c:2:20: expected '(' after 'if'"),
+    ("#define S sizeof(int)\nint x = S[1];\n", "RF32-m01 2:10: expression cannot be followed by a postfix '[' operator; add parentheses", "error: main.c:2:10: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("#define S sizeof(int)\nint x = S\n[1];\n", "RF32-m02 2:10: expected ';' after top level declarator", "error: main.c:2:10: expected ';' after top level declarator"),
+    ("#define L [1]\nint x = sizeof(int) L;\n", "RF32-m03 2:21: expression cannot be followed by a postfix '[' operator; add parentheses", "error: main.c:2:21: expression cannot be followed by a postfix '[' operator; add parentheses"))
 
 // the unit `text` read through the preprocessor as `main.c`
 def private source_unit(text : string; lr : bool) : string {
@@ -1701,8 +1706,9 @@ def test_lr_old_style_prefix_rows(t : T?) {
 // an expression followed by a token its place does not take - in each place a string literal stands, the end of input
 // and a splice inside the literal included -, a redefinition another declaration follows, after which both parsers'
 // cursors stand at the end, and a token refused after a parameter declarator whose suffix holds a type name, which
-// leaves the parameter's own specifiers deciding its implicit int, and a `(` or `[` a declaration's initializer leaves
-// to a missing `;`
+// leaves the parameter's own specifiers deciding its implicit int, a `(` or `[` a declaration's initializer leaves to a
+// missing `;`, and a postfix operator after `sizeof`, `_Alignof` or `__alignof__` of a parenthesised type name - first on
+// its line, after a splice or a comment spanning lines too
 let private CLANG_READING_ROWS = fixed_array(
     ("int x = \\\n", "RF31-L2-a clang 1:10: expected expression", "1:10: expected expression"),
     ("int x = 1 + \\\n", "RF31-L2-b clang 1:14: expected expression", "1:14: expected expression"),
@@ -1785,7 +1791,34 @@ let private CLANG_READING_ROWS = fixed_array(
     ("int x = sizeof(int)\n(1);\n", "RF32-v06 clang 1:20: expected ';' after top level declarator", "1:20: expected ';' after top level declarator"),
     ("int x = 1, y = \{2\} [3];\n", "RF32-v07 clang 1:19: expected ';' after top level declarator", "1:19: expected ';' after top level declarator"),
     ("int x[2] = \{1\} [1];\n", "RF32-v08 clang 1:15: expected ';' after top level declarator", "1:15: expected ';' after top level declarator"),
-    ("int x = _Alignof(int)\n[1];\n", "RF32-v09 clang 1:22: expected ';' after top level declarator", "1:22: expected ';' after top level declarator"))
+    ("int x = _Alignof(int)\n[1];\n", "RF32-v09 clang 1:22: expected ';' after top level declarator", "1:22: expected ';' after top level declarator"),
+    ("int x = sizeof(int)[1];\n", "RF32-q01 clang 1:20: expression cannot be followed by a postfix '[' operator; add parentheses", "1:20: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("int x = sizeof (int) [1];\n", "RF32-q02 clang 1:22: expression cannot be followed by a postfix '[' operator; add parentheses", "1:22: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("int x = sizeof(int)++;\n", "RF32-q03 clang 1:20: expression cannot be followed by a postfix '++' operator; add parentheses", "1:20: expression cannot be followed by a postfix '++' operator; add parentheses"),
+    ("int x = sizeof(int)--;\n", "RF32-q04 clang 1:20: expression cannot be followed by a postfix '--' operator; add parentheses", "1:20: expression cannot be followed by a postfix '--' operator; add parentheses"),
+    ("int x = sizeof(int).x;\n", "RF32-q05 clang 1:20: expression cannot be followed by a postfix '.' operator; add parentheses", "1:20: expression cannot be followed by a postfix '.' operator; add parentheses"),
+    ("int x = sizeof(int)->x;\n", "RF32-q06 clang 1:20: expression cannot be followed by a postfix '->' operator; add parentheses", "1:20: expression cannot be followed by a postfix '->' operator; add parentheses"),
+    ("int x = sizeof(int)(1);\n", "RF32-q07 clang 1:20: expression cannot be followed by a postfix '(' operator; add parentheses", "1:20: expression cannot be followed by a postfix '(' operator; add parentheses"),
+    ("int x = _Alignof(int)[1];\n", "RF32-q08 clang 1:22: expression cannot be followed by a postfix '[' operator; add parentheses", "1:22: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("int x = __alignof__(int)[1];\n", "RF32-q09 clang 1:25: expression cannot be followed by a postfix '[' operator; add parentheses", "1:25: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("int x = sizeof(int)\n[1];\n", "RF32-q10 clang 1:20: expected ';' after top level declarator", "1:20: expected ';' after top level declarator"),
+    ("int x = sizeof(int)\n.x;\n", "RF32-q11 clang 2:1: expression cannot be followed by a postfix '.' operator; add parentheses", "2:1: expression cannot be followed by a postfix '.' operator; add parentheses"),
+    ("int x = sizeof(int)\\\n[1];\n", "RF32-q12 clang 1:20: expression cannot be followed by a postfix '[' operator; add parentheses", "1:20: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("void f(void) \{ int y = sizeof(int)[1]; \}\n", "RF32-q13 clang 1:35: expression cannot be followed by a postfix '[' operator; add parentheses", "1:35: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("void f(void) \{ sizeof(int)++; \}\n", "RF32-q14 clang 1:27: expression cannot be followed by a postfix '++' operator; add parentheses", "1:27: expression cannot be followed by a postfix '++' operator; add parentheses"),
+    ("int x = sizeof sizeof(int)[1];\n", "RF32-q15 clang 1:27: expression cannot be followed by a postfix '[' operator; add parentheses", "1:27: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("typedef int T; int x = sizeof(T)[1];\n", "RF32-q16 clang 1:33: expression cannot be followed by a postfix '[' operator; add parentheses", "1:33: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("int x = 1 + sizeof(int)[1];\n", "RF32-q17 clang 1:24: expression cannot be followed by a postfix '[' operator; add parentheses", "1:24: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("int a[sizeof(int)[1]];\n", "RF32-q18 clang 1:18: expression cannot be followed by a postfix '[' operator; add parentheses", "1:18: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("_Static_assert(sizeof(int)[1], \"m\");\n", "RF32-q19 clang 1:27: expression cannot be followed by a postfix '[' operator; add parentheses", "1:27: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("int x = sizeof(int)\n(1);\n", "RF32-q20 clang 1:20: expected ';' after top level declarator", "1:20: expected ';' after top level declarator"),
+    ("int x = sizeof(int)\n++;\n", "RF32-q21 clang 1:20: expected ';' after top level declarator", "1:20: expected ';' after top level declarator"),
+    ("int x = sizeof(int)\n->x;\n", "RF32-q22 clang 2:1: expression cannot be followed by a postfix '->' operator; add parentheses", "2:1: expression cannot be followed by a postfix '->' operator; add parentheses"),
+    ("int x = sizeof(int) [1\n", "RF32-q23 clang 1:21: expression cannot be followed by a postfix '[' operator; add parentheses", "1:21: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("void f(void) \{ return sizeof(int)[0]; \}\n", "RF32-q24 clang 1:34: expression cannot be followed by a postfix '[' operator; add parentheses", "1:34: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("int x = __alignof(int).x;\n", "RF32-q25 clang 1:23: expression cannot be followed by a postfix '.' operator; add parentheses", "1:23: expression cannot be followed by a postfix '.' operator; add parentheses"),
+    ("int x = sizeof(int) /**/ [1];\n", "RF32-q26 clang 1:26: expression cannot be followed by a postfix '[' operator; add parentheses", "1:26: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("int x = sizeof(int)/*\n*/[1];\n", "RF32-q27 clang 2:3: expression cannot be followed by a postfix '[' operator; add parentheses", "2:3: expression cannot be followed by a postfix '[' operator; add parentheses"))
 
 // a header `h.h` the unit includes, read through the preprocessor: a missing token after a token of the header a line
 // splice runs through - its place past the splice, read from the closed header's splice table
@@ -1793,7 +1826,7 @@ let private CLANG_HEADER_ROWS = fixed_array(
     ("#include \"h.h\"\nint z;\n", "int x = 1\\\n2 int y;\n", "RF31-L1-h1 clang ./h.h:2:2: expected ';' after top level declarator", "./h.h:2:2: expected ';' after top level declarator"),
     ("#include \"h.h\"\n", "int ab\\\nc int y;\n", "RF31-L1-h2 clang ./h.h:2:2: expected ';' after top level declarator", "./h.h:2:2: expected ';' after top level declarator"))
 
-[test(description = "units with clang's error in the row read whole with their prefix re-read - a file-scope asm with no `(`, a missing token after a token a line splice runs through, in the unit and in a header it includes, the end of input after a file's last line splice or `\r\n`, a run of string literals in an expression before a token its place does not take, a redefinition another declaration follows, a token refused after a parameter declarator whose suffix holds a type name, a `(` or `[` after a declaration's initializer: both parsers' readings equal and the RD error stands at clang's place")]
+[test(description = "units with clang's error in the row read whole with their prefix re-read - a file-scope asm with no `(`, a missing token after a token a line splice runs through, in the unit and in a header it includes, the end of input after a file's last line splice or `\r\n`, a run of string literals in an expression before a token its place does not take, a redefinition another declaration follows, a token refused after a parameter declarator whose suffix holds a type name, a `(` or `[` after a declaration's initializer, a postfix operator after `sizeof` of a type name: both parsers' readings equal and the RD error stands at clang's place")]
 def test_lr_clang_reading_rows(t : T?) {
     for (row in CLANG_READING_ROWS) {
         let rd = reading_of(row._0, false)

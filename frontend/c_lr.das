@@ -3162,6 +3162,15 @@ def private list_start_words(lx : CLrLexer) : tuple<what : string; clang : strin
     return (what = decl ? "a declaration" : "a parameter declaration", clang = decl ? "expected identifier or '('" : MISSING_PARAM)
 }
 
+// the read-time top state ends `sizeof`, `_Alignof` or `__alignof__` of a parenthesised type name, which a `{` would make
+// a compound literal's: the token refused there follows the unary expression
+def private type_operand_ended(r : BisonRefusal) : bool {
+    for (item in kernel_at(r.read_states, 0)) {
+        return true if (starts_with(item, "unary ::= ") && ends_with(item, " LPAREN type_name RPAREN ."))
+    }
+    return false
+}
+
 //! The `on_error` hook: in a prefix, the closer its end stands for (`#c-lr-prefix`); else the RD
 //! parser's `expected <what>, got <token>` at the token. A token that ends the construct, which the
 //! RD parser stops before, never reaches it: `end_before = true` ends the parse there (`#c-lr-stop`).
@@ -3183,6 +3192,10 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     names |> erase("END_CUT")
     let idx = r.term == r.eof ? p.lexer.cp.last : p.lexer.tok.index
     let tk = p.lexer.cp.unit.toks[idx]
+    let postfix = type_operand_ended(r) ? c_postfix_after_type_operand(p.lexer.cp.unit, idx) : ""
+    if (!empty(postfix)) {
+        return BisonAnswer(text = postfix, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
+    }
     let refused = refused_word(tk.kind)
     if (!empty(refused) && key_exists(names, "INT") && !key_exists(names, "ASSIGN")) {
         return BisonAnswer(text = "{refused} is not parsed", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))

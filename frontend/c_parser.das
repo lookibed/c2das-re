@@ -2126,8 +2126,20 @@ def private primary(var p : CParser) : int {
     return -1
 }
 
-//! `sizeof`, `_Alignof` or `__alignof__` at `at`, the cursor past it: of a parenthesised type name,
-//! or of an expression, a compound literal included
+//! clang's error at token `t` right after `sizeof`, `_Alignof` or `__alignof__` of a parenthesised type name, where
+//! the unary expression takes no postfix operator: `.` or `->`, or `[`, `(`, `++` or `--` not first on its line
+//! (`CToken.at_bol`, where clang leaves the token to what follows), is `expression cannot be followed by a postfix
+//! '<op>' operator; add parentheses`; "" for any other token
+[arch(at="ARCHITECTURE_PARSER.md#c-expressions")]
+def c_postfix_after_type_operand(unit : CUnit; t : int) : string {
+    let k = unit.toks[t].kind
+    let postfix = (k == int(CTok.PERIOD) || k == int(CTok.ARROW)
+        || ((k == int(CTok.LBRACKET) || k == int(CTok.LPAREN) || k == int(CTok.INC) || k == int(CTok.DEC)) && !unit.toks[t].at_bol))
+    return postfix ? "expression cannot be followed by a postfix '{c_spelling(unit, t)}' operator; add parentheses" : ""
+}
+
+//! `sizeof`, `_Alignof` or `__alignof__` at `at`, the cursor past it: of a parenthesised type name, a postfix operator
+//! after it refused (`c_postfix_after_type_operand`), or of an expression, a compound literal included
 [arch(at="ARCHITECTURE_PARSER.md#c-expressions")]
 def private size_or_align(var p : CParser; at, k : int) : int {
     let is_size = k == int(CTok.SIZEOF)
@@ -2138,6 +2150,11 @@ def private size_or_align(var p : CParser; at, k : int) : int {
         let t = c_type_name(p, true)
         take(p, CTok.RPAREN)
         if (kind(p) != int(CTok.LBRACE)) {
+            let postfix = p.failed ? "" : c_postfix_after_type_operand(p.unit, p.pos)
+            if (!empty(postfix)) {
+                stop(p, postfix)
+                return -1
+            }
             return node(p, is_size ? CNode.SIZEOF_TYPE : CNode.ALIGNOF_TYPE, at, op, t)
         }
         let lit = compound_literal(p, lp, t)

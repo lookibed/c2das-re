@@ -153,7 +153,11 @@ compound literal when `{` follows the `)`. Where a unary expression stands (the 
 `--` and `sizeof`) a `(` and a type name can only open a compound literal, so the `{` is required
 there. An argument list takes no trailing comma: `f(a,)` is `expected an expression`.
 `sizeof`, `_Alignof` and `__alignof__` take a parenthesised type name, a compound literal or a
-unary expression; the alignment nodes keep which keyword was spelled. A compound literal's
+unary expression; the alignment nodes keep which keyword was spelled. A unary expression takes no postfix
+operator, so after the parenthesised type name `.` and `->`, and `[`, `(`, `++` and `--` unless first on their line
+(where clang leaves the token to what follows, `CToken.at_bol`), are clang's `expression cannot be followed by a
+postfix '<op>' operator; add parentheses` at the operator (`c_postfix_after_type_operand`); the LR grammar refuses
+the operator in the state after the `)`, where only a `{` goes on, and its hook words it so. A compound literal's
 initializer list holds positional items, `.member` and `[index]` designators, GNU `[first ...
 last]` ranges, the old GNU `member:`, read as the field designator `.member =`, and nested lists.
 
