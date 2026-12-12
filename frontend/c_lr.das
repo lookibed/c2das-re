@@ -3184,6 +3184,8 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     } elif (key_exists(names, "INT") && !key_exists(names, "RPAREN") && !key_exists(names, "COMMA") && !key_exists(names, "SEMI")) {
         what = "a type name"
         clang = "expected a type"
+    } elif (top_nest(p.lexer) == CLrNest.IDLIST && key_exists(names, "RPAREN") && tk.kind != int(CTok.EOF)) {
+        what = "')'"
     } elif (p.lexer.idlist_at >= 0) {
         let at = p.lexer.cp.unit.toks[p.lexer.idlist_at]
         return BisonAnswer(text = PARAM_LIST_WITHOUT_TYPES, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
