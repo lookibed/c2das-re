@@ -856,3 +856,59 @@ def test_16_bit_char_constants_past_0xffff(t : T?) {
     t |> equal(ir_of("int a = u'\\N\{GRINNING FACE\}';", true), "parse error: t.c:1:9: character too large for enclosing character literal type")
     t |> equal(ir_of("int a = u'\\N\{GRINNING FACE\}';"), "parse error: t.c:1:9: character too large for enclosing character literal type")
 }
+
+// A chained comparison: every refused arm is clang 22.1.8's error at its line and column under the
+// project's flags (`-w` does not silence it); every typed arm is a form clang accepts with no
+// diagnostic under them.
+
+let CHAINED = "does not behave the same as a mathematical expression"
+
+[test(description = "a relational comparison whose left operand is an unparenthesized relational comparison is clang's error, at the outer operator, with both operators in its words: in a return, an if, a static and a file-scope initializer, an enumerator, sizeof, operands of mixed types, a longer chain at its first pair, a sum between them, an operator split over lines; a macro's operator at the macro's use (clang 22.1.8: probes f4/c01-c03, c10, c11, c16, c17, c19-c25)")]
+def test_chained_comparison(t : T?) {
+    let F = "int f(int a, int b, int c) \{ return "
+    t |> run("operators") @(t : T?) {
+        t |> equal(ir_of("{F}a < b <= c; \}"), "error: t.c:1:43: chained comparison 'X < Y <= Z' {CHAINED}")
+        t |> equal(ir_of("{F}a < b < c; \}"), "error: t.c:1:43: chained comparison 'X < Y < Z' {CHAINED}")
+        t |> equal(ir_of("{F}a > b >= c; \}"), "error: t.c:1:43: chained comparison 'X > Y >= Z' {CHAINED}")
+        t |> equal(ir_of("{F}a < b > c; \}"), "error: t.c:1:43: chained comparison 'X < Y > Z' {CHAINED}")
+        t |> equal(ir_of("int f(int a, int b, int c) \{\n    return a   <\n        b >= c;\n\}"), "error: t.c:3:11: chained comparison 'X < Y >= Z' {CHAINED}")
+    }
+    t |> run("places") @(t : T?) {
+        t |> equal(ir_of("int f(int a, int b, int c) \{ if (a < b < c) return 7; return 9; \}"), "error: t.c:1:40: chained comparison 'X < Y < Z' {CHAINED}")
+        t |> equal(ir_of("int g = 3 > 2 > 1;"), "error: t.c:1:15: chained comparison 'X > Y > Z' {CHAINED}")
+        t |> equal(ir_of("int f(void) \{ static int s = 1 < 2 < 0; return s; \}"), "error: t.c:1:36: chained comparison 'X < Y < Z' {CHAINED}")
+        t |> equal(ir_of("enum \{ E = 1 < 2 < 3 \};"), "error: t.c:1:18: chained comparison 'X < Y < Z' {CHAINED}")
+        t |> equal(ir_of("{F}(int)sizeof(a < b < c); \}"), "error: t.c:1:55: chained comparison 'X < Y < Z' {CHAINED}")
+    }
+    t |> run("operands") @(t : T?) {
+        t |> equal(ir_of("int f(unsigned u, int i, double d) \{ return u < i < d; \}"), "error: t.c:1:51: chained comparison 'X < Y < Z' {CHAINED}")
+        t |> equal(ir_of("int g(int *p, int *q, int n) \{ return p < q <= n; \}"), "error: t.c:1:45: chained comparison 'X < Y <= Z' {CHAINED}")
+        t |> equal(ir_of("int f(int a, int b, int c, int d) \{ return a < b < c < d; \}"), "error: t.c:1:50: chained comparison 'X < Y < Z' {CHAINED}")
+        t |> equal(ir_of("int f(int a, int b, int c, int d) \{ return a < b + c < d; \}"), "error: t.c:1:54: chained comparison 'X < Y < Z' {CHAINED}")
+        t |> equal(ir_of("{F}a < b < c; \}\nint g(int a, int b, int c) \{ return a > b > c; \}"), "error: t.c:1:43: chained comparison 'X < Y < Z' {CHAINED}")
+    }
+    t |> run("macros") @(t : T?) {
+        // the operator in the file: its own place; in a macro body: the macro's use, as clang's caret stands
+        t |> equal(source_ir_of("#define LT(x, y) x < y\n{F}LT(a, b) < c; \}"), "error: main.c:2:46: chained comparison 'X < Y < Z' {CHAINED}")
+        t |> equal(source_ir_of("#define CH(x, y, z) x < y < z\n{F}CH(a, b, c); \}"), "error: main.c:2:37: chained comparison 'X < Y < Z' {CHAINED}")
+        t |> equal(source_ir_of("#define LT(x, y) x < y\n{F}a < LT(b, c); \}"), "error: main.c:2:41: chained comparison 'X < Y < Z' {CHAINED}")
+        // queue row 246: clang refuses the operator an argument token is at its own place, 2:46 (both triples, probe e15_macroarg.c);
+        // Dumper C places it at the macro's name until the row lands, and the arm fails then, to be set to 2:46
+        t |> equal(source_ir_of("#define ID(x) x\n{F}ID(a < b < c); \}"), "error: main.c:2:37: chained comparison 'X < Y < Z' {CHAINED}")
+    }
+}
+
+[test(description = "the comparisons clang accepts with no error are typed as clang groups them: an equality operator over a comparison either side, a parenthesized relational operand either side, a macro's parentheses around the left operand, a logical not on the left operand (clang 22.1.8 accepts each, -Wlogical-not-parentheses only a warning: probes f4/c04-c09, c15, c18, c26)")]
+def test_comparisons_clang_accepts(t : T?) {
+    // reading against clang's grouping (left-associative, the inner comparison an int operand)
+    let F = "int f(int a, int b, int c) \{ return "
+    t |> equal(ir_of("{F}a == b == c; \}"), "return eq<int>(eq<int>(LValueToRValue<int>(a), LValueToRValue<int>(b)), LValueToRValue<int>(c))")
+    t |> equal(ir_of("{F}a != b == c; \}"), "return eq<int>(ne<int>(LValueToRValue<int>(a), LValueToRValue<int>(b)), LValueToRValue<int>(c))")
+    t |> equal(ir_of("{F}a < b == c; \}"), "return eq<int>(lt<int>(LValueToRValue<int>(a), LValueToRValue<int>(b)), LValueToRValue<int>(c))")
+    t |> equal(ir_of("{F}a == b < c; \}"), "return eq<int>(LValueToRValue<int>(a), lt<int>(LValueToRValue<int>(b), LValueToRValue<int>(c)))")
+    t |> equal(ir_of("{F}a <= b != c; \}"), "return ne<int>(le<int>(LValueToRValue<int>(a), LValueToRValue<int>(b)), LValueToRValue<int>(c))")
+    t |> equal(ir_of("{F}(a < b) <= c; \}"), "return le<int>(lt<int>(LValueToRValue<int>(a), LValueToRValue<int>(b)), LValueToRValue<int>(c))")
+    t |> equal(ir_of("{F}a < (b <= c); \}"), "return lt<int>(LValueToRValue<int>(a), le<int>(LValueToRValue<int>(b), LValueToRValue<int>(c)))")
+    t |> equal(ir_of("int f(int a, int b) \{ return !a < b; \}"), "return lt<int>(not<int>(LValueToRValue<int>(a)), LValueToRValue<int>(b))")
+    t |> equal(source_ir_of("#define P(x) (x)\n{F}P(a < b) < c; \}"), "return lt<int>(lt<int>(LValueToRValue<int>(a), LValueToRValue<int>(b)), LValueToRValue<int>(c))")
+}
