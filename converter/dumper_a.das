@@ -6514,7 +6514,7 @@ def private hex_float(decimal : string) : string {
     return hex_of(unsafe(crt::strtod(text, null)))
 }
 
-// `v` in C's hexadecimal floating spelling (`%a`), a NaN as `nan(0x<payload>)`: das writes a `uint64` in hexadecimal
+// `v` in C's hexadecimal floating spelling (`%a`), a NaN as `nan(<payload>)`
 def private hex_of(v : double) : string {
     if (is_nan(v)) {
         // strtod reads a quiet NaN's payload back from `nan(0xp)`, its sign from `-`; a signaling

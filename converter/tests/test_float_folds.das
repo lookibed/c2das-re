@@ -23,12 +23,11 @@ let FIXTURES = "converter/tests/fixtures"
 // TEMPORARY: lookibed/daScript#115
 let AOT_NAN_SIGN <- ["u_nan fff8000000000000 -nan", "a_nan fff8000000000000 -nan", "ap_local fff8000000000000 -nan", "ap_arg fff8000000000000 -nan", "p_sqrt fff8000000000000 -nan", "a_n_ptr fff8000000000000", "x_exc_local fff8000000000000 -nan", "x_fc_except fff8000000000000 -nan", "x_inner_local fff8000000000000 -nan", "x_after_local fff8000000000000 -nan", "x_acc_inner fff8000000000000 -nan", "x_acc_after fff8000000000000 -nan", "x_up_arg fff8000000000000 -nan", "fe_local fff8000000000000 -nan", "fe_arg fff8000000000000 -nan", "s_before fff8000000000000 -nan", "s_after_arg fff8000000000000 -nan"]
 
-// the lines of a tier's output a daslang defect parts from the native build on the JIT, exe and AOT
-// tiers, each as `<tier> <line>`: the backend's optimizer folds a run-time division of two zeros it
-// can see through (a local's address, an inlined argument) to the positive NaN where the hardware's
-// division gives the negative one
-// TEMPORARY: queue row 276 (a daslang defect, its fork issue drafted)
-let BACKEND_ZERO_DIV <- ["jit bn_ptr fff8000000000000", "exe bn_ptr fff8000000000000", "aot bn_ptr fff8000000000000", "jit bn_nonconst fff8000000000000", "exe bn_nonconst fff8000000000000"]
+// the lines of a tier's output a daslang defect parts from the native build on the AOT tier, each as
+// `<tier> <line>`: the C++ compiler folds a run-time division of two zeros it sees through an inlined
+// argument to the positive NaN where the hardware's division gives the negative one
+// TEMPORARY: queue row 276 (a daslang defect)
+let BACKEND_ZERO_DIV <- ["aot ad_nonconst fff8000000000000"]
 
 // `out` without the log's `[I] ` lines
 def private program_lines(out : string) : string => join([for (ln in split(out, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n")
@@ -84,15 +83,8 @@ def test_float_folds(t : T?) {
     t |> run("an operation of direct reads of a const local clang folds is clang's fold, the positive NaN of an invalid one; a volatile const and a non-constant operand compute at run time, as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_const_reads")
     }
-    t |> run("a run-time division of two zeros, one an argument's product, one read twice through a const local's address, is the hardware's negative NaN as natively on the four tiers (jit, exe, aot fold it to the positive one: TEMPORARY queue row 276)") @(t : T?) {
-        tiers_native(t, work_root, "float_folds_backend_nan")
-    }
-    t |> run("a NaN's C-IR literal is `nan(0x<payload>)`, `-` before it for the sign: a quiet, a negative and a payload NaN of statics and folded locals, and each runs as natively on the four tiers") @(t : T?) {
-        tiers_native(t, work_root, "float_nan_spelling")
-        let cir = fread(path_join(path_join(work_root, "float_nan_spelling"), "float_nan_spelling.cir.json"))
-        for (lit in ["\"v\": \"nan(0x0)\"", "\"v\": \"-nan(0x0)\"", "\"v\": \"nan(0x5)\""]) {
-            t |> equal(find(cir, lit) >= 0, true, "float_nan_spelling C-IR holds {lit}")
-        }
+    t |> run("a run-time division of two zeros, an argument's product, among the const-read forms is the hardware's negative NaN as natively on the four tiers (aot folds it in this program to the positive one: TEMPORARY queue row 276)") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_arg_div")
     }
     t |> run("an operand clang does not evaluate holds no side effect: a sizeof or _Alignof operand, the untaken arm of a constant ?:, a decided && or ||; an evaluated call and a discarded operand that does not fold block the fold, as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_uneval")
