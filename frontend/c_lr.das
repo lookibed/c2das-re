@@ -654,6 +654,7 @@ def private cp_stop(var cp : CParser; text : string) {
 }
 
 //! the RD parser's `missing`: `text` where clang places a token missing before the cursor
+[cold_path]
 def private cp_missing(var cp : CParser; text : string) {
     cp_failure(cp, c_missing_place(cp.unit, cp.pos), text)
 }
