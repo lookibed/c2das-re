@@ -75,6 +75,12 @@ struct Args {
     show_help : bool
 }
 
+// the shell line the program `--run` runs is started through, its command line the arguments: the
+// spawner hands a child `/dev/null` as stdin, so the line reopens the converter's own stdin through
+// `/proc`, and keeps `/dev/null` for a stdin that does not reopen or is a terminal, which the run,
+// its own process group, cannot read without being stopped
+let CALLER_STDIN = "if (: < /proc/$PPID/fd/0) 2>/dev/null; then exec < /proc/$PPID/fd/0; fi; if [ -t 0 ]; then exec < /dev/null; fi; exec \"$@\""
+
 [export]
 def main : int {
     var args = Args()
@@ -150,7 +156,7 @@ def main : int {
     let script = get_command_line_arguments()[1]
     let repo = dir_name(dir_name(script))
     let no_flags : array<string>
-    let rc = run_tier(res.das_path, args.run, args.out, output, [path_join(repo, "c_runtime"), path_join(repo, "dasCRuntime")], 600.0, no_flags, args.arg)
+    let rc = run_tier(res.das_path, args.run, args.out, output, [path_join(repo, "c_runtime"), path_join(repo, "dasCRuntime")], 600.0, no_flags, args.arg, ["sh", "-c", CALLER_STDIN, "sh"])
     to_log(LOG_INFO, "c2das: {args.run} exited {rc}\n{output}")
     return rc
 }

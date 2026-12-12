@@ -436,3 +436,54 @@ def test_cli_program_args(t : T?) {
     }
     rmdir_rec(dir)
 }
+
+let STDIN_FIXTURE = "converter/tests/fixtures/stdin_sum.c"
+
+// `argv` run as a child process with the file `input` as its stdin, through the shell's redirection:
+// its exit code and output
+def run_on_input(argv : array<string>; input : string; var out : string&) : int {
+    var cmd <- ["sh", "-c", "exec \"$@\" < \"$0\"", input]
+    cmd |> push_from(argv)
+    return run_and_capture(cmd, out, 600.0)
+}
+
+// `converter/main.das -- <STDIN_FIXTURE> --out <dir>/<name> --target linux --run <tier>` as a child process
+def stdin_main_argv(dir, name, tier : string) : array<string> {
+    var argv <- daslang_cmd(CONVERTED_MODULES)
+    argv |> push_from(["converter/main.das", "--", STDIN_FIXTURE, "--out", path_join(dir, name), "--target", "linux", "--run", tier])
+    return <- argv
+}
+
+[test]
+def test_cli_run_stdin(t : T?) {
+    var dir_error : string
+    let dir = create_temp_directory("c2das_cli_stdin", dir_error)
+    if (!empty(dir_error)) {
+        t |> failure("no temp directory: {dir_error}")
+        return
+    }
+    let input = path_join(dir, "input.txt")
+    fwrite(input, "hello, stdin\nsecond line\n")
+    let bin = path_join(dir, "stdin_sum_native")
+    var native : string
+    let built = run_and_capture([default_clang(), "-w", "-funsigned-char", "-o", bin, STDIN_FIXTURE], native, 120.0)
+    t |> equal(built, 0, native)
+    let native_rc = run_on_input([bin], input, native)
+    t |> equal(native_rc, 0, native)
+    t |> equal(native, "2266 25\n")
+    t |> run("a program run by --run reads what main.das is piped, under interp, jit, exe and aot, as the native build does") @(t : T?) {
+        for (tier in ["interp", "jit", "exe", "aot"]) {
+            var out : string
+            let rc = run_on_input(stdin_main_argv(dir, tier, tier), input, out)
+            t |> equal(rc, 0, "{tier}: {out}")
+            t |> equal(program_lines(out), native, tier)
+        }
+    }
+    t |> run("a main.das whose stdin is /dev/null runs the program on an empty stdin") @(t : T?) {
+        var out : string
+        let rc = run_and_capture(stdin_main_argv(dir, "empty", "interp"), out, 600.0)
+        t |> equal(rc, 0, out)
+        t |> equal(program_lines(out), "0 0\n")
+    }
+    rmdir_rec(dir)
+}
