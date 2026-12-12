@@ -6,6 +6,10 @@ their discussion round; **✓** = probe-verified, **(P: …)** = named probe/del
 Standing rule (Boris): variadic libc entries are `[variadic]` macros; everything else is a
 plain das function.
 
+Corrections tagged **(F*n*)** were re-probed on daScript `6401904cf9` (2026-11-14); the tag is a
+plain label. A ✓ that the re-probe did not bear out is corrected in place and tagged. Where the
+translator emits a different shape on purpose, the text says what it emits and why.
+
 ## Memory: the GC ruling (Boris + discussion, 2026-08-21)
 
 **The das GC heap is never used for any C data.** Reason — reachability: das GC is precise
@@ -27,8 +31,15 @@ logic. Consequences:
   `[c_bitfields]`, `[c_function]`, `cstr_array`), alloca emission, setjmp protocol,
   `enum_from_int`, atexit list — the semantic layer only.
 - What can never bind: anything taking a C va_list (our varargs are tuples) and anything
-  calling back into converted code (qsort's comparator CAN bind if the fn-ptr shim wraps —
-  P: qsort callback bridging when we reach it).
+  calling back into converted code. That includes `qsort`/`bsearch` (F33): the CRT cannot call
+  into das at all, shim or not, so no binding takes a converted comparator; both are c_runtime's
+  own (below).
+- The binding states what each function touches (F85): a CRT
+  function that writes through a pointer argument is bound
+  `SideEffects::modifyArgumentAndExternal` and a pointer reader `accessExternal`. With the
+  writers bound `modifyExternal` and the readers `none`, `a = strlen(d); strcpy(d, s);
+  b = strlen(d)` folded into one read on every tier, the interpreter included, and a caller's
+  local passed to a helper whose pointer parameter is not `var` kept its old bytes under the JIT.
 
 ## malloc / free / calloc / realloc — bound CRT (Boris 2026-08-21)
 
@@ -63,25 +74,31 @@ p = realloc(p, n2)               // native realloc: no size bookkeeping on our s
 
 ## mem* family — bound / already present ✓
 
-`memcpy`/`memset` exist as das builtins (probed ✓); `memmove`/`memcmp` bind via
-dasCRuntime alongside the malloc family. All operate on raw pointers — nothing to adapt.
+`memcpy` exists as a das builtin (probed ✓); **`memset` does not** (F2,
+re-probed `6401904cf9`): das has `memset8/16/32/64/128(ptr, value, count)`, the width in the
+name and the count an `int` of elements. C's `memset` binds the CRT through dasCRuntime
+(`crt::memset`, as plan §7 lists it), with `memmove`/`memcmp` and C's own `memcpy`, alongside
+the malloc family; `memset8` is the das-side spelling where c_runtime fills bytes itself. All
+operate on raw pointers — nothing to adapt. The builtin `memcpy` keeps one use: a marshal
+accessor's one-field copy, `memcpy(dst, src, <the field's byte size>)` with a constant `int`
+size, which the JIT folds to a single load where `crt::memcpy` is an opaque call (F81).
 
 ## stdio / FILE* — bound, close to verbatim (Boris 2026-08-21)
 
-das `fio` already wraps the C `FILE*` API nearly 1:1 (`fopen`/`fread`/`fwrite`/`fseek`/
-`ftell`/`fclose`/…); `FILE*` stays an opaque pointer on both sides. Where an entry is
-missing (`ungetc`, `ferror`, `tmpfile`, `setvbuf`, …) it binds through dasCRuntime — same
-CRT, same semantics. printf/scanf families are the variadic exception (lowering-examples.md);
-`fputs`/`fgets`/`puts` bind directly. (P: exact fio-vs-bind split lands with the
-dasCRuntime bind list; Doom mostly bypasses stdio via PureDOOM's file callbacks anyway.)
+The C `FILE*` API binds through dasCRuntime's `crt` module under its C names, not das `fio`
+(`fopen`/`fread`/`fwrite`/`fseek`/`ftell`/`fclose`/`ungetc`/`ferror`/`tmpfile`/`setvbuf`/…) —
+same CRT, same semantics; `FILE*` stays an opaque pointer on both sides. printf/scanf families
+are the variadic exception (lowering-examples.md); `fputs`/`fgets`/`puts` bind directly. (Doom
+mostly bypasses stdio via PureDOOM's file callbacks anyway.)
 
 ## string.h & the string bridge ✓ (Boris 2026-08-21, probed)
 
 das strings are immutable; C strings are mutable `uint8?` memory. Three rules:
 
-1. **Mutating functions bind CRT** via dasCRuntime (`strcpy`/`strcat`/`strncpy`/
-   `sprintf`-into-buffer/…) — they operate on raw `uint8?` memory, das strings never
-   involved. Read-only ones (`strlen`/`strcmp`/`strchr`/`strstr`) bind too (uniform);
+1. **Mutating functions bind CRT** via dasCRuntime (`strcpy`/`strcat`/`strncpy`/…) — they
+   operate on raw `uint8?` memory, das strings never involved. `sprintf`/`snprintf` into a
+   buffer are c_runtime's own `[variadic]` printf family, each directive rendered by the CRT's
+   `snprintf`. Read-only ones (`strlen`/`strcmp`/`strchr`/`strstr`) bind too (uniform);
    `strtod`/`strtol` bind (C locale is the dialect).
 2. **`reinterpret<string>(p)` is the legal bridge C→das** (probed ✓: `print`, `length`,
    content-`==` against das literals all work on a NUL-terminated `uint8?`). It is an
@@ -90,6 +107,8 @@ das strings are immutable; C strings are mutable `uint8?` memory. Three rules:
 3. **das literals are legal C read-only strings** (probed ✓: `reinterpret<uint8?>("hello")`
    is byte-walkable, NUL-terminated, pointer-stable — das literals are interned/static).
    Writing through it is UB — exactly C's write-to-string-literal UB. Symmetric by design.
+   The empty literal is the exception: das's `""` is a null pointer (F10), so C's `""` is the
+   module's one-byte array, `addr(c2das_empty[0])`.
 
 Consequence for lowering (updates lowering-examples.md Strings):
 ```c
@@ -97,7 +116,7 @@ const char *msg = "hello";       /* immutable literal pointer */
 char buf[8] = "abc";             /* mutable array copy */
 ```
 ```das
-var msg : uint8? = unsafe(reinterpret<uint8?>("hello"))   // literal STAYS a literal — readable ✓
+var msg : uint8? = cstr("hello")                           // literal STAYS a literal (`cstr`: its reinterpret<uint8?>) ✓
 var buf : uint8[8] = cstr_array("abc", 8)                  // _str_N byte arrays only for mutable char[] inits
 ```
 
@@ -119,18 +138,23 @@ qsort-family, unstable, same class). Probed bridges:
 - **Raw C memory is sortable as a dim view**: `deref(reinterpret<int[6]?>(raw)) |> sort()` ✓
   — but dim N is compile-time, and C `qsort`'s n is runtime.
 
-Ruling — the general wrapper is c_runtime's own typed generic (the "collection of small
-wrappers"):
+Ruling — the general wrapper is c_runtime's own (the "collection of small wrappers"). As built
+(F33), it is
+C's own signature, not a generic over the element type:
 ```das
-def c_qsort(base : auto(TT)?; n : int; cmp : function<(a, b : void?) : int>)
-    // ~25-line quicksort over pointer arith; TT supplies element size + typed swap via deref;
-    // cmp is the CONVERTED C comparator verbatim (C declares it over const void* — so do we);
-    // call sites: invoke(cmp, reinterpret<void?>(pa), reinterpret<void?>(pb))
-def c_bsearch(key : void?; base : auto(TT)?; n : int; cmp : function<(a, b : void?) : int>) : TT?
+typedef CCompare = function<(var a : void?; var b : void?) : int>
+def c_qsort(base : void?; n : uint64; size : uint64; cmp : CCompare)
+    // the runtime's byte sort, `__builtin_sort_any_cblock` (the engine under daslib's `sort`),
+    // the comparator in a block; runs under the interpreter and the JIT, AOT emits its C++ call;
+    // cmp is the CONVERTED C comparator verbatim
+def c_bsearch(var key : void?; base : void?; n : uint64; size : uint64; cmp : CCompare) : void?
 ```
-Monomorphizes per element type (the converter knows T at every qsort call site — `TT` comes
-from `base`); comparators need zero adaptation. The das-`sort` dim-view path stays
-available for constant-N sites.
+Why not `base : auto(TT)?`: C's call carries `n` and `size` as run-time values and `base` as
+`void *`, so the element type is not at the call site; the converter would have to recover it
+from the comparator's casts, and a `base` reached through a `void *` variable carries none. The
+comparator's pointer positions are `var`, as every data pointer parameter of converted code is
+(lowering-examples.md, Pointers; F34), so a converted comparator arrives with no cast. The
+das-`sort` dim-view path stays available for constant-N sites.
 
 ## atexit ✓ (Boris's form, probed 2026-08-21)
 
@@ -163,26 +187,38 @@ def _c_shutdown {
     c_run_atexit()                   // normal-return path ✓ probed (runs after main, LIFO)
 }
 ```
-`c_exit(code)` calls `c_run_atexit()` before das `exit` — required, since `exit()` skips
-normal context teardown (probed: the unbalanced-env atexit warning); the ran-flag makes
-the two paths safe together. `[finalize(late)]` exists if ordering against other
+`c_exit(code)` calls `c_run_atexit()`, flushes, then ends in das `exit_now(code)` — the atexit
+run is required, since `exit()` skips normal context teardown (probed ✓: `[finalize]` does not
+run) and `exit_now()` ends the process at once; the ran-flag makes the two paths safe together. Not das `exit`: re-probed on `6401904cf9` (F1), `exit(N)` keeps the code but prints `exit(N) called from …` and the
+call stack on stdout, which a stdout-diffing harness would see. `[finalize(late)]` exists if ordering against other
 finalizers ever matters.
 
 ## errno / time.h / rand — bind-first sweep (2026-08-21)
 
-- **errno**: dasCRuntime exposes `c_errno() : int` / `c_set_errno(v)` over the real CRT
-  errno — coherent by construction, since every bound CRT function sets the same one.
-  Converter rewrites `errno` expressions into these calls; `EINVAL`-style constants ride
-  the macro-constant recovery pass.
+- **errno**: dasCRuntime exposes `c_errno() : int` / `c_set_errno(v)` and
+  `c_errno_location() : int?` over the real CRT errno — coherent by construction, since every
+  bound CRT function sets the same one. The converter's `errno.h` spells `errno` as glibc does,
+  `(*__errno_location())`, and that call binds to `crt::c_errno_location`, so reads and writes of
+  `errno` go through the pointer; `EINVAL`-style constants ride the macro-constant recovery
+  pass. Platform fact (F7):
+  `strtol` overflow reads back `ERANGE` and base 1 `EINVAL`, but on glibc the libm calls through
+  the module (`log1p(-2)`, `fmod(1, 0)`, `tgamma(-1)`, `remainder(1, 0)`) return NaN and leave
+  errno at 0, so `EDOM` never arrives from libm there; MSVC's CRT differs. The differential
+  suites compare against a native binary on the same libm, so they stay self-consistent.
 - **time.h**: bind `time`/`clock`/`mktime`/`localtime`/`strftime` as demanded by suites.
-  MSVC ABI mapping: `time_t` = int64, `clock_t` = int (32-bit long), `CLOCKS_PER_SEC` =
-  1000. `struct tm` = nine ints — natural layout, matches the CRT's, so `localtime`'s
-  static `tm*` reads directly. Doom gets time through PureDOOM's `gettime` callback (das
-  harness clock), not time.h.
-- **rand/srand**: bind CRT `rand`/`srand` — the MSVC LCG, so differential outputs match
-  native bit-for-bit. Doom uses its own `M_Random` (converted C).
+  Library types are the host libc's (glibc on linux x86_64) under both dialects: `time_t` =
+  int64, `clock_t` = int64, `CLOCKS_PER_SEC` = 1000000; the msvc dialect sets the widths of the
+  program's own types only (owner 2026-12-12). `struct tm` = glibc's: nine ints, then
+  `__tm_gmtoff` (int64) and `__tm_zone` (`const char *`), 56 bytes — matches the CRT's, so
+  `localtime`'s static `tm*` reads directly. Doom gets time through PureDOOM's `gettime`
+  callback (das harness clock), not time.h.
+- **rand/srand**: bind the host libc's `rand`/`srand` under both dialects (glibc's; the wasm64
+  archive links glibc's generator, `glibc_rand.cpp`), so differential outputs match native
+  bit-for-bit. Doom uses its own `M_Random` (converted C).
 - **getenv**: bind (PureDOOM routes it through its callback anyway).
-- **assert**: C `assert` → c_runtime print of `file:line: expr` + `c_abort()` (exit 3);
+- **assert**: C `assert` → glibc's `__assert_fail`, which c_runtime's `c_assert_fail` serves:
+  glibc's message on stderr, ``<program>: <file>:<line>: <function>: Assertion `<expr>' failed.``,
+  then `c_abort()` (exit 3);
   `NDEBUG` is a sidecar define — both sides of the differential build with the same
   setting.
 - signal.h, locale beyond "C": out of scope (dialect, already ledgered).
@@ -208,9 +244,12 @@ def f(n : int) {
     var _c_astack : uint8[65536]     // per-function arena; limit sidecar-overridable per function
     var _c_aoff = 0
     // c_alloca site expansion (bump + guard, 16-aligned):
-    assert(_c_aoff + n <= 65536)     // over-limit = panic (alloca overflow is UB in C anyway)
-    var buf = addr(_c_astack[_c_aoff])
+    if (_c_aoff + n > 65536) {       // over-limit = panic (alloca overflow is UB in C anyway)
+        panic("alloca past the function's 65536 byte arena")
+    }
+    var _t0 = reinterpret<void?>(addr(_c_astack[_c_aoff]))
     _c_aoff += (n + 15) & ~15
+    var buf : uint8? = reinterpret<uint8?>(_t0)   // C's conversion of alloca's void *
     ...                              // loop allocas keep bumping — accumulate until function exit ✓ C rule
 }
 ```
@@ -218,7 +257,11 @@ Probed ✓: `options stack = 400000` honored; recursion with 128KB arenas per fr
 bump/guard mechanics correct; pointers trivially stable (one frame-resident buffer).
 
 Rules:
-- Constant-size alloca skips the arena: plain `uint8[N]` local.
+- Constant-size alloca goes through the arena too (F24):
+  a das local lives in its block, so a `uint8[N]` local hoisted at an alloca site inside a loop
+  body dies with the iteration, while C's allocation lives to the function's exit and a pointer
+  kept past the iteration dangles. The plain-local shape is correct only for a site at the
+  function's top level, never inside a loop; the translator routes every alloca through the arena.
 - Loop allocas accumulate in the arena until function exit (C rule); each site bumps, none
   reuse.
 - longjmp past the frame: das stack unwinds, arena gone — **exact C semantics, zero

@@ -47,8 +47,8 @@ per C file refuses a C file whose module would take that name, with a test under
 in its code (outside comments and string and character literals, inside a string's
 interpolation), of a `require` whose path, past any `?guard`, has a part named `cbind`,
 `dumper_a` or `dasbind`; of a `require` of a module path under a root other than a sibling file,
-a file named by path, or the module folders `REVIEW.das`'s `MODULE_FOLDERS` names (dasFlex,
-dasBison, c_runtime, daslib); and of the name of a function of `REVIEW.das`'s `SPAWNERS`
+a file named by path, or the module folders `import_closure_gate.das`'s `MODULE_FOLDERS` names (dasFlex,
+dasBison, c_runtime, daslib); and of the name of a function of `import_closure_gate.das`'s `SPAWNERS`
 (`popen`, `system`, `run_and_capture` and the rest) or of the `extern` annotation: the import runs
 Dumper C in the compiler's process, clang-free.** `REVIEW.das` checks it, reading every statement
 a line break or a `;` starts, and the closure transitively through those folders, except
