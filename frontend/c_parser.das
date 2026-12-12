@@ -2598,7 +2598,10 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
         array_context(p, p.ast.nodes[param].b, true, false, true)
         param = p.ast.nodes[param].next
     }
-    if (!redeclared(p, p.ast.nodes[id].a, CBinding.ORDINARY)) {
+    var clash = ""
+    if (p.ast.nodes[f].op == 2) {
+        clash = c_redefinition(p, c_declarator_name(p.ast, p.ast.nodes[id].a), CBinding.ORDINARY, false)
+    } elif (!redeclared(p, p.ast.nodes[id].a, CBinding.ORDINARY)) {
         return -1
     }
     c_declare(p, c_declarator_name(p.ast, p.ast.nodes[id].a), CBinding.ORDINARY)
@@ -2610,19 +2613,20 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
         }
         let ended = kind(p) == int(CTok.UNKNOWN) || kind(p) == int(CTok.EXTENSION)
         var listed = p.ast.nodes[f].b
-        while (!p.failed && listed >= 0) {
-            if (p.ast.nodes[listed].b < 0 && ended) {
-                let name = c_symbol_text(p.unit, p.ast.nodes[listed].a)
-                p.pos = p.ast.nodes[listed].tok
-                stop(p, "parameter '{name}' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int")
-            } elif (p.ast.nodes[listed].b < 0) {
-                fail(p, "a declaration of parameter '{c_symbol_text(p.unit, p.ast.nodes[listed].a)}'")
-            }
+        var untyped = -1
+        while (listed >= 0) {
+            untyped = p.ast.nodes[listed].b < 0 ? listed : untyped
             listed = p.ast.nodes[listed].next
+        }
+        if (!p.failed && untyped >= 0) {
+            let name = c_symbol_text(p.unit, p.ast.nodes[untyped].a)
+            p.pos = p.ast.nodes[untyped].tok
+            stop(p, "parameter '{name}' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int")
         }
         if (!p.failed && ended) {
             stop(p, FN_BODY)
         }
+        redefined(p, p.ast.nodes[id].a, clash)
         if (p.failed) {
             p.pos = p.last
         }

@@ -322,7 +322,8 @@ def private text_unit(text : string; lr : bool) : string {
 // after the name's checks without reading it (S27-a), a missing `;` after each construct clang names, in each place it
 // stands (S29-s), a token after a file-scope function declarator where clang wants the body (S29-f), a `case` or `default`
 // label's missing `:` (S29-l), a missing `)` (S29-p), `]` (S29-b) or builtin's `,` (S29-k), a missing expression (S29-e, S29-x), the tokens after a tag's body (S29-g, S29-h), an error at the end of
-// input past trailing blanks, comments, empty lines and splices (S29-z) and a storage class or function specifier after a type name's
+// input past trailing blanks, comments, empty lines and splices (S29-z), an old-style definition's undeclared
+// parameter, the last first, before its declarator's redefinition (S29-r) and a storage class or function specifier after a type name's
 // specifiers (S29-n); the third
 // field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:`, `)`, `]`, builtin's `,` or expression in clang's text
 // at clang's place, other missing tokens in the repo's `expected <what>, got <token>` convention
@@ -698,7 +699,15 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int x  \n", "S29-z09 1:6: expected ';' after top level declarator", "error: t.c:1:6: expected ';' after top level declarator"),
     ("int x\n\n  \n\n", "S29-z10 1:6: expected ';' after top level declarator", "error: t.c:1:6: expected ';' after top level declarator"),
     ("int x = 1 +\\\n\n", "S29-z12 2:1: expected expression", "error: t.c:2:1: expected expression"),
-    ("int x = 1 + \\\n  \n", "S29-z13 2:3: expected expression", "error: t.c:2:3: expected expression"))
+    ("int x = 1 + \\\n  \n", "S29-z13 2:3: expected expression", "error: t.c:2:3: expected expression"),
+    ("int f(a) \{\}\n", "S29-r01 1:7: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:7: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("typedef int f; int f(a) \{ return 0; \}\n", "S29-r03 1:22: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:22: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int f(a, b) \{\}\n", "S29-r05 1:10: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:10: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int f(a, b, c) int b; \{ return 0; \}\n", "S29-r07 1:13: parameter 'c' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:13: parameter 'c' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int f(a)\n\{\}\n", "S29-r08 1:7: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:7: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int f(a, b) __extension__ int a;\n", "S29-r10 1:13: expected function body after function declarator", "error: t.c:1:13: expected function body after function declarator"),
+    ("typedef int f; int f(a) int a; \{\}\n", "S29-r12 1:20: redefinition of 'f' as different kind of symbol", "error: t.c:1:20: redefinition of 'f' as different kind of symbol"),
+    ("typedef int f; int f(a, b) int a; \{\}\n", "S29-r15 1:25: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:25: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -1489,9 +1498,9 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
 // digest per input set
 let private READING_DIGESTS <- {
-    "text" => 0x5e70b952a3a14756ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
+    "text" => 0xbab2815712cde1d7ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
     "definition" => 0xf4125b89418c3948ul, "file" => 0xa55f1b4485d10673ul, "fixtures" => 0xed92d1a36882197ul,
-    "program" => 0x97678e468ad26a29ul, "prefix" => 0xf168eacaaa2ea278ul, "seam" => 0xa57c9073189f7e64ul,
+    "program" => 0x97678e468ad26a29ul, "prefix" => 0xe55b22c56bcdf08aul, "seam" => 0xa57c9073189f7e64ul,
     "statements" => 0x8b846e1912e3b107ul, "expressions" => 0x55b51b5298997f77ul, "type names" => 0xef83894a784fc268ul
 }
 

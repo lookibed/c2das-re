@@ -308,6 +308,8 @@ struct CLrLexer {
     pass_label : bool   //!< those annotations followed a label
     fp_due : int        //!< a block's `{` whose first item is not scanned yet, -1 otherwise
     kr_f : int          //!< the function declarator of the old-style definition whose declaration list is being read, -1 otherwise
+    kr_clash : string   //!< the redefinition error an old-style definition's declarator raises once its parameters are typed, "" for none
+    kr_clash_d : int    //!< that declarator
     // TEMPORARY - removed in stage 5 (the nest: an old-style bracket's place before its declarator reduces)
     kr_at : int         //!< the first token of an old-style definition's declaration list, scanned before its declarator's reduction; -1 otherwise
     kr_word : int       //!< the refused specifier word of the old-style declaration being read that clang names first (`c_parameter_word_with`), -1 for none
@@ -3416,6 +3418,7 @@ def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
     }
     lx.cp.items |> clear()
     lx.item_due = false
+    lx.kr_clash = ""
     for (b in lx.nest) {
         if (b.kind == CLrNest.BLOCK) {
             lx.cp.fp = b.fp
@@ -3534,7 +3537,9 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
         c_lr_failure(lx.cp, lx.tok.index, c_lr_semi_error(lx, lx.tok.index, "{c_where(lx.cp.unit, lx.tok.index)}: expected ';'"))
         return -1
     }
-    if (!c_lr_redeclared(lx, d, c_lr_binding(lx))) {
+    if (ids >= 0 && shape && top.file) {
+        kr_clash_held(lx, d)
+    } elif (!c_lr_redeclared(lx, d, c_lr_binding(lx))) {
         return -1
     }
     c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
@@ -3908,12 +3913,14 @@ def private old_style_push(var lx : CLrLexer; t : int) {
 def private old_style_bad_byte(lx : CLrLexer; t : int) : tuple<at : int; text : string> {
     return (at = t, text = FN_BODY) if (lx.kr_f < 0)
     var listed = lx.cp.ast.nodes[lx.kr_f].b
-    while (listed >= 0 && lx.cp.ast.nodes[listed].b >= 0) {
+    var untyped = -1
+    while (listed >= 0) {
+        untyped = lx.cp.ast.nodes[listed].b < 0 ? listed : untyped
         listed = lx.cp.ast.nodes[listed].next
     }
-    return (at = t, text = FN_BODY) if (listed < 0)
-    let name = c_spelling(lx.cp.unit, lx.cp.ast.nodes[listed].tok)
-    return (at = lx.cp.ast.nodes[listed].tok, text = "parameter '{name}' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int")
+    return (at = t, text = FN_BODY) if (untyped < 0)
+    let name = c_spelling(lx.cp.unit, lx.cp.ast.nodes[untyped].tok)
+    return (at = lx.cp.ast.nodes[untyped].tok, text = "parameter '{name}' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int")
 }
 
 // the held token is a bad byte or `__extension__` where an old-style definition's declaration list wants its next
@@ -3929,12 +3936,15 @@ def private old_style_bad_due(lx : CLrLexer) : bool {
 // parser's error at the body's `{`, the held token
 def private listed_typed(var lx : CLrLexer; f : int) : bool {
     var listed = lx.cp.ast.nodes[f].b
-    while (listed >= 0 && lx.cp.ast.nodes[listed].b >= 0) {
+    var untyped = -1
+    while (listed >= 0) {
+        untyped = lx.cp.ast.nodes[listed].b < 0 ? listed : untyped
         listed = lx.cp.ast.nodes[listed].next
     }
-    return true if (listed < 0)
+    return true if (untyped < 0)
     lx.cp.body_at = lx.cp.last
-    c_lr_fail(lx.cp, lx.tok.index, "expected a declaration of parameter '{c_symbol_text(lx.cp.unit, lx.cp.ast.nodes[listed].a)}', got '\{'")
+    let name = c_symbol_text(lx.cp.unit, lx.cp.ast.nodes[untyped].a)
+    c_lr_fail(lx.cp, lx.cp.ast.nodes[untyped].tok, "parameter '{name}' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int")
     return false
 }
 
@@ -3962,7 +3972,7 @@ def c_lr_kr_start(var lx : CLrLexer) : bool {
 [arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
 def c_lr_kr_open(var lx : CLrLexer) : bool {
     let f = lx.kr_f
-    return false if (!listed_typed(lx, f))
+    return false if (!listed_typed(lx, f) || (!empty(lx.kr_clash) && kr_clash_raised(lx)))
     lx.kr_f = -1
     lx.kr_at = -1
     return definition_open(lx, f)
@@ -4081,9 +4091,27 @@ def c_lr_name_token(cp : CParser; d : int) : int {
 //! RD parser's `definition` and `compound` open them; false with the RD parser's error for an
 //! identifier list's name no declaration typed (`#c-lr-definitions`).
 [arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
+// the redefinition error of an old-style definition's declarator `d` held until its parameters are typed, as clang
+// raises it once the declaration list is read (the RD parser's `definition`)
+def private kr_clash_held(var lx : CLrLexer; d : int) {
+    let clash = c_redefinition(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx), false)
+    if (!empty(clash)) {
+        lx.kr_clash = clash
+        lx.kr_clash_d = d
+    }
+}
+
+// the held redefinition error raised (`kr_clash`): true once it failed
+[cold_path]
+def private kr_clash_raised(var lx : CLrLexer) : bool {
+    let text = lx.kr_clash
+    lx.kr_clash = ""
+    return !redefined(lx, lx.kr_clash_d, text)
+}
+
 def private definition_open(var lx : CLrLexer; f : int) : bool {
     let brace = lx.tok.index
-    return false if ((lx.cp.ast.nodes[f].op == 2 && !listed_typed(lx, f)) || !unbound_stars(lx.cp, f))
+    return false if ((lx.cp.ast.nodes[f].op == 2 && (!listed_typed(lx, f) || (!empty(lx.kr_clash) && kr_clash_raised(lx)))) || !unbound_stars(lx.cp, f))
     c_parameters_declare(lx.cp, f)
     lx.cp.body_at = brace
     return false if (!enter_at(lx, brace))

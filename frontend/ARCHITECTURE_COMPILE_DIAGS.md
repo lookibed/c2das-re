@@ -190,3 +190,9 @@ main file's last newline when the file ends with one, else past its last byte - 
 comments, empty lines and line splices, in the main file even when an include ends the unit, on a line
 marker's presumed line. The EOF token itself keeps the end of the last token, which the token dumps and
 the missing-token place (`c_missing_place`) read.
+
+An old-style definition whose identifier list names a parameter no declaration typed is clang's
+`parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int` at that
+name - the last such name, as clang reports them last first - and the definition's own redefinition
+error comes after it: both parsers hold it until the declaration list is read (`definition`;
+`kr_clash_held`, `kr_clash_raised`).
