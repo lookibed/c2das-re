@@ -192,3 +192,34 @@ def test_state_values(t : T?) {
     t |> equal(c_warning_state(p.unit, "parentheses", 7, CDiagState.error), CDiagState.warning)
     t |> equal(c_warning_state(p.unit, "parentheses", 10, CDiagState.error), CDiagState.ignored)
 }
+
+[test(description = "the group tree of clang 22.1.8 (`diagtool tree`): -WCL4 holds -Wall, which holds -Wparentheses; `ignored` or `warning` on -WCL4 silences the chained comparison, and the last acting pragma wins whether it names the parent or the child (clang 22.1.8, both triples: probes m01-m03 of audit a7a1-0b4a36e0, o02)")]
+def test_group_tree(t : T?) {
+    both(t, [("m01_cl4.c", "#pragma clang diagnostic ignored \"-WCL4\"\n{F}\n")], GROUPED)
+    both(t, [("m02_cl4_warning.c", "#pragma clang diagnostic warning \"-WCL4\"\n{F}\n")], GROUPED)
+    // clang refuses: m03 3:43, the parent's error after the child's ignored
+    both(t, [("m03_cl4_error_after_ign.c", "#pragma clang diagnostic ignored \"-Wparentheses\"\n#pragma clang diagnostic error \"-WCL4\"\n{F}\n")],
+         "error: m03_cl4_error_after_ign.c:3:43: {CHAINED}")
+    // clang refuses: o02 3:43, the child's error after the parent's ignored
+    both(t, [("o02_parent_ign_child_error.c", "#pragma clang diagnostic ignored \"-WCL4\"\n#pragma clang diagnostic error \"-Wparentheses\"\n{F}\n")],
+         "error: o02_parent_ign_child_error.c:3:43: {CHAINED}")
+}
+
+// the state of `group` at the name declared after each of `parents`' `ignored` pragmas, each in a push and
+// pop of its own, then at a name after the last pop: the states joined by blanks
+def private states_under(group : string; parents : array<string>) : string {
+    var mem = new PpMemoryProvider()
+    let blocks = join([for (g in parents); "#pragma clang diagnostic push\n#pragma clang diagnostic ignored \"-W{g}\"\nint x;\n#pragma clang diagnostic pop\n"], "")
+    mem->add("main.c", blocks + "int z;\n")
+    var p : CParser
+    c_parser_open_source(p, mem, "main.c", array<string>(), array<string>(), false, -1l, features_path("linux"))
+    return "parse error: {p.err}" if (p.failed)
+    return join([for (k in range(length(parents) + 1)); "{c_warning_state(p.unit, group, k * 3 + 1, CDiagState.error)}"], " ")
+}
+
+[test(description = "the rows of the next groups: -Wimplicit-function-declaration is held by -WCL4, -Wall, -Wimplicit and -Wmost, -Wint-conversion by -Wconversion, -Wint-conversions and -Wnon-gcc; an `ignored` pragma on each silences it, the state after its pop is the default; -Wall and -Wmost do not hold -Wint-conversion (clang 22.1.8, both triples: probes t_ifd_*, t_ic_*, t_ic_neg_*)")]
+def test_next_groups(t : T?) {
+    t |> equal(states_under("implicit-function-declaration", ["CL4", "all", "implicit", "most"]), "ignored ignored ignored ignored error")
+    t |> equal(states_under("int-conversion", ["conversion", "int-conversions", "non-gcc"]), "ignored ignored ignored error")
+    t |> equal(states_under("int-conversion", ["all", "most"]), "error error error")
+}

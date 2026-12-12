@@ -14,9 +14,19 @@ enum CDiagState {
     error       //!< an error: the unit has no C-IR
 }
 
-//! Per warning group, an umbrella group that holds it in clang 22.1.8, `everything` aside, which holds
-//! every group: only the pairs a probe shows (`parentheses` is in `all`, not in `most` or `extra`).
-let private UMBRELLAS = fixed_array(("parentheses", "all"))
+//! Per warning group the frontend asks about, each group that holds it, transitively, in the group tree
+//! `diagtool tree` of the pinned clang 22.1.8 prints (`everything`, which holds every group, aside).
+//! Generated: every group listed above the group on its paths through that tree. A group a new caller
+//! asks about gets its rows the same way, from the same command's output, before its first use.
+let private UMBRELLAS = fixed_array(("parentheses", "CL4"),
+    ("parentheses", "all"),
+    ("implicit-function-declaration", "CL4"),
+    ("implicit-function-declaration", "all"),
+    ("implicit-function-declaration", "implicit"),
+    ("implicit-function-declaration", "most"),
+    ("int-conversion", "conversion"),
+    ("int-conversion", "int-conversions"),
+    ("int-conversion", "non-gcc"))
 
 // whether a diagnostic pragma's option `option` (`-W<group>`) names warning group `group` or a group
 // holding it

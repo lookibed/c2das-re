@@ -34,9 +34,14 @@ every group is ignored, a group mapped to an error included: clang hides `-Wpare
 `-Wint-conversion` there, under a pragma `error` too. Elsewhere the group starts at its default and
 the diagnostic pragmas of the ledger (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-diagnostic`, only those
 that act) before the token in the unit's token order set it: `ignored`, `warning`, and `error` or
-`fatal` (an error), for the group itself, for `everything`, or for an umbrella group the helper's
-table holds it in - `parentheses` in `all`, not in `most` or `extra`, nor a subgroup's pragma for
-it; a `push` saves the state and a `pop` restores it. The order is the translation unit's, so a
+`fatal` (an error). A pragma naming a group acts on every warning in that group's subtree of clang's
+group tree, so it sets the group when it names the group itself, `everything`, or any group above it
+in the tree; the last acting pragma before the place wins, whichever of them it names. The groups
+above a group are data generated from `diagtool tree` of the pinned clang 22.1.8 (`UMBRELLAS`: every
+group on the paths from the tree's roots down to it), rows for each group the frontend asks about:
+`parentheses` (under `all`, under `CL4`; not under `most` or `extra`), `implicit-function-declaration`
+(`implicit`, `most`, `all`, `CL4`) and `int-conversion` (`int-conversions`, `conversion`, `non-gcc`).
+A `push` saves the state and a `pop` restores it. The order is the translation unit's, so a
 pragma in an included file acts after the include returns and a `_Pragma` between two operators
 acts on the later one; a `-Wno-` or `-Werror=` spelling, an unknown group and a pragma with a token
 after its option make no entry, as in clang. A macro's tokens take the state at the macro's use,
