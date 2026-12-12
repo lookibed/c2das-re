@@ -8,12 +8,36 @@ clang has none for.
 ## 145. A chained comparison {#c-exprs-chained}
 
 A relational operator (`<`, `>`, `<=`, `>=`) whose left operand is a relational comparison not in
-parentheses is an error of clang under the project's flags (`-Wparentheses`, an error by default
-that `-w` does not silence): "chained comparison 'X <op1> Y <op2> Z' does not behave the same as a
-mathematical expression", the letters as clang writes them and the two operators as written
-(`chained_comparison`, `c_exprs.das`). It stands at the outer operator; an operator a macro's body
-wrote stands at that macro's use, the place the token reader gives the token
-(`ARCHITECTURE_EXPAND.md#pp-places`). The check reads the parse tree after both operands are
-built, so a parenthesized left operand (a PAREN node, the macro's parentheses too) passes, and a
-longer chain fails at its innermost pair first, as clang's first error does. An equality operator
-on either side, and a relational one over an equality, is no error and is typed as clang groups it.
+parentheses is clang's diagnostic "chained comparison 'X <op1> Y <op2> Z' does not behave the same
+as a mathematical expression", the letters as clang writes them and the two operators as written
+(`chained_comparison`, `c_exprs.das`). It is a warning of group `-Wparentheses` that clang maps to
+an error by default, so `-w` leaves it an error; the builder raises it only where the group's state
+at the outer operator is error (section 146) and converts the comparison as clang groups it,
+`(X <op1> Y) <op2> Z`, elsewhere. The forms held to clang are the probed ones: the plain form, in a
+return, an `if`, a static, a file-scope initializer, an enumerator and `sizeof`, mixed operand
+types, a longer chain, a sum between the operators, a macro's operator; and the states of section
+146. It stands at the outer operator; an operator a macro's body wrote stands at that macro's use,
+the place the token reader gives the token (`ARCHITECTURE_EXPAND.md#pp-places`). The check reads
+the parse tree after both operands are built, so a parenthesized left operand (a PAREN node, the
+macro's parentheses too) passes, and a longer chain fails at its innermost pair first, as clang's
+first error does. An equality operator on either side, and a relational one over an equality, is no
+error and is typed as clang groups it.
+
+## 146. A warning group's state at a token {#c-diag-state}
+
+`c_warning_state` (`c_diag_state.das`) answers clang's state of a warning group at a token - error,
+warning (which the project's `-w` hides) or ignored - from the two states the preprocessor keeps,
+and `c_clang_warning_error` raises a warning clang maps to an error by default only where that
+state is error. At a token whose expansion place is a system header's line
+(`CToken.system`, `pp_system_line` as the token's inclusion read it; `ARCHITECTURE_PP_SYSTEM.md`)
+every group is ignored, a group mapped to an error included: clang hides `-Wparentheses` and
+`-Wint-conversion` there, under a pragma `error` too. Elsewhere the group starts at its default and
+the diagnostic pragmas of the ledger (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-diagnostic`, only those
+that act) before the token in the unit's token order set it: `ignored`, `warning`, and `error` or
+`fatal` (an error), for the group itself, for `everything`, or for an umbrella group the helper's
+table holds it in - `parentheses` in `all`, not in `most` or `extra`, nor a subgroup's pragma for
+it; a `push` saves the state and a `pop` restores it. The order is the translation unit's, so a
+pragma in an included file acts after the include returns and a `_Pragma` between two operators
+acts on the later one; a `-Wno-` or `-Werror=` spelling, an unknown group and a pragma with a token
+after its option make no entry, as in clang. A macro's tokens take the state at the macro's use,
+a system header's macro used in a user file included.

@@ -181,6 +181,7 @@ struct CToken {
     copy : int          //!< an index of the expansion's `copies`; 0 for none
     annot : CAnnot      //!< of an `UNKNOWN` token, the pragma annotation it is
     annot_pragma : int = -1 //!< of a `fp` or `loop` annotation, its entry in the preprocessor's `pragmas`
+    system : bool       //!< its expansion place is a system header's line, as its inclusion read it (`pp_system_line`)
 }
 
 //! The annotation token clang's preprocessor hands its parser for a pragma that parser takes: the
@@ -414,7 +415,7 @@ def private kept(var unit : CUnit; kind : int) : CToken {
     var tok = CToken(kind = kind, sym = out.tok.sym, spelled = out.spelled, buffer = out.buffer, at = out.at, len = out.len,
                      file = out.pname, line = int(out.pline), col = at.col, read_file = as_read ? unit.pp.files[at.file].name : out.pname,
                      read_line = as_read ? at.line : int(out.pline), expanded = out.call >= 0, call = call,
-                     made_by = out.call, copy = out.copy)
+                     made_by = out.call, copy = out.copy, system = pp_system_line(unit.pp, at.file, at.line))
     if (out.spelled == PpSpelled.scratch || out.spelled == PpSpelled.symbol) {
         let span = pp_token_span(unit.pp)
         tok.spelled = PpSpelled.scratch
@@ -762,7 +763,8 @@ def c_tokens_read(var unit : CUnit) : bool {
             unit.toks |> push(colon) // nolint:STYLE012 - the colons append to the unit's tokens
             unit.toks |> push(CToken(kind = colon.kind, sym = -1, spelled = colon.spelled, buffer = colon.buffer, at = colon.at + 1, len = 1,
                                      read_file = colon.read_file, read_line = colon.read_line, expanded = colon.expanded, call = colon.call, copy = colon.copy,
-                                     made_by = colon.made_by, file = colon.file, line = colon.line, col = colon.expanded ? colon.col : colon.col + 1))
+                                     made_by = colon.made_by, file = colon.file, line = colon.line, col = colon.expanded ? colon.col : colon.col + 1,
+                                     system = colon.system))
             continue
         } elif (kind == int(CTok.EOF)) {
             unit.err = number_error(unit)

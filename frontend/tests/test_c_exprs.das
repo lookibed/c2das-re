@@ -892,6 +892,9 @@ def test_chained_comparison(t : T?) {
         t |> equal(source_ir_of("#define LT(x, y) x < y\n{F}LT(a, b) < c; \}"), "error: main.c:2:46: chained comparison 'X < Y < Z' {CHAINED}")
         t |> equal(source_ir_of("#define CH(x, y, z) x < y < z\n{F}CH(a, b, c); \}"), "error: main.c:2:37: chained comparison 'X < Y < Z' {CHAINED}")
         t |> equal(source_ir_of("#define LT(x, y) x < y\n{F}a < LT(b, c); \}"), "error: main.c:2:41: chained comparison 'X < Y < Z' {CHAINED}")
+        // queue row 246: clang refuses the operator an argument token is at its own place, 2:46 (both triples, probe e15_macroarg.c);
+        // Dumper C places it at the macro's name until the row lands, and the arm fails then, to be set to 2:46
+        t |> equal(source_ir_of("#define ID(x) x\n{F}ID(a < b < c); \}"), "error: main.c:2:37: chained comparison 'X < Y < Z' {CHAINED}")
     }
 }
 
