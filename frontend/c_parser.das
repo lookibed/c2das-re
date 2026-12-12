@@ -1059,8 +1059,6 @@ def private specifiers(var p : CParser; place : CSpecifiers; var typed : bool&) 
         if (is_storage && place == CSpecifiers.OLD_STYLE && k != int(CTok.REGISTER)) {
             storage = old_style_word(p, storage, list.head < 0)
             break if (storage < 0)
-        } elif (is_storage && place == CSpecifiers.PARAMETER && storage == 0 && k == int(CTok.REGISTER)) {
-            storage = 1 << (k - int(CTok.TYPEDEF))
         } elif (is_storage && place != CSpecifiers.TYPE_NAME && k <= int(CTok.THREAD_LOCAL)) {
             storage = with_storage(storage, k)
             if (storage < 0) {
