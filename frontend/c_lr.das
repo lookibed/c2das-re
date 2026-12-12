@@ -3440,6 +3440,8 @@ def c_lr_refused(var lx : CLrLexer; err : string) {
 [cold_path]
 def c_lr_end_placed(cp : CParser; t : int; err : string) : string {
     return err if (t != cp.last || cp.unit.toks[t].kind != int(CTok.EOF))
+    let at_end = ends_with(err, ": expected a declarator, got end of input") ? c_tag_definition_at_end(cp, t) : ""
+    return at_end if (!empty(at_end))
     let tok = cp.unit.toks[t]
     let kept = "{c_file_name(cp.unit, tok.file)}:{tok.line}:{tok.col}: "
     return starts_with(err, kept) ? "{c_error_where(cp.unit, t)}: {slice(err, length(kept))}" : err

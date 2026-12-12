@@ -336,6 +336,14 @@ def private fail(var p : CParser; expected : string; clang : string = "") {
         stop(p, empty(clang) ? "expected {expected}" : clang)
         return
     }
+    let at_end = expected == "a declarator" ? c_tag_definition_at_end(p, p.pos) : ""
+    if (!empty(at_end)) {
+        if (!p.failed) {
+            failure(p, p.pos, at_end)
+        }
+        p.pos = p.last
+        return
+    }
     let got = kind(p) == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.unit, p.pos)}'"
     stop(p, "expected {expected}, got {got}")
 }
@@ -643,6 +651,22 @@ def c_tag_definition_unended(p : CParser; at : int) : string {
     return "" if (at <= 0 || at >= p.last || p.unit.toks[at].kind != int(CTok.IDENTIFIER))
     let next = p.unit.toks[at + 1].kind
     return "" if (next != int(CTok.IDENTIFIER) && next != int(CTok.STAR))
+    return tag_definition_before(p, at, true)
+}
+
+//! Clang's error at the end of input `t` where a declaration's declarator is due right after a tag's definition among
+//! its specifiers, attributes alone after it: `expected ';' after struct|union|enum` where a token missing before
+//! `t` is placed; "" otherwise.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def c_tag_definition_at_end(p : CParser; t : int) : string {
+    return "" if (t != p.last || t <= 0 || p.unit.toks[t].kind != int(CTok.EOF))
+    return tag_definition_before(p, t, false)
+}
+
+// clang's `expected ';' after struct|union|enum` for the tag definition that ends the specifiers before token `at` -
+// past the attributes after it, and the qualifiers and function specifiers when `words` - at the end of its `}` when
+// `words`, else where a token missing before `at` is placed; "" otherwise
+def private tag_definition_before(p : CParser; at : int; words : bool) : string {
     var t = at - 1
     while (t >= 0) {
         let k = p.unit.toks[t].kind
@@ -650,7 +674,7 @@ def c_tag_definition_unended(p : CParser; at : int) : string {
             let open = paren_open_before(p, t)
             break if (open < 1 || (p.unit.toks[open - 1].kind != int(CTok.ATTRIBUTE) && p.unit.toks[open - 1].kind != int(CTok.ALIGNAS)))
             t = open - 2
-        } elif ((k >= int(CTok.CONST) && k <= int(CTok.NORETURN)) || k == int(CTok.ATTRIBUTE)) {
+        } elif ((words && k >= int(CTok.CONST) && k <= int(CTok.NORETURN)) || k == int(CTok.ATTRIBUTE)) {
             t--
         } else {
             break
@@ -659,7 +683,7 @@ def c_tag_definition_unended(p : CParser; at : int) : string {
     return "" if (t < 0 || p.unit.toks[t].kind != int(CTok.RBRACE))
     let open = brace_open_before(p, t)
     let kw = open >= 0 ? tag_keyword_of(p, open) : -1
-    return kw >= 0 ? "{c_missing_place(p.unit, t + 1)}: expected ';' after {c_kind_name(kw)}" : ""
+    return kw >= 0 ? "{c_missing_place(p.unit, words ? t + 1 : at)}: expected ';' after {c_kind_name(kw)}" : ""
 }
 
 // the constructs whose `;` clang takes with `ExpectAndConsumeSemi`, which reads a stray `)` or `]` before it

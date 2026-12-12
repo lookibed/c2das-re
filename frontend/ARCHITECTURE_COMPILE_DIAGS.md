@@ -192,7 +192,10 @@ enum's `:` in a record body; the end of input is an entry's end. Any other token
 struct|union|enum` where clang places the missing `;` (`c_tag_end_refused`; both parsers ask only for the
 kinds `C_TAG_END_ASKS` marks). An identifier among the specifiers after a tag's definition that an
 identifier or `*` follows is the same error at the end of the definition's `}`
-(`c_tag_definition_unended`), where the parsers would raise a missing `;` or a redefinition at the name.
+(`c_tag_definition_unended`), where the parsers would raise a missing `;` or a redefinition at the name. Where
+the end of input stands for the declarator right after a tag's body and its attributes, it is the same error at
+the place of a token missing before the end, not the end of input's (`c_tag_definition_at_end`); a qualifier after
+the body leaves clang's missing declarator.
 
 An error at the end of input stands where clang's lexer puts it (`c_error_where`, `c_end_where`): at the
 main file's last newline when the file ends with one, else past its last byte - past trailing blanks,

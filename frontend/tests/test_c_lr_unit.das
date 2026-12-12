@@ -893,6 +893,30 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("__typeof__ x;\n", "RF31-L5-h 1:12: expected '(' after '__typeof__'", "error: t.c:1:12: expected '(' after '__typeof__'"),
     ("void f(__typeof__ x y);\n", "RF31-L5-i 1:19: expected '(' after '__typeof__'", "error: t.c:1:19: expected '(' after '__typeof__'"),
     ("typedef int T; __typeof__ T z;\n", "RF31-L5-j 1:27: expected '(' after '__typeof__'", "error: t.c:1:27: expected '(' after '__typeof__'"),
+    ("struct S \{ int a; \}", "RF31-L3-a 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("enum E \{ A \}", "RF31-L3-b 1:13: expected ';' after enum", "error: t.c:1:13: expected ';' after enum"),
+    ("struct S \{ int a; \} /* c */\n", "RF31-L3-c 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \}\n\n", "RF31-L3-d 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("union U \{ int a; \}", "RF31-L3-e 1:19: expected ';' after union", "error: t.c:1:19: expected ';' after union"),
+    ("struct S \{ int a; \}\\\n", "RF31-L3-f 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \}\n", "RF31-L3-g 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("enum E \{ A \}\n\n", "RF31-L3-h 1:13: expected ';' after enum", "error: t.c:1:13: expected ';' after enum"),
+    ("struct T \{ struct S \{ int a; \} \}", "RF31-L3-i 1:32: expected member name or ';' after declaration specifiers", "error: t.c:1:32: expected a declarator, got '\}'"),
+    ("void f(void) \{ struct S \{ int a; \} \}", "RF31-L3-j 1:36: expected identifier or '('", "error: t.c:1:36: expected a declarator, got '\}'"),
+    ("void f(void) \{ struct S \{ int a; \}", "RF31-L3-k 1:35: expected ';' after struct", "error: t.c:1:35: expected ';' after struct"),
+    ("struct S \{ int a; \} // c\n", "RF31-L3-l 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} x", "RF31-L3-m 1:22: expected ';' after top level declarator", "error: t.c:1:22: expected ';' after top level declarator"),
+    ("struct S \{ int a; \} x", "RF31-L3-n 1:22: expected ';' after top level declarator", "error: t.c:1:22: expected ';' after top level declarator"),
+    ("struct T \{ struct S \{ int a; \}", "RF31-L3-o 1:31: expected ';' after struct", "error: t.c:1:31: expected ';' after struct"),
+    ("void f(void) \{ enum E \{ A \}", "RF31-L3-p 1:28: expected ';' after enum", "error: t.c:1:28: expected ';' after enum"),
+    ("struct S \{ int a; \} const", "RF31-L3-q 1:26: expected identifier or '('", "error: t.c:1:26: expected a declarator, got end of input"),
+    ("struct S \{ int a; \} __attribute__((packed))", "RF31-L3-r 1:44: expected ';' after struct", "error: t.c:1:44: expected ';' after struct"),
+    ("typedef struct S \{ int a; \}", "RF31-L3-s 1:28: expected ';' after struct", "error: t.c:1:28: expected ';' after struct"),
+    ("static struct S \{ int a; \}\n/* c */\n", "RF31-L3-t 1:27: expected ';' after struct", "error: t.c:1:27: expected ';' after struct"),
+    ("struct S \{ int a; \} _Alignas(4)", "RF31-L3-u 1:20: expected ';' after struct", "error: t.c:1:20: expected ';' after struct"),
+    ("struct S \{ int a; \} __attribute__((packed)) const", "RF31-L3-v 1:50: expected identifier or '('", "error: t.c:1:50: expected a declarator, got end of input"),
+    ("struct S \{ int a; \} __attribute__((packed))\n\n", "RF31-L3-w 1:44: expected ';' after struct", "error: t.c:1:44: expected ';' after struct"),
+    ("const struct S \{ int a; \}", "RF31-L3-x 1:26: expected ';' after struct", "error: t.c:1:26: expected ';' after struct"),
     ("void w(foo y\n", "S30-i14 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
     ("void w(foo\n", "S30-i15 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
     ("int f(a\n", "S30-i16 1:7: unknown type name 'a'", "error: t.c:1:7: expected a parameter declaration, got 'a'"))
@@ -904,7 +928,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, a block item of attributes alone before an ordinary name and its look-alikes elsewhere, a parameter list whose first name no `,` or `)` follows (an unknown type name, not an identifier list), a `typeof` with no `(`, names redeclared after an inner scope closed, enumerator redefinitions, `_Atomic(` types, parameters' refused words, untyped parameters and block items, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)`, `]`, builtin's `,` or expression, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, a block item of attributes alone before an ordinary name and its look-alikes elsewhere, a parameter list whose first name no `,` or `)` follows (an unknown type name, not an identifier list), a `typeof` with no `(`, a tag's body the end of input ends, names redeclared after an inner scope closed, enumerator redefinitions, `_Atomic(` types, parameters' refused words, untyped parameters and block items, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)`, `]`, builtin's `,` or expression, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
