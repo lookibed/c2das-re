@@ -289,3 +289,36 @@ def test_header_dependency(t : T?) {
     let second = cached_run(dir)
     t |> success(find(second, "value=2") >= 0, second)
 }
+
+// the module `<name>_mod` and the program `root.das` of `dir` over the C file `<name>.c`, written
+// there: the program prints the C file's `value()`
+def private write_cached_program(dir, name, c_text : string) {
+    mkdir_rec(dir)
+    fwrite(path_join(dir, "{name}.c"), c_text)
+    fwrite(path_join(dir, "{name}_mod.das"), "options gen2\noptions solid_context\n\nmodule {name}_mod public\n\nrequire ../../c_import/c_import.das public\n\n%c_import~ {name}.c %%\n")
+    fwrite(path_join(dir, "root.das"), "options gen2\noptions stack = 8388608\noptions strict_aliasing = false\n\nrequire {name}_mod\n\n[export]\ndef main \{\n    print(\"value=\{value()\}\\n\")\n\}\n")
+}
+
+[test(description = "a path a false `__has_include` probed is a module-cache dependency: after the header appears there, the cached importing module is converted again and the program sees the other branch", timeout = 1200)]
+def test_absent_dependency(t : T?) {
+    let dir = "out/c_import_absent"
+    write_cached_program(dir, "probe", "#if __has_include(\"absent.h\")\n#include \"absent.h\"\n#else\n#define VALUE 1\n#endif\nint value(void) \{ return VALUE; \}\n")
+    remove(path_join(dir, "absent.h"))
+    let first = cached_run(dir)
+    t |> success(find(first, "value=1") >= 0, first)
+    fwrite(path_join(dir, "absent.h"), "#define VALUE 2\n")
+    let second = cached_run(dir)
+    t |> success(find(second, "value=2") >= 0, second)
+}
+
+[test(description = "a quoted header found among the own headers after the includer's folder: after a header of that name appears in the includer's folder, the cached importing module is converted again and the program reads the new one", timeout = 1200)]
+def test_search_order_dependency(t : T?) {
+    let dir = "out/c_import_search"
+    write_cached_program(dir, "order", "#include \"limits.h\"\n#ifdef SHADOWED\nint value(void) \{ return SHADOWED; \}\n#else\nint value(void) \{ return 1; \}\n#endif\n")
+    remove(path_join(dir, "limits.h"))
+    let first = cached_run(dir)
+    t |> success(find(first, "value=1") >= 0, first)
+    fwrite(path_join(dir, "limits.h"), "#define SHADOWED 2\n")
+    let second = cached_run(dir)
+    t |> success(find(second, "value=2") >= 0, second)
+}

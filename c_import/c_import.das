@@ -97,9 +97,10 @@ def public c_import_strip(text : string) : string {
 }
 
 // the engine's program compiled from `engine` and simulated, its `c_import_engine_convert` called
-// with `paths` and `defines`: the converted text; `opened` gets the files the preprocessor opened and
-// every file of the engine's program, `error` the failure of any step
-def private run_engine(engine : string; paths, defines : array<string>; var opened : array<string>; var error : string&) : string {
+// with `paths` and `defines`: the converted text; `opened` gets the files the preprocessor read or
+// found and every file of the engine's program, `absent` the paths the preprocessor probed and found
+// nothing at, `error` the failure of any step
+def private run_engine(engine : string; paths, defines : array<string>; var opened, absent : array<string>; var error : string&) : string {
     let path_lines = join(paths, "\n")
     let path_words = join(paths, " ")
     let define_lines = join(defines, "\n")
@@ -127,11 +128,12 @@ def private run_engine(engine : string; paths, defines : array<string>; var open
                     var converted = ""
                     var failure = ""
                     var files = ""
+                    var missing = ""
                     // a failure inside the engine (a panic, a stack overflow) comes back as this
                     // context's exception, which without the recover ends the macro with no error
                     try {
                         unsafe {
-                            *context |> invoke_in_context("c_import_engine_convert", path_lines, define_lines, addr(converted), addr(failure), addr(files))
+                            *context |> invoke_in_context("c_import_engine_convert", path_lines, define_lines, addr(converted), addr(failure), addr(files), addr(missing))
                         }
                     } recover {
                         error = "the engine {engine} failed converting {path_words}: {this_context().last_exception}"
@@ -140,6 +142,7 @@ def private run_engine(engine : string; paths, defines : array<string>; var open
                     text = clone_string(converted)
                     error = clone_string(failure)
                     opened |> push_from([for (line in split(files, "\n")); clone_string(line); where !empty(line)])
+                    absent |> push_from([for (line in split(missing, "\n")); clone_string(line); where !empty(line)])
                 }
             }
         }
@@ -151,10 +154,10 @@ def private run_engine(engine : string; paths, defines : array<string>; var open
 }
 
 // the converted text of `paths` with `defines`, by the engine beside this module's file in `prog`
-def private c_import_convert(prog : ProgramPtr; paths, defines : array<string>; var opened : array<string>; var error : string&) : string {
+def private c_import_convert(prog : ProgramPtr; paths, defines : array<string>; var opened, absent : array<string>; var error : string&) : string {
     let engine = path_join(dir_name(string(find_module_via_rtti(prog, "c_import").fileName)), C_IMPORT_ENGINE)
     add_module_cache_dependency(engine)
-    return run_engine(engine, paths, defines, opened, error)
+    return run_engine(engine, paths, defines, opened, absent, error)
 }
 
 // whether the program `prog` writes `options <name>` (true)
@@ -287,10 +290,14 @@ class CImportReader : AstReaderMacro {
             macro_error(prog, info, "c_import: {module_file} does not write `options solid_context`, which the converted C needs in the module that holds it: add that line to {module_file}")
             return ""
         }
-        var opened : array<string>
-        let text = c_import_convert(prog, paths, body.defines, opened, error)
+        var opened, absent : array<string>
+        let text = c_import_convert(prog, paths, body.defines, opened, absent, error)
+        // a path probed and not found is pinned absent: a file created there misses the cache
         for (file in opened) {
             add_module_cache_dependency(file)
+        }
+        for (path in absent) {
+            add_module_cache_dependency(path)
         }
         if (!empty(error)) {
             macro_error(prog, info, "c_import: {error}")

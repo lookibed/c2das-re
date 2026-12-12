@@ -21,11 +21,16 @@ compiles and splices the converted das text into that module.
 A module writes `%c_import~ <files> [| <defines>] %%` at top level and `require`s `c_import`
 with `public` (section 8).
 The reader collects the body up to `%%`; its `suffix` reads the body (section 3), checks each file
-exists, converts the files (section 4), names every file the preprocessor opened for them as a
-module-cache dependency (`add_module_cache_dependency` over `dumper_c_tu_files`'s list: the named C
-files, the headers they include, nested and own ones too, a failed run's as far as it read), so a
-changed file compiles the module again and an unchanged set is served from the cache without the
-macro running, strips the text (section 5) and returns it as the text spliced at the macro's line. Each failure is a `macro_error` at the macro's
+exists, converts the files (section 4), names every file the preprocessor read or found for them
+as a module-cache dependency (`add_module_cache_dependency` over `dumper_c_tu_files`'s `files`: the
+named C files, the headers they include, nested and own ones too, a failed run's as far as it read),
+and every path it probed and found nothing at too (its `absent`: a false `__has_include` or
+`__has_embed` target, each earlier candidate of a found header: the name in the includer's folder,
+in each include folder before the one that holds it). The module cache keeps each dependency's size and hash, a missing file's as absent,
+and compares them when it loads the module, so a changed or removed file, or a file created at an
+absent path, compiles the module again, and an unchanged set is served from the cache without the
+macro running. A file created at an absent path whose bytes the run would not change (a header
+that shadows another with the same text) recompiles the module all the same. The macro then strips the text (section 5) and returns it as the text spliced at the macro's line. Each failure is a `macro_error` at the macro's
 line, its text starting `c_import: `; a failure of Dumper C or the emitter carries the C file's
 `file:line:col` the frontend or the emitter gives.
 
