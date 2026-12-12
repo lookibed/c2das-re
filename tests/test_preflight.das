@@ -188,6 +188,26 @@ def test_per_file_lane(t : T?) {
     rmdir_rec(dir)
 }
 
+// the words of the line of `script` that starts `prefix`, up to the `close` byte that ends the list
+def private listed_words(script, prefix, close : string) : array<string> {
+    for (line in split(script, "\n")) {
+        if (starts_with(line, prefix)) {
+            let rest = slice(line, length(prefix))
+            return <- [for (word in split(slice(rest, 0, find(rest, close)), " ")); word; where !empty(word)]
+        }
+    }
+    return <- array<string>()
+}
+
+[test(description = "c_import/tests is a default suite of the tests lane with a budget of its own, and c_import a folder the format, lint and compile gates read")]
+def test_c_import_in_lanes(t : T?) {
+    let script = fread("scripts/preflight.sh")
+    t |> success(has_value(listed_words(script, "suite_order=(", ")"), "c_import/tests"), "suite_order")
+    t |> success(has_value(listed_words(script, "test_groups=(", ")"), "c_import/tests"), "test_groups")
+    t |> success(has_value(listed_words(script, "read -ra suite_timeouts <<< \"$\{PREFLIGHT_SUITE_TIMEOUTS-", "\}"), "c_import/tests=1800"), "suite_timeouts")
+    t |> success(has_value(listed_words(script, "das_dirs=(); for d in $\{PREFLIGHT_DAS_DIRS-", "\}"), "c_import"), "das_dirs")
+}
+
 // `scripts/preflight.sh --only lint` over the `.das` files of `dir` alone, at env.sh's log level
 def private lint_gate(dir : string; var out : string&) : int {
     let cmd = "DAS_LOG_LEVEL=info PREFLIGHT_DAS_DIRS=\"$1\" exec bash scripts/preflight.sh --only lint 2>&1"

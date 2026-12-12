@@ -35,7 +35,7 @@ review-md    fast   the REVIEW.das gates of every folder the diff touches
 pp-oracle    fast   the token oracle's fast set, `compare/pp/run.das -- --pp6 --fast` (the fixtures, the own headers, c-testsuite, fetched by its fetch.sh, and the oracle's fixture lists): no unit differs from clang -E, every clang/gcc disagreement where the preprocessor gives gcc's answer is listed in compare/pp/implementation_defined.txt with its difference
 criteria     fast   a report: the readability criteria of metrics/criteria_linux.json, the delta against the base's and the sample's freshness; red only when the capture is missing or unreadable
 pp-oracle-full lane the token oracle's full set, `--pp6 --full` (the fast set, gcc-torture, Lua, PureDOOM, chibicc, the Rust checkout's projects, every list of compare/pp/corpus/), each corpus fetched by its fetch.sh first, every list line naming a unit of the set (--check-lists); budget 1800 s
-tests        lane   every dastest suite, --jobs N at once (default 4): probes/, dasCRuntime/tests, c_runtime/tests, frontend/tests, frontend/include/tests, converter/tests, lua/tests, chibicc/tests, perf/tests, ports/tests, metrics/tests, compare/tests, doom/tests, tests/
+tests        lane   every dastest suite, --jobs N at once (default 4): probes/, dasCRuntime/tests, c_runtime/tests, frontend/tests, frontend/include/tests, converter/tests, c_import/tests, lua/tests, chibicc/tests, perf/tests, ports/tests, metrics/tests, compare/tests, doom/tests, tests/
 TABLE
             exit 0 ;;
         *) echo "preflight: unknown flag $1" >&2; exit 2 ;;
@@ -44,7 +44,7 @@ TABLE
 done
 wants() { local g="$1"; for s in "${skip[@]:-}"; do [ "$s" = "$g" ] && return 1; done; [ ${#only[@]} -eq 0 ] && return 0; for o in "${only[@]}"; do [ "$o" = "$g" ] && return 0; done; return 1; }
 # PREFLIGHT_DAS_DIRS replaces the folder list (a space between folders), for a test of the gates
-das_dirs=(); for d in ${PREFLIGHT_DAS_DIRS-chibicc converter c_runtime compare dasCRuntime doom frontend lua metrics perf ports probes suites tests}; do [ -d "$d" ] && das_dirs+=("$d"); done
+das_dirs=(); for d in ${PREFLIGHT_DAS_DIRS-chibicc c_import converter c_runtime compare dasCRuntime doom frontend lua metrics perf ports probes suites tests}; do [ -d "$d" ] && das_dirs+=("$d"); done
 # a suite's fetch/ and work/, lua/fetch and lua/work, perf/work and metrics/work hold inputs and converted output, never house code
 das_files() { [ ${#das_dirs[@]} -gt 0 ] && find "${das_dirs[@]}" -type d \( -name fetch -o -name work \) -prune -o -type f -name '*.das' -print | sort; }
 changed_das() { git diff --name-only "$base" -- '*.das' 2>/dev/null; git ls-files --others --exclude-standard -- '*.das'; }
@@ -167,8 +167,8 @@ pp_oracle_run() {
 # suites that run one after another because they write the same paths (the collision map,
 # skills/internal/preflight.md); up to --jobs groups run at once, started longest first. The
 # isolated_suites run each test file in its own dastest worker: their files share no path.
-suite_order=(probes dasCRuntime/tests c_runtime/tests frontend/tests frontend/include/tests converter/tests lua/tests chibicc/tests perf/tests ports/tests metrics/tests compare/tests doom/tests tests)
-test_groups=(converter/tests compare/tests lua/tests chibicc/tests ports/tests probes perf/tests c_runtime/tests doom/tests metrics/tests tests dasCRuntime/tests frontend/include/tests frontend/tests)
+suite_order=(probes dasCRuntime/tests c_runtime/tests frontend/tests frontend/include/tests converter/tests c_import/tests lua/tests chibicc/tests perf/tests ports/tests metrics/tests compare/tests doom/tests tests)
+test_groups=(converter/tests c_import/tests compare/tests lua/tests chibicc/tests ports/tests probes perf/tests c_runtime/tests doom/tests metrics/tests tests dasCRuntime/tests frontend/include/tests frontend/tests)
 # PREFLIGHT_ISOLATED_SUITES replaces the list (a space between suites), for a test of the arm
 read -ra isolated_suites <<< "${PREFLIGHT_ISOLATED_SUITES-probes converter/tests c_runtime/tests doom/tests}"
 iso_threads=2
@@ -179,8 +179,10 @@ read -ra per_file_suites <<< "${PREFLIGHT_PER_FILE_SUITES-lua/tests}"
 # compare/tests converts real projects in test_projects.das (13 minutes alone under load) and shares a
 # work folder, so it cannot run isolated; converter/tests runs past 1200 s on two isolated workers under
 # the full lane; ports/tests runs whole stand-in publishes in test_publish.das (15 minutes alone, past
-# 1200 s under the full lane); PREFLIGHT_SUITE_TIMEOUTS replaces the list, `suite=seconds`
-read -ra suite_timeouts <<< "${PREFLIGHT_SUITE_TIMEOUTS-compare/tests=3600 converter/tests=2400 ports/tests=2400}"
+# 1200 s under the full lane); c_import/tests compiles the import's engine about 10 s per import, some
+# 23 imports a run (262 s alone), about 800 s at three times that under the full lane;
+# PREFLIGHT_SUITE_TIMEOUTS replaces the list, `suite=seconds`
+read -ra suite_timeouts <<< "${PREFLIGHT_SUITE_TIMEOUTS-compare/tests=3600 converter/tests=2400 ports/tests=2400 c_import/tests=1800}"
 suite_timeout() {
     local e
     for e in "${suite_timeouts[@]}"; do [ "${e%%=*}" = "$1" ] && { echo "${e#*=}"; return; }; done
