@@ -1534,8 +1534,6 @@ def private declarator_token(var lx : CLrLexer; t, k, prev : int) : int {
         return k
     } elif (k == int(CTok.ASM) && top.kind == CLrNest.DECL) {
         return top.old_style ? k + UNKNOWN_KIND : k
-    } elif (k == int(CTok.ASSIGN) && top.old_style) {
-        return k + UNKNOWN_KIND
     } elif (k == int(CTok.ASSIGN) && top.kind == CLrNest.DECL && !top.member) {
         lx.nest[last].part = CLrItem.VALUE
         lx.slot = CLrSlot.ASSIGN
@@ -4218,8 +4216,8 @@ def private old_style_declarator_refused(var lx : CLrLexer) : int {
     return -1
 }
 
-// a token of kind `k` the grammar reduces an old-style declarator before: `;` or `,` - any other the driver refused and
-// `c_lr_on_error` took as the `;` (`old_style_declarator_ended`)
+// a token of kind `k` the grammar reduces an old-style declarator before: `;` or `,` - any other is a `=` the grammar
+// reads as an initializer's, or one the driver refused and `c_lr_on_error` took as the `;` (`old_style_declarator_ended`)
 def private old_style_declarator_follows(k : int) : bool => k == int(CTok.SEMI) || k == int(CTok.COMMA)
 
 // the entry of the old-style definition's identifier list that the declarator named at token `at` types, as the RD

@@ -72,14 +72,16 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   `decl_specs` is: the `decl_head` action sets it, `kr_open` (`c_lr_kr_open`) and the entry clear it, and the list's
   actions read it for the identifier list each declarator types and the body's check; the `decl_head` action gives clang's identifier-list error when the declarator is no definition. Each list declarator types its name in the identifier list once
   (`old_style_declarator`) and binds it in the parameter scope; its array checks are a parameter's
-  (`c_lr_dtor_context`). An asm label or `=` after a list declarator is a kind no terminal has
+  (`c_lr_dtor_context`). An asm label after a list declarator is a kind no terminal has
   (`declarator_token`); it, any other token the grammar refuses right after a list declarator, and the end of input
   outside a prefix are refused before the declarator reduces, while the RD parser makes the declarator's checks before
   it wants the `;`. So where the declarator is complete - its name read (`kr_name`, which `c_lr_untyped_name` keeps), no
   group open, a `;` expected (`old_style_declarator_ended`) - `c_lr_on_error` answers the refused token as that `;`:
   the declarator reduces, its actions make the checks (the array checks, the refused word, the name typed in the
   identifier list once), and once they pass `old_style_declarator_refused` gives the RD parser's missing `;` at the held
-  token; clang never reads the label. The list's first declaration follows the grammar's empty `kr_start`, reduced with its first token held:
+  token; clang never reads the label. A `=` there is an initializer's to the grammar, so the declarator reduces
+  before it and its action, with no `;` or `,` next (`old_style_declarator_follows`), makes the same checks and gives
+  the same missing `;`. The list's first declaration follows the grammar's empty `kr_start`, reduced with its first token held:
   after a declarator that opened no identifier list (`kr_f`, `idlist_at`) a typedef name there starts no list,
   refused as the RD parser's missing `;` (`c_lr_kr_start`, `ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`). With the list's last `;` scanned, the scan hands a `{` on as itself and a bad byte as any next token is: the grammar's
   empty `kr_open` before the body, reduced with that `{` held, checks that
