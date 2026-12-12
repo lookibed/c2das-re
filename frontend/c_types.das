@@ -106,7 +106,6 @@ struct CTypes {
     typedef_aligns : table<int; int2>   //!< a typedef name whose type an `aligned` typedef names to `c_typedef_alignment`'s answer for it
     undo : array<tuple<sym : int; was : int; was_aligns : int2>>   //!< the bindings a block's end restores
     marks : array<int>
-    builtin_size_t : int = -1       //!< msvc: the `undo` index of the `size_t` clang declares before the unit (`__size_t`); -1 under linux
     declared : table<int; bool>     //!< the function names declared so far
     library_dir : string            //!< the own libc headers' folder, whose declarations add no type
     old_style : array<int>          //!< the promoted parameter types an old-style definition's type takes
@@ -305,7 +304,6 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.in_unavailable = false
     b.undo |> clear()
     b.marks |> clear()
-    b.builtin_size_t = -1
     b.declared |> clear()
     b.tags |> clear()
     b.tag_undo |> clear()
@@ -2913,18 +2911,6 @@ def c_tag_in_scope(b : CTypes; sym : int) : bool {
         return true if (b.tag_undo[at].sym == sym)
     }
     return false
-}
-
-//! The latest binding of typedef name `sym` in the innermost scope, not an outer one: its index in
-//! `undo`; -1 for none.
-def c_typedef_in_scope(b : CTypes; sym : int) : int {
-    let from = empty(b.marks) ? 0 : b.marks[length(b.marks) - 1]
-    var at = length(b.undo) - 1
-    while (at >= from) {
-        return at if (b.undo[at].sym == sym)
-        at--
-    }
-    return -1
 }
 
 //! Close the innermost scope of typedef names: its bindings are undone.
