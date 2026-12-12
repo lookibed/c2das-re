@@ -289,12 +289,12 @@ refused once the attributes right after it are read. A name the list leaves unty
 
 A prototype's scope is kept as it closes: the function declarator's node holds the run of
 bindings the scope made (`c` and `d` into `prototype_bindings`), the parameters and every
-enumerator a parameter's type declared. `c_parameters_declare` makes them again in the innermost
+enumerator a parameter's type declared, as one. `c_parameters_declare` makes them again in the innermost
 scope, so a body reads `typedef char T; int f(enum { T = 1 } x) { return sizeof(T); }` with `T` the
 enumerator, as clang does. An identifier list opens no prototype scope: its names are bound by the declaration
 list, in the definition's scope.
 
-The body is a compound statement (`ARCHITECTURE_STATEMENTS.md` section 23) read in the scope the
-definition opens, which `c_parameters_declare` fills with the definition's own prototype scope: a
-parameter or an enumerator of a parameter's type shadows a typedef name in the body, and the name
-is a type again after it.
+The body is a compound statement (`ARCHITECTURE_STATEMENTS.md` section 23) whose outermost block is
+the scope the definition opens (C11 6.2.1p4), filled by `c_parameters_declare` with the definition's
+own prototype scope: a parameter or an enumerator of a parameter's type shadows a typedef name in the
+body and the name is a type again after it, but the body's own declaration of it is a redefinition.

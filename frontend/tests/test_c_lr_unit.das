@@ -410,7 +410,24 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int f(a) int c __attribute__((x)) asm(1); \{\}\n", "S27-a9 1:14: parameter named 'c' is missing", "error: t.c:1:14: expected a name of the identifier list, got 'c'"),
     ("int f(a) int c = 1; \{\}\n", "S27-a10 1:14: parameter named 'c' is missing", "error: t.c:1:14: expected a name of the identifier list, got 'c'"),
     ("int f(a) int a, a = 1; \{\}\n", "S27-a11 1:17: redefinition of parameter 'a'", "error: t.c:1:17: expected a parameter declared once, got 'a'"),
-    ("int f(a) register a asm(1); \{\}\n", "S27-a12 1:19: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:19: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"))
+    ("int f(a) register a asm(1); \{\}\n", "S27-a12 1:19: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:19: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("void f(int T) \{ typedef int T; \}\n", "S30-b1 1:29: redefinition of 'T' as different kind of symbol", "error: t.c:1:29: redefinition of 'T' as different kind of symbol"),
+    ("void f(enum \{ A \} x) \{ typedef int A; \}\n", "S30-b2 1:36: redefinition of 'A' as different kind of symbol", "error: t.c:1:36: redefinition of 'A' as different kind of symbol"),
+    ("void f(a) int a; \{ typedef int a; \}\n", "S30-b3 1:32: redefinition of 'a' as different kind of symbol", "error: t.c:1:32: redefinition of 'a' as different kind of symbol"),
+    ("void f(int A) \{ enum \{ A \}; \}\n", "S30-b4 1:24: redefinition of 'A'", "error: t.c:1:24: redefinition of 'A'"),
+    ("void f(enum \{ A \} x) \{ int A; \}\n", "S30-b5 1:28: redefinition of 'A' as different kind of symbol", "error: t.c:1:28: redefinition of 'A' as different kind of symbol"),
+    ("void f(enum \{ A \} x) \{ enum \{ A \}; \}\n", "S30-b6 1:31: redefinition of enumerator 'A'", "error: t.c:1:31: redefinition of enumerator 'A'"),
+    ("void f(a) int a; \{ enum \{ a \}; \}\n", "S30-b7 1:27: redefinition of 'a'", "error: t.c:1:27: redefinition of 'a'"),
+    ("void f(int T) \{ \{ typedef int T; \} \}\n", "S30-b8 accepted", ""),
+    ("void f(int T) \{ (void)(\{ typedef int T; 0; \}); \}\n", "S30-b9 accepted", ""),
+    ("void f(int i) \{ for (int i = 0; i < 1; i++) ; \}\n", "S30-b10 accepted", ""),
+    ("void f(int T) \{ for (typedef int T;;) break; \}\n", "S30-b11 accepted", ""),
+    ("void f(int L) \{ goto L; L: ; \}\n", "S30-b12 accepted", ""),
+    ("void f(int x) \{ typedef int f; \}\n", "S30-b13 accepted", ""),
+    ("void f(int T) \{ \} typedef int T;\n", "S30-b14 accepted", ""),
+    ("void f(int T) \{ void g(int T); \}\n", "S30-b15 accepted", ""),
+    ("typedef int T; void f(T x) \{ int T; \}\n", "S30-b16 accepted", ""),
+    ("void f(enum \{ A \} x) \{ int y = A; \}\n", "S30-b17 accepted", ""))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -419,7 +436,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
@@ -1180,8 +1197,8 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
 // digest per input set
 let private READING_DIGESTS <- {
-    "text" => 0x5eafe21da688dbf7ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
-    "definition" => 0xd03fe350611bebc6ul, "file" => 0x3c726b4def2c2258ul, "fixtures" => 0xed92d1a36882197ul,
+    "text" => 0xfc60fcadb7796ea7ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
+    "definition" => 0x90bb0ab6ac8a4044ul, "file" => 0x3c726b4def2c2258ul, "fixtures" => 0xed92d1a36882197ul,
     "program" => 0x97678e468ad26a29ul, "prefix" => 0x2411d930d64bd114ul, "seam" => 0xe40dec3f3aceab5eul,
     "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0x25f3f3fb0d69f0c2ul, "type names" => 0x84103fd7fcb7144ful
 }

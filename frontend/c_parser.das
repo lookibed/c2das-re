@@ -50,7 +50,7 @@ struct CParser {
     err : string
     refusal : string    //!< the first refusal of a construct read whole, raised at the unit's end unless an error comes first
     int128_names : int2 //!< `__int128_t` and `__uint128_t`, typedef names of a refused type
-    prototype_bindings : array<int2>    //!< each prototype scope's bindings at its close, (symbol, binding), a run per function declarator
+    prototype_bindings : array<int2>    //!< each prototype scope's bindings at its close, (symbol, binding - `C_PROTOTYPE_ENUMERATOR` for an enumerator's), a run per function declarator
     attribute_values : table<int; int>  //!< per argument of an `aligned` or `vector_size` attribute, its first token: the expression clang's parser reads there
     hint_values : table<int; int>       //!< per loop option whose count clang's parser reads as an expression (`PpLoopOption.expr_first`), the expression's node
     hint_conflicts : table<int; tuple<annot : int; col : int; text : string>> //!< per loop whose hints' options disagree, its `for`, `while` or `do` token: their check's error, raised once the loop is read
@@ -95,6 +95,10 @@ def c_fp_at(p : CParser; tok : int) : CFpOptions => p.fp_states[p.fp_at?[tok] ??
 //! opens one); past it the input is refused. 256 levels of the costliest form fit a 256 KiB stack
 //! with a third to spare, the stack a caller of the parser gives it.
 let C_MAX_DEPTH = 256
+
+//! A `prototype_bindings` entry's binding for an enumerator a parameter's type declared: an ordinary
+//! name a definition's body binds again as an enumerator (`c_parameters_declare`).
+let C_PROTOTYPE_ENUMERATOR = int(CBinding.TYPEDEF) + 1
 
 //! Open a scope: the bindings made from now on end at its close.
 def c_scope_open(var p : CParser) {
@@ -1220,7 +1224,7 @@ def private keep_prototype_scope(var p : CParser; f : int) {
     p.ast.nodes[f].c = length(p.prototype_bindings)
     for (at in range(mark, length(p.scopes.undo))) {
         let sym = p.scopes.undo[at].sym
-        p.prototype_bindings |> push(int2(sym, int(p.scopes.binding[sym]))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
+        p.prototype_bindings |> push(int2(sym, p.scopes.enumerator[sym] ? C_PROTOTYPE_ENUMERATOR : int(p.scopes.binding[sym]))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
     }
     p.ast.nodes[f].d = length(p.prototype_bindings) - p.ast.nodes[f].c
 }
@@ -2294,14 +2298,18 @@ def c_parameters_declare(var p : CParser; f : int) {
     let n = p.ast.nodes[f]
     for (at in range(max(n.c, 0), max(n.c, 0) + max(n.d, 0))) {
         let entry = p.prototype_bindings[at]
-        let binding = entry.y == int(CBinding.TYPEDEF) ? CBinding.TYPEDEF : entry.y == int(CBinding.ORDINARY) ? CBinding.ORDINARY : CBinding.NONE
-        c_declare(p, entry.x, binding)
+        if (entry.y == C_PROTOTYPE_ENUMERATOR) {
+            c_declare_enumerator(p, entry.x)
+        } else {
+            c_declare(p, entry.x, entry.y == int(CBinding.TYPEDEF) ? CBinding.TYPEDEF : entry.y == int(CBinding.ORDINARY) ? CBinding.ORDINARY : CBinding.NONE)
+        }
     }
 }
 
 //! a function definition after its first declarator, whose init-declarator is `id` and function
 //! declarator `f`: the name bound in the scope around it, then a scope for the parameters, which an
-//! old-style declaration list types, every name of the identifier list once; then the body. A bad
+//! old-style declaration list types, every name of the identifier list once; then the body, whose
+//! outermost block is that scope - its mark lent to `compound`, which opens and closes it. A bad
 //! byte or `__extension__`, which no declaration specifier list starts with, ends the list where
 //! clang wants the body - as its first token before the name is bound
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions")]
@@ -2352,7 +2360,10 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
     }
     c_parameters_declare(p, f)
     p.body_at = p.pos
+    let mark = p.scopes.marks[length(p.scopes.marks) - 1]
+    p.scopes.marks |> pop()
     let text = p.failed ? -1 : compound(p)
+    p.scopes.marks |> push(mark)
     c_scope_close(p)
     let n = node(p, CNode.FUNC_DEF, at, extension, specs, id, old.head)
     p.ast.nodes[n].d = text

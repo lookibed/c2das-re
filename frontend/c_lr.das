@@ -1587,7 +1587,7 @@ def private keep_scope_bindings(var cp : CParser) {
     let mark = cp.scopes.marks[length(cp.scopes.marks) - 1]
     for (at in range(mark, length(cp.scopes.undo))) {
         let sym = cp.scopes.undo[at].sym
-        cp.prototype_bindings |> push(int2(sym, int(cp.scopes.binding[sym]))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
+        cp.prototype_bindings |> push(int2(sym, cp.scopes.enumerator[sym] ? C_PROTOTYPE_ENUMERATOR : int(cp.scopes.binding[sym]))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
     }
 }
 
@@ -1712,7 +1712,6 @@ def private block_brace(var lx : CLrLexer; t, k, prev : int; top : CLrNest; due 
         c_scope_close(lx.cp)
         lx.item_due = lx.cp.body_at >= 0 && !empty(lx.cp.items)
         if (closed.fn) {
-            c_scope_close(lx.cp)
             lx.cp.body_at = -1
         }
         lx.cp.depth--
@@ -3299,7 +3298,7 @@ def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
     }
     var statement_scopes = lx.kr_f >= 0 ? 1 : 0
     for (b in lx.nest) {
-        statement_scopes += b.kind != CLrNest.BLOCK ? 0 : b.fn ? 2 : 1
+        statement_scopes += b.kind != CLrNest.BLOCK ? 0 : 1
     }
     for (f in lx.frames) {
         statement_scopes += f.secondary && (f.state == CLrFrameState.BODY || f.state == CLrFrameState.ELSE_BODY) ? 2 : 1
@@ -3968,8 +3967,8 @@ def c_lr_name_token(cp : CParser; d : int) : int {
 //! The body of the function definition whose function declarator is `f` opened at its `{`, the
 //! lookahead of its declarator's reduction - before the body's first token is scanned: the
 //! parameter scope, every name the prototype scope bound bound again in it (`c_parameters_declare`),
-//! the declaration's bracket replaced by the body's block bracket and the block's own scope, as the
-//! RD parser's `definition` and `compound` open them; false with the RD parser's error for an
+//! the declaration's bracket replaced by the body's block bracket, whose scope is the parameter scope
+//! (C11 6.2.1p4), as the RD parser's `definition` and `compound` open them; false with the RD parser's error for an
 //! identifier list's name no declaration typed (`#c-lr-definitions`).
 [arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
 def private definition_open(var lx : CLrLexer; f : int) : bool {
@@ -3980,7 +3979,6 @@ def private definition_open(var lx : CLrLexer; f : int) : bool {
     return false if (!enter_at(lx, brace))
     lx.nest |> push(CLrBracket(kind = CLrNest.BLOCK, fn = true, fp = lx.cp.fp, fp_state = lx.cp.fp_state, fp_eval = lx.cp.fp_eval_set))
     lx.fp_due = brace
-    c_scope_open(lx.cp)
     lx.block_at = brace
     lx.operand = true
     lx.cp.items |> push(brace + 1)

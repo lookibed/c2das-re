@@ -40,10 +40,11 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   refused (`unbound_stars`), the parameter scope opened, every name the declarator's own prototype
   scope bound bound again in it (`c_parameters_declare` over `prototype_bindings`, the run of the
   function declarator `c_name_function` names - for `int (*f(int T))(int U)` the list with `T`),
-  `body_at` set, the declaration's bracket replaced by the body's `BLOCK` bracket (`fn`), its scope
-  and level, the body's first item kept in `items`. The body's first token is classified in that
-  scope: a parameter shadowing a typedef name is an ordinary identifier there. The body's `}`
-  (`block_brace`) closes the block's scope, then the parameter scope, and clears `body_at`.
+  `body_at` set, the declaration's bracket replaced by the body's `BLOCK` bracket (`fn`) and its
+  level - its scope the parameter scope, as C11 6.2.1p4 makes the outermost block's - the body's
+  first item kept in `items`. The body's first token is classified in that scope: a parameter
+  shadowing a typedef name is an ordinary identifier there. The body's `}` (`block_brace`) closes
+  the parameter scope and clears `body_at`.
 - The same `{` anywhere but an external declaration is the nested-definition refusal; any other
   declarator before `{` is `expected ';'` at it.
 - An old-style list: `old_style_due` marks the token after an external declaration's first
@@ -88,8 +89,8 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   Any other token is the next declaration's first: handed on as the list's first is, its bracket pushed by
   the grammar's empty `kr_mark` before it (`c_lr_kr_mark`), or read by `c_lr_on_error` while it is refused.
 
-On an error the scopes left open close (`c_lr_close_scopes`): a body's block and parameter scope
-are statement scopes, an open old-style list's parameter scope too; `body_at` and `items` take the
+On an error the scopes left open close (`c_lr_close_scopes`): a body's parameter scope is a
+statement scope, an open old-style list's parameter scope too; `body_at` and `items` take the
 values the RD parser leaves - `body_at` the end of input when the error stood in an old-style list
 or before the body, -1 inside the body. Inside a body `items` holds, per open compound statement,
 its current item's first token (`body_item`: a statement start after `{`, `;` or `}` at the
