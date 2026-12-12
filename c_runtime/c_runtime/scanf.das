@@ -14,7 +14,7 @@ require c_runtime/printf public
 //! so the input moves on by exactly what the CRT consumed. Whitespace and ordinary characters
 //! of the format match in das, as C defines them. `c_vsscanf` is the splitter, `sscanf` the
 //! `[variadic]` front; `c_vfscanf` and `fscanf` the same over a stream, each piece the CRT's
-//! `fscanf`.
+//! `fscanf`; `c_vscanf` and `scanf` those over `stdin`.
 
 // `%n`: the bytes consumed so far, stored at the width its length modifier names
 def private store_percent_n(d : CFormatDirective; var out : void?; consumed : int) {
@@ -205,4 +205,12 @@ def c_vfscanf(var f : void?; fmt : uint8?; va : CVaList) : int {
 [variadic]
 def fscanf(var f : void?; fmt : uint8?; va : va_args) : int {
     return c_vfscanf(f, fmt, va)
+}
+
+//! C `vscanf`: `c_vfscanf` over the CRT's `stdin`
+def c_vscanf(fmt : uint8?; va : CVaList) : int => c_vfscanf(unsafe(crt::c_stdin()), fmt, va)
+
+[variadic]
+def scanf(fmt : uint8?; va : va_args) : int {
+    return c_vscanf(fmt, va)
 }
