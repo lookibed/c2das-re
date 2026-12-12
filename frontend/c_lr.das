@@ -1298,14 +1298,15 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
     } elif (!lx.nest[last].specs && k == int(CTok.IDENTIFIER) && decl && attributed_name(lx, last, t)) {
         stop_at(lx, t, "expected identifier or '('", false)
         return -1
-    } elif (k == int(CTok.IDENTIFIER) && lx.nest[last].member && !continues_member(kind_at(lx, t + 1)) && !list_typed(lx, last, t)) {
+    } elif (k == int(CTok.IDENTIFIER) && lx.nest[last].member && !continues_member(kind_at(lx, t + 1)) && !list_typed(lx, last, t)
+            && lx.cp.unit.toks[t - 1].kind != int(CTok.TYPEOF)) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
         return -1
     } elif (k == int(CTok.UNKNOWN) && lx.nest[last].member) {
         stop_at(lx, t, "expected member name or ';' after declaration specifiers", false)
         return -1
     } elif (k == int(CTok.IDENTIFIER) && (decl || lx.nest[last].kind == CLrNest.PARAMS) && !lx.nest[last].member
-            && !continues_declarator(kind_at(lx, t + 1)) && !list_typed(lx, last, t)) {
+            && !continues_declarator(kind_at(lx, t + 1)) && !list_typed(lx, last, t) && lx.cp.unit.toks[t - 1].kind != int(CTok.TYPEOF)) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
         return -1
     } elif (k == int(CTok.UNKNOWN) && missing_param_at(lx, t)) {
