@@ -308,8 +308,10 @@ struct Dumper {
     local_vars_met : table<string; int>
     local_vars_dumped : table<string; int>
     local_constants : table<string>
-    // the block being dumped computes in constrained floating point: a `#pragma STDC FENV_ROUND`
-    // other than to nearest, or `FENV_ACCESS ON`, holds there (`dump_compound`)
+    // clang's fold of each direct read of a `const` scalar local, by the variable's declaration id,
+    // where das computes its initializer to another value (`note_read_fold`)
+    local_read_folds : table<string; ContextValue>
+    // the function being dumped computes in constrained floating point (`fn_constrained`)
     fp_constrained : bool
     fenv_round : bool
     // a fold the evaluator refused, as it does any under `#pragma STDC FENV_ACCESS ON`
@@ -6849,15 +6851,120 @@ def private dump_local_initializer(var d : Dumper; decl : JsonValue?; init : int
     let var_key = node_key(d, decl)
     let instance = "{var_key}#L{d.local_vars_dumped?[var_key] ?? 0}"
     d.local_vars_dumped[var_key] = (d.local_vars_dumped?[var_key] ?? 0) + 1
-    if (!key_exists(d.local_constants, instance)) {
-        return dump_initializer(d, (decl?["inner"] as _array)[init], object_t)
+    let root = (decl?["inner"] as _array)[init]
+    if (!key_exists(d.local_constants, instance) || has_side_effect(root)) {
+        return dump_initializer(d, root, object_t)
     }
-    return dump_folded_initializer(d, decl, init, object_t, instance)
+    let k = d.tu.types[object_t].k
+    if (k != "array" && k != "struct" && k != "union") {
+        // a scalar holds its initializer's run-time value: its direct reads are the fold
+        var x = dump_initializer(d, root, object_t)
+        if (x != null) {
+            note_read_fold(d, decl, x, instance)
+        }
+        return x
+    }
+    var x = dump_folded_initializer(d, decl, init, object_t, instance, true)
+    if (x == null && empty(d.error)) {
+        // a node needing a fold that has none: the aggregate computes as spelled
+        x = dump_initializer(d, root, object_t)
+    }
+    return x
 }
+
+// the fold of direct reads of `const` scalar `decl` (`local_read_folds`), whose initializer the
+// dump gave as `x`, where clang's fold of it is not the value das computes: das computes another,
+// or reads no value of an integer initializer of constants (`1 << 40`, `(long long)1e30`), or, in
+// a unit spelling `FENV_ROUND`, of a floating one
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
+def private note_read_fold(var d : Dumper; decl : JsonValue?; x : CirExpr?; instance : string) {
+    let ty & = unsafe(d.tu.types[x.t])
+    if (ty.k != "float" && ty.k != "int") {
+        return
+    }
+    var folded : ContextValue
+    var tagged = false
+    get(d.fold_trees, instance) $(nodes) {
+        tagged = nodes[0].folded && !empty(nodes[0].tag)
+        folded = nodes[0].value
+    }
+    var own : ContextValue
+    let computed = default_value(d, x, own)
+    var budget = CONSTANT_OPERAND_NODES
+    let differs = computed ? own.k != folded.k || (own.k == CV_INT ? own.i != folded.i : bits_of(own.f) != bits_of(folded.f)) : ty.k == "float" ? d.fenv_round : constant_operand(x, budget)
+    if (tagged && differs && (ty.k == "float") == (folded.k == CV_FLOAT)) {
+        d.local_read_folds[decl?["id"] ?? ""] = folded
+    }
+}
+
+// node `x` the dump gives for `js`, or the fold of a direct read of a `const` scalar local where
+// its reads are clang's fold (`note_read_fold`): an lvalue-to-rvalue conversion of a reference
+// to it, through parentheses; an address or a read through a pointer reads its storage
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
+def private read_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?) : CirExpr? {
+    if (empty(d.local_read_folds) || node_kind(js) != "ImplicitCastExpr" || (js?["castKind"] ?? "") != "LValueToRValue" || child_count(js) != 1) {
+        return x
+    }
+    let id = referenced_id((js?["inner"] as _array)[0])
+    if (!key_exists(d.local_read_folds, id)) {
+        return x
+    }
+    let folded = d.local_read_folds?[id] ?? ContextValue()
+    let ty & = unsafe(d.tu.types[x.t])
+    var lit = folded.k == CV_FLOAT ? new CirExpr(e = "float_lit", t = x.t, v = hex_of(folded.f)) : new CirExpr(e = "int_lit", t = x.t, v = ty.is_signed ? "{folded.i}" : "{uint64(folded.i)}")
+    lit.macro = x.macro
+    return lit
+}
+
+// the declaration id a reference `js` names below its parentheses, "" for any other node
+// (`read_fold`)
+def private referenced_id(js : JsonValue?) : string {
+    let kind = node_kind(js)
+    if (kind == "ParenExpr" && child_count(js) == 1) {
+        return referenced_id((js?["inner"] as _array)[0])
+    }
+    return kind == "DeclRefExpr" ? js?["referencedDecl"]?["id"] ?? "" : ""
+}
+
+// whether initializer `js` holds an operation clang's -O0 build computes at run time whatever
+// its operands: a call, an assignment, an increment, a comma, a statement expression
+def private has_side_effect(js : JsonValue?) : bool {
+    let kind = node_kind(js)
+    let op = js?["opcode"] ?? ""
+    if (kind == "CallExpr" || kind == "CompoundAssignOperator" || kind == "StmtExpr" || (kind == "BinaryOperator" && (op == "=" || op == ",")) || (kind == "UnaryOperator" && (op == "++" || op == "--"))) {
+        return true
+    }
+    for (i in range(child_count(js))) {
+        if (has_side_effect((js?["inner"] as _array)[i])) {
+            return true
+        }
+    }
+    return false
+}
+
+// whether function `js` computes in constrained floating point, as clang's -O0 build decides for
+// the whole function: a block of it (its body, under a file-scope pragma) holds `FENV_ACCESS ON`,
+// rounding math, a `FENV_ROUND` other than to nearest, or an exception mode other than `ignore`
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
+def private fn_constrained(js : JsonValue?) : bool {
+    let fp = js?["fpoptions"]
+    if (fp != null && ((fp?["AllowFEnvAccess"] ?? 0l) != 0l || (fp?["RoundingMath"] ?? 0l) != 0l || (fp?["ConstRoundingMode"] ?? ROUND_TO_NEAREST) != ROUND_TO_NEAREST || (fp?["SpecifiedExceptionMode"] ?? EXCEPTIONS_IGNORED) != EXCEPTIONS_IGNORED)) {
+        return true
+    }
+    for (i in range(child_count(js))) {
+        if (fn_constrained((js?["inner"] as _array)[i])) {
+            return true
+        }
+    }
+    return false
+}
+
+// clang's `SpecifiedExceptionMode` of `ignore` (`fn_constrained`)
+let private EXCEPTIONS_IGNORED = 0l
 
 // initializer `init` of variable `decl`, its nodes joined to the fold tree of `instance`
 // (`static_fold`)
-def private dump_folded_initializer(var d : Dumper; decl : JsonValue?; init : int; object_t : int; instance : string) : CirExpr? {
+def private dump_folded_initializer(var d : Dumper; decl : JsonValue?; init : int; object_t : int; instance : string; local : bool = false) : CirExpr? {
     d.static_var = instance
     let root = (decl?["inner"] as _array)[init]
     get(d.fold_trees, d.static_var) $(nodes) {
@@ -6865,7 +6972,11 @@ def private dump_folded_initializer(var d : Dumper; decl : JsonValue?; init : in
     }
     d.fold_pending = 0
     var x = dump_initializer(d, root, object_t)
-    if (d.fold_pending > 0) {
+    if (d.fold_pending > 0 && local) {
+        // an automatic aggregate is dumped again as spelled (`dump_local_initializer`)
+        delete_expr(x)
+        x = null
+    } elif (d.fold_pending > 0) {
         fail(d, "a static initializer node clang folds where das computes another value, joined to no fold of clang's", loc_of(d, decl))
     }
     d.static_var = ""
@@ -7320,8 +7431,11 @@ def dump_expr(var d : Dumper; js : JsonValue?) : CirExpr? {
     var x = dump_expr_node(d, js)
     if (x != null && !empty(d.static_var)) {
         x = static_fold(d, js, x, pending)
-    } elif (x != null && !d.fp_constrained && !empty(d.current_fn)) {
-        x = invalid_operation_fold(d, x)
+    } elif (x != null && !empty(d.current_fn)) {
+        x = read_fold(d, js, x)
+        if (!d.fp_constrained) {
+            x = invalid_operation_fold(d, x)
+        }
     }
     d.macro_in = outer
     d.parent_begin = outer_begin
@@ -7839,13 +7953,7 @@ def private in_inner_scope(js : JsonValue?; offset : int64) : bool {
 // a block: its tag scope open while its statements are dumped
 def private dump_compound(var d : Dumper; js : JsonValue?; at : CirLoc) : CirStmt? {
     d.tag_scopes |> emplace(table<string; int>())
-    let constrained = d.fp_constrained
-    let fp = js?["fpoptions"]
-    if (fp != null) {
-        d.fp_constrained = (fp?["AllowFEnvAccess"] ?? 0l) != 0l || (fp?["RoundingMath"] ?? 0l) != 0l || (fp?["ConstRoundingMode"] ?? ROUND_TO_NEAREST) != ROUND_TO_NEAREST
-    }
     var st = dump_block(d, js, at)
-    d.fp_constrained = constrained
     d.tag_scopes |> pop()
     return st
 }
@@ -9295,6 +9403,8 @@ def dump_decl(var d : Dumper; js : JsonValue?) : CirDecl? {
         let defines = has_child_kind(js, "CompoundStmt")
         if (defines) {
             d.current_fn = c_name
+            d.fp_constrained = fn_constrained(js)
+            d.local_read_folds |> clear()
             d.fn_all_locals <- local_names(js)
             d.fn_extern_names |> clear()
             collect_block_externs(js, d.fn_extern_names)

@@ -21,7 +21,7 @@ let FIXTURES = "converter/tests/fixtures"
 // the lines of a tier's output a daslang defect parts from the native build on the AOT tier alone:
 // a negative NaN das folds to a constant is written `NAN`, the positive one
 // TEMPORARY: lookibed/daScript#115
-let AOT_NAN_SIGN <- ["u_nan fff8000000000000 -nan", "a_nan fff8000000000000 -nan", "ap_local fff8000000000000 -nan", "ap_arg fff8000000000000 -nan", "p_sqrt fff8000000000000 -nan"]
+let AOT_NAN_SIGN <- ["u_nan fff8000000000000 -nan", "a_nan fff8000000000000 -nan", "ap_local fff8000000000000 -nan", "ap_arg fff8000000000000 -nan", "p_sqrt fff8000000000000 -nan", "a_n_ptr fff8000000000000", "x_exc_local fff8000000000000 -nan", "x_fc_except fff8000000000000 -nan", "x_inner_local fff8000000000000 -nan", "x_after_local fff8000000000000 -nan", "x_acc_inner fff8000000000000 -nan", "x_acc_after fff8000000000000 -nan", "x_up_arg fff8000000000000 -nan", "fe_local fff8000000000000 -nan", "fe_arg fff8000000000000 -nan", "s_before fff8000000000000 -nan", "s_after_arg fff8000000000000 -nan"]
 
 // `out` without the log's `[I] ` lines
 def private program_lines(out : string) : string => join([for (ln in split(out, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n")
@@ -49,7 +49,7 @@ def private tiers_native(t : T?; work_root, name : string) {
     for (w, h in want, have) {
         if (AOT_NAN_SIGN |> has_value(w)) {
             // TEMPORARY: lookibed/daScript#115 - flips to `w` when daslang writes a NaN by its bits
-            t |> equal(h, replace(w, "fff8000000000000 -nan", "7ff8000000000000 nan"), "{name} aot")
+            t |> equal(h, replace(replace(w, "fff8000000000000", "7ff8000000000000"), " -nan", " nan"), "{name} aot")
         } else {
             t |> equal(h, w, "{name} aot")
         }
@@ -66,6 +66,17 @@ def test_float_folds(t : T?) {
     }
     t |> run("an operation of a constant NaN operand is that operand, the left one first, its sign kept, as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_nan_operands")
+    }
+    t |> run("a const scalar's storage holds its initializer's run-time value and only its direct reads are clang's fold, an initializer with a side effect none; a constant aggregate holds the fold in memory, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_reads")
+    }
+    t |> run("a function is constrained whole: a FENV_ROUND or FENV_ACCESS block anywhere in it, an inner FE_TONEAREST block, exceptions(strict) and float_control(except, on) leave its invalid operations to run time, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_pragma")
+        tiers_native(t, work_root, "float_folds_fileexc")
+        tiers_native(t, work_root, "float_folds_fnscope")
+    }
+    t |> run("const integer locals of conversions and shifts clang folds, a `_Bool` from a floating constant among them in a unit spelling FENV_ROUND, convert and read as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_int")
     }
     rmdir_rec(work_root)
 }

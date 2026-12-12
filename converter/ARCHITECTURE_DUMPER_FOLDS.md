@@ -59,32 +59,40 @@ bits by hand, as the hardware's narrowing would quiet it.
 
 ### A function's constant floating values are clang's folds where its -O0 build folds them {#local-folds}
 
-A block computes in constrained floating point where its `fpoptions` (clang's JSON dump writes them
-on the compound statement a pragma opens, a nested block inheriting them) hold `FENV_ACCESS ON`,
-rounding math, or a `FENV_ROUND` other than to nearest. Outside such a block the -O0 build folds
-every floating operation of constant operands, in the default mode: das computes the same value,
-but for an invalid operation of operands that are no NaN (`0.0 / 0.0`, `inf - inf`, `0 * inf`, in
-a local, an argument, a return value, a compound literal, an arm of `?:`), which clang folds to
-the positive quiet NaN and the hardware computes as the negative one, and for an operation of a
-NaN operand, which clang folds to that operand (the left one first, sign and payload kept) and das's
-own folding may negate (`(0.0 / 0.0) * -1.0`). The dump writes such a node as clang's NaN literal
-(`invalid_operation_fold`); a node with a non-constant operand, or a call (`sqrt(-1.0)`), computes
-at run time on both sides.
+Clang's -O0 build decides constrained floating point for a function as a whole: it is constrained
+where any block of it (its body included, under a file-scope pragma) holds `fpoptions` (clang's
+JSON dump writes them on the compound statement a pragma opens) of `FENV_ACCESS ON`, rounding
+math, a `FENV_ROUND` other than to nearest, or an exception mode other than `ignore`
+(`SpecifiedExceptionMode`: `#pragma clang fp exceptions(strict)`, `float_control(except, on)`),
+code before and after that block and an inner `FE_TONEAREST` block alike (`fn_constrained`).
+Outside a constrained function the build folds every floating operation of constant operands, in
+the default mode: das computes the same value, but for an invalid operation of operands that are
+no NaN (`0.0 / 0.0`, `inf - inf`, `0 * inf`, in a local, an argument, a return value, a compound
+literal, an arm of `?:`), which clang folds to the positive quiet NaN and the hardware computes as
+the negative one, and for an operation of a NaN operand, which clang folds to that operand (the
+left one first, sign and payload kept) and das's own folding may negate (`(0.0 / 0.0) * -1.0`). The
+dump writes such a node as clang's NaN literal (`invalid_operation_fold`); a node with a
+non-constant operand, or a call (`sqrt(-1.0)`), computes at run time on both sides.
 
-Inside a constrained block the build computes every operation at run time, in the default mode,
-but for two kinds of automatic variable, whose initializer it emits as clang's evaluator folds it
-in the block's mode: a `const` non-volatile scalar (each read of it is the fold, `1.0 / 3.0`
-upward `0x1.5555555555556p-2`) and an array or record whose every item the evaluator folds (copied
-from a constant; a compound literal is no such object). Outside a constrained block the two hold
-the default mode's fold too, an integer one by clang's evaluator (`const int a = 1 << 40` reads
-`INT_MIN`). So the libclang pass records the fold tree of every such initializer by the variable's
-instance (`register_local_folds`, counting every automatic variable with an initializer at its key,
-as the dump does), where its root, or every item of an aggregate's lists, folds, and the dump joins
-it as [a static initializer's](#static-folds) (`dump_local_initializer`). Under `FENV_ACCESS ON`
-the evaluator folds no inexact operation and does fold an invalid one, as the build does: such a
-variable needs no parse with the pragma blanked, which [the refold](#static-folds) does for statics
-alone. An initializer holding a `long double` node keeps its expressions, as its 80-bit fold is
-not the dialect's `double` one.
+In any function two kinds of automatic variable take clang's evaluator's fold of an initializer
+holding no call, assignment, increment, comma or statement expression (`has_side_effect`), in the
+rounding mode of the initializer's block. A `const` non-volatile scalar holds its initializer's
+run-time value in its storage, and each direct read of it (an lvalue-to-rvalue conversion of a
+reference to it: no address, no read through a pointer) is the fold: under `FE_UPWARD`, `const
+double c = 1.0 / 3.0` reads `0x1.5555555555556p-2` and `*&c` `0x1.5555555555555p-2`, in any later
+block, inside another const's initializer too. An array or record whose every item folds is copied
+from a constant, so its memory holds the fold, read directly or through a pointer; a compound
+literal is no such object. So the libclang pass records the fold tree of each such initializer by
+the variable's instance (`register_local_folds`, counting every automatic variable with an
+initializer at its key, as the dump does) where its root, or every item of an aggregate's lists,
+folds. The dump writes a scalar's initializer as spelled and the fold at its direct reads where das
+computes the initializer to another value, or, in a unit spelling `FENV_ROUND`, reads no value of a
+floating one (`note_read_fold`, `read_fold`); it joins an aggregate's tree as [a static
+initializer's](#static-folds) (`dump_local_initializer`), and dumps it as spelled where a node needing
+a fold has none. Under `FENV_ACCESS ON` the evaluator folds no inexact operation and does fold an
+invalid one, as the build does: such a variable needs no parse with the pragma blanked, which [the
+refold](#static-folds) does for statics alone. An initializer holding a `long double` node keeps its
+expressions and its reads, as its 80-bit fold is not the dialect's `double` one.
 
 ### An integer static initializer is clang's fold where das computes another value {#integer-folds}
 
