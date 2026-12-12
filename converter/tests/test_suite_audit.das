@@ -6,7 +6,6 @@ require daslib/fio
 require ../../suites/suite_runner.das
 require ../dumper_a.das
 require ../cir.das
-require ../../frontend/c_defines.das
 
 //! The runner's skip audit (`--audit-skips`) over a stand-in suite: only the ledgered ids run,
 //! each outcome lands in `work/skip_audit.tsv` with its feature, and the ratchet is untouched but
@@ -226,7 +225,7 @@ def test_dumper_args_line(t : T?) {
             let defines = length([for (flag in flags); flag; where flag |> starts_with("-D")])
             t |> success(defines > 0, target)
             let line = dumper_args_line(target, "a")
-            t |> equal(line, "dumper A clang args ({target}): -target {target_by_name(target).triple} -funsigned-char -w -undef {defines} -D entries of {predefined_table(target_by_name(target))} -nostdinc -isystem {get_full_file_name(own_include_dir())}")
+            t |> equal(line, "dumper A clang args ({target}): -target {target_by_name(target).triple} -funsigned-char -w -undef {defines} -D entries of frontend/predefined/{target}.defs -nostdinc -isystem frontend/include")
         }
     }
     t |> run("a run under Dumper C has no such line") @(t : T?) {
@@ -254,7 +253,8 @@ def test_dumper_args_logged(t : T?) {
         var out : string
         run_torture_env(root, "", "--filter no_such_id", out)
         t |> equal(length(split(out, "[I] dumper A clang args (linux): ")), 2, out)
-        t |> success(out |> contains(" -nostdinc -isystem {get_full_file_name(own_include_dir())}\n"), out)
+        t |> success(out |> contains(" -nostdinc -isystem frontend/include\n"), out)
+        t |> success(!(out |> contains("{get_full_file_name(".")}")), "no machine path: {out}")
         run_torture_env(root, "", "--filter no_such_id --dumper c", out)
         t |> success(!(out |> contains("dumper A clang args")), out)
     }
