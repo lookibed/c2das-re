@@ -221,7 +221,9 @@ struct CLrBracket {
     outer_index : int   //!< in a record body, the declaration's `decl_index` and `idlist_at` outside it, restored at its `}`
     outer_idlist : int
     passed : bool   //!< among a declaration's or parameter's specifiers, a pragma annotation passed by
+    // TEMPORARY - removed in stage 5 (the nest: semantic error state - the pending name moves out of the nest first)
     name : int = -1 //!< in a parameter list, the name token the grammar read for the parameter being read, until its action binds it
+    // TEMPORARY - removed in stage 5 (the nest: semantic error state - the refused word moves out of the nest first)
     word : int = -1 //!< in a parameter list, the parameter's refused specifier word clang names first (`c_parameter_word_with`), -1 for none
     for_init : bool //!< a declaration bracket reading a `for` statement's first clause
     fp : CFpOptions //!< a block bracket's floating-point options outside it, `fp_state` and `fp_eval` with them, restored at its `}`
@@ -1083,6 +1085,7 @@ def private refused_word(k : int) : string {
 
 //! the terminal of a token of kind `k` that ends a list before any specifier or attribute: `__extension__`
 //! and `_Static_assert` in a declaration, `...` in a parameter list; -2 for none
+// TEMPORARY - removed in stage 5 (the nest: the bracket a list's lead token is read under)
 def private lead_token(var lx : CLrLexer; k : int) : int {
     let last = length(lx.nest) - 1
     return -2 if (lx.nest[last].passed)
@@ -1129,6 +1132,7 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
 //! every specifier before it reduced: for a tag the bracket marked typed and set reading its tag specifier
 //! (`tag_token`); false past the RD parser's error at it when it does not combine with those before it.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
+// TEMPORARY - removed in stage 5 (the nest: the bracket's `typed`, `tag` and `tag_kw` marks)
 def c_lr_typed_spec(var lx : CLrLexer; t : int) : bool {
     let last = length(lx.nest) - 1
     let k = kind_at(lx, t)
@@ -1240,7 +1244,8 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
 //! token is scanned: an old-style identifier list's bracket in a named declarator, else a parameter list's, with
 //! a prototype scope and one nesting level at the token after it unless it is `)`.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
-// TEMPORARY - removed in stage 5 (the nest: the PARAMS and IDLIST brackets)
+// TEMPORARY - removed in stage 5 (the nest: the PARAMS and IDLIST brackets; `idlist_at`, which `c_lr_kr_start`,
+// `old_style_due`, `c_lr_on_error` and `c_lr_error_token` read, moves out of the nest first)
 def c_lr_list_open(var lx : CLrLexer; t : int; either : bool) {
     let next = lx.cp.unit.toks[min(t + 1, lx.cp.last)]
     if (!either && next.kind == int(CTok.IDENTIFIER) && !c_is_typedef(lx.cp, next.sym)) {
@@ -1270,7 +1275,8 @@ def c_lr_declarator_level(var lx : CLrLexer; t : int) : bool => enter_at(lx, t)
 //! group's or a parameter list's by the grammar's deciding action (`c_lr_group_mark`, `c_lr_params_scope`); when an
 //! attribute follows, the `(`'s level entered here (`attributed_level`), before the attribute is scanned; false with
 //! the refusal past the bound.
-// TEMPORARY - removed in stage 5 (the nest: the PAREN_DUE bracket)
+// TEMPORARY - removed in stage 5 (the nest: the PAREN_DUE bracket; the `(`'s nesting level it enters, `attributed_level`,
+// moves out of the nest first)
 def c_lr_paren_open(var lx : CLrLexer; t : int) : bool {
     let last = length(lx.nest) - 1
     let leveled = kind_at(lx, t + 1) == int(CTok.ATTRIBUTE)
@@ -1320,7 +1326,8 @@ def c_lr_params_scope(var lx : CLrLexer) : bool {
 //! no family after the `(` takes, the `(`'s bracket left undecided: a bad byte after the `(`'s level - a group's,
 //! as the RD parser enters it; else the token's own kind, which no state after the `(` and its attributes takes (a
 //! word the RD parser refuses worded by `c_lr_on_error`); -1 past the RD parser's error
-// TEMPORARY - removed in stage 5 (the nest: the PAREN_DUE dispatch)
+// TEMPORARY - removed in stage 5 (the nest: the PAREN_DUE dispatch; the level it enters, `enter_at`, moves out of the
+// nest first)
 def private due_refused(var lx : CLrLexer; k : int) : int {
     let due = lx.nest[length(lx.nest) - 1]
     if (k == int(CTok.UNKNOWN)) {
@@ -1607,6 +1614,7 @@ def private keep_scope_bindings(var cp : CParser) {
 //! The name token `t` of a parameter's declarator, read by the grammar's name action, kept on the
 //! innermost parameter list until the parameter's action binds it: a failed declaration binds it on its
 //! way out, as the RD parser's `parameters` has bound it by then (`c_lr_close_scopes`).
+// TEMPORARY - removed in stage 5 (the nest: a parameter's pending name on the PARAMS bracket, `CLrBracket.name`)
 def c_lr_param_named(var lx : CLrLexer; t : int) : int {
     var at = length(lx.nest) - 1
     while (at > 0 && lx.nest[at].kind != CLrNest.PARAMS) {
@@ -1620,6 +1628,7 @@ def c_lr_param_named(var lx : CLrLexer; t : int) : int {
 
 //! The parameter whose declarator is `d` bound by its action: the parameter list reading it holds no
 //! name left to bind on an error.
+// TEMPORARY - removed in stage 5 (the nest: a parameter's pending name on the PARAMS bracket, `CLrBracket.name`)
 def c_lr_param_bound(var lx : CLrLexer; d : int) {
     var at = d
     while (at >= 0 && lx.cp.ast.nodes[at].kind != CNode.D_NAME) {
@@ -2656,6 +2665,7 @@ def private pass_packs(var lx : CLrLexer) {
 // the `}` of the record body a member's bracket stands in, the last member's `;` missing as clang
 // takes it with a warning - the body's bracket popped too; after a `;` an operand may start, as a
 // `for` header's condition starts after its declaration
+// TEMPORARY - removed in stage 5 (the nest: the declaration bracket's end)
 def private declaration_ended(var lx : CLrLexer; k : int) : bool {
     return false if (k != int(CTok.SEMI) && k != int(CTok.RBRACE))
     let last = length(lx.nest) - 1
@@ -2705,6 +2715,7 @@ def private opener_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : i
 //! any other token starts a member declaration, a declaration bracket of its own (`member`), which
 //! decl_scan reads the token in (`OPENER_AGAIN`).
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-tags")]
+// TEMPORARY - removed in stage 5 (the nest: a member's declaration bracket)
 def private members_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : int {
     let last = length(lx.nest) - 1
     if (k == int(CTok.RBRACE)) {
@@ -2733,6 +2744,7 @@ def private members_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : 
 //! the grammar's `c_lr_body_open`), the attributes after the body; false when the
 //! specifier ends before `t`, true with `stopped` at the RD parser's error.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-tags")]
+// TEMPORARY - removed in stage 5 (the nest: a tag specifier's bracket marks and body bracket)
 def private tag_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool {
     let last = length(lx.nest) - 1
     let tag = lx.nest[last].tag
@@ -3462,6 +3474,7 @@ def c_lr_group(var lx : CLrLexer; at, d, attrs : int) : int {
 //! `parameters` does at the `)`.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_function(var lx : CLrLexer; at, op, inner, params : int) : int {
+    // TEMPORARY - removed in stage 5 (the nest: the PARAMS bracket's pop, as `c_lr_group`'s DECL_PAREN pop)
     if (!empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.PARAMS) {
         lx.nest |> pop()
     }
@@ -3524,11 +3537,14 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
         c_old_style_bind(lx.cp, c_declarator_name(lx.cp.ast, d))
     } elif (!c_lr_redeclared(lx, d, c_lr_binding(lx))) {
         return -1
+    } else {
+        c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
     }
     let n = c_lr_node(lx.cp, CNode.INIT_DECL, c_lr_start(lx.cp, d), 0, d, -1, asm_name)
     lx.cp.ast.nodes[n].d = attrs
     if (body) {
         c_scope_open(lx.cp)
+        // TEMPORARY - removed in stage 5 (the nest: the DECL bracket's pop at a body)
         lx.nest |> pop()
         return definition_open(lx, f) ? n : -1
     }
@@ -3536,8 +3552,6 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
     return n
 }
 
-    } else {
-        c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
 //! False with clang's redefinition error at its name when declarator `d`'s name, declared as
 //! `binding`, is bound as another kind in the innermost scope, as the RD parser's `redeclared` refuses it.
 def c_lr_redeclared(var lx : CLrLexer; d : int; binding : CBinding) : bool =>
@@ -3737,6 +3751,7 @@ def c_lr_untyped_decl(lx : CLrLexer) : bool => !empty(lx.decl_specs) && (lx.decl
 
 //! The name node of the first declarator of the innermost untyped declaration, recorded by the grammar's
 //! `ndirect` name actions for `c_lr_on_error`; -1 before it.
+// TEMPORARY - removed in stage 5 (the nest: the DECL bracket's name and `kr_name`)
 def c_lr_untyped_name(var lx : CLrLexer; t : int) : int {
     var at = length(lx.nest) - 1
     while (at > 0 && lx.nest[at].kind != CLrNest.DECL) {
@@ -3997,10 +4012,6 @@ def private old_style_name_at_end(lx : CLrLexer; t : int) : string {
     return "expected {what}, got '{c_spelling(lx.cp.unit, t - 1)}'"
 }
 
-// a named parameter whose declarator the grammar read but did not reduce before it refused the lookahead:
-// the RD parser's error at the name, raised before it looks at that token - clang's implicit int when its
-// specifiers hold no type specifier, else the redefinition when the prototype scope binds the name already;
-// "" otherwise
 // clang's redefinition error of the name of the declarator the top declaration bracket read last, as the RD
 // parser's `init_declarator` raises it before it reads the token after the declarator; "" for none
 def private declarator_redefinition(lx : CLrLexer) : string {
@@ -4010,6 +4021,10 @@ def private declarator_redefinition(lx : CLrLexer) : string {
     return c_redefines_kind(lx.cp, lx.cp.unit.toks[name].sym, c_lr_binding(lx)) ? c_kind_redefinition(c_spelling(lx.cp.unit, name)) : ""
 }
 
+// a named parameter whose declarator the grammar read but did not reduce before it refused the lookahead:
+// the RD parser's error at the name, raised before it looks at that token - clang's implicit int when its
+// specifiers hold no type specifier, else the redefinition when the prototype scope binds the name already;
+// "" otherwise
 def private param_declarator_error(lx : CLrLexer) : string {
     let last = length(lx.nest) - 1
     return "" if (last < 0 || lx.nest[last].kind != CLrNest.PARAMS || lx.nest[last].name < 0)
