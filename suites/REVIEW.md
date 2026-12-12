@@ -11,8 +11,11 @@ with no `--filter`.
 **A diff that changes an id's verdict inputs - a suite's pin in `VERSIONS.md` (repo root;
 csmith's is its `csmith:` line), what `csmith_program` (`csmith/generate.das`) writes for a seed,
 or the csmith reference compiler's flags (`NATIVE_FLAGS` in `csmith/run.das`) or version (the
-`libclang:` line of `VERSIONS.md`, whose clang is the reference) - re-records that suite's `expected_pass.txt` with `--update` from a
-run that judges every listed id, in the same change.**
+`clang --version:` line of `VERSIONS.md`, whose clang is the reference) - re-records each of that
+suite's ratchet lists (csmith's `expected_pass.txt`, `expected_pass_jit.txt` and
+`expected_pass_exe.txt`, one `--update` run per tier) from a run that judges every listed id, in
+the same change; a list the run leaves unchanged is evidenced by the run's log and its empty
+`git diff` of the lists in the change's record.**
 
 **A diff that leaves every id's verdict inputs alone removes an id from `expected_pass.txt` only by
 adding its `skip.txt` line in the same change, and otherwise fixes the regression.**
