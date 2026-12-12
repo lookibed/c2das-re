@@ -7,15 +7,19 @@ compiles and splices the converted das text into that module.
 ## 1. File charters
 
 - `c_import.das` - the module `c_import`: the reader macro `c_import`, its body's reading, the
-  in-process conversion, the strip of the emitted text and the check of its requires. No
-  conversion step of its own: it calls Dumper C, the link and the emitter of `converter/`.
+  compile and call of the engine, the strip of the emitted text, the checks of the importing
+  module and of the program's root options. It requires no module of `converter/`.
+- `c_import_engine.das` - the engine: a root program (no `module` line, not shared) that requires
+  Dumper C, the link and the emitter of `converter/` and converts; `c_import.das` compiles it at
+  macro time and calls its one `[export]` entry.
 - `tests/test_c_import.das` - the macro's tests; `tests/import_*.das` the importing modules they
   require, `tests/testsuite_program.das` the program the tiers run, `tests/*.c` the C files the
   modules import.
 
 ## 2. The macro {#c-import}
 
-A module writes `%c_import~ <files> [| <defines>] %%` at top level and `require`s `c_import`.
+A module writes `%c_import~ <files> [| <defines>] %%` at top level and `require`s `c_import`
+with `public` (section 8).
 The reader collects the body up to `%%`; its `suffix` reads the body (section 3), checks each file
 exists, converts the files (section 4), names every file the preprocessor opened for them as a
 module-cache dependency (`add_module_cache_dependency` over `dumper_c_tu_files`'s list: the named C
@@ -27,14 +31,7 @@ line, its text starting `c_import: `; a failure of Dumper C or the emitter carri
 
 The module holding the macro is the generated module: the C program's types, globals and
 functions are its own, and a das definition of the same module uses them. The import splices no
-`options` line. Of the options the emitter writes for a converted module, daslang reads
-`solid_context` per module, so the importing module writes it, and `stack` and
-`strict_aliasing = false` from the root program alone, so the program's root file writes them
-(`options stack = 8388608`, and `options strict_aliasing = false` when the C program has a
-`main`); written in the importing module they do nothing. A macro sees the program compiling the
-module that holds it (`suffix`'s `prog`), a program of its own for a required module, the root only
-when the importing file is the program itself, so the import does not check the root's options,
-and a root without `stack` overflows on deep recursion. Its C `main` is `c_main`; a
+`options` line (section 8 checks the ones the converted C needs). Its C `main` is `c_main`; a
 program calls it from its own `main`. That entry runs no `crt::c_set_errno(0)` and no
 `c_runtime_init`: a spliced program's entry does not clear `errno`, and its `argc` / `argv` are not
 set.
@@ -59,12 +56,26 @@ The converter's own steps in the compiler's process, in the single layout, for t
 target: `dumper_c_tu_files` per file, with no sidecar (a default `Sidecar`), no include folder and no
 forced include; one file's tree goes to the emitter (`tu_to_das`, the formatter included) as
 `convert` sends it, several files are linked first (`link_tus` with `reserved_das_names`) as
-`convert_program`'s single layout links them. The frontend's recursive descent needs more than
-the default stack of a macro's context, which daslang sizes from the macro module's own
-`options stack` (`Program::makeMacroModule`), so `c_import.das` carries the one
-`converter/main.das` does. No clang, no child process and no file is written:
-`c_import.das`'s require closure is held to `converter/REVIEW.md`'s import closure rule by
-`converter/import_closure_gate.das`, which reads it from `IMPORT_ENTRIES`.
+`convert_program`'s single layout links them. These steps live in `c_import_engine.das`, a program
+of its own: `c_import.das` requires no converter module, so no program that imports C holds a
+converter or frontend module in its library, and its AOT context (`-ctx`) carries none of their
+globals, enums or functions. The macro compiles the engine (`compile_file` with a fresh
+`make_file_access("")`, which sees the process's `-load_module` roots: the user passes the
+`dasCRuntime`, `c_runtime`, `fetch/dasFlex` and `fetch/dasBison` roots the converter needs),
+simulates it in a context of its own (`threadlock_context`), calls
+`c_import_engine_convert` by name (`invoke_in_context`, strings alone crossing: the files and the
+definitions one per line in, the text, the error and the opened files out) and copies the strings
+out before the context goes. A failed compile or simulate of the engine, or a call that returns
+no text and no error (a run that failed inside the engine, a stack overflow among them), is a
+`macro_error`. The engine compiles once per import: no das handle keeps a compiled program or
+its context past the `compile_file` / `simulate` blocks. The frontend's recursive descent needs
+more than the default context stack, which daslang sizes from the root program's `options stack`,
+so the engine carries the one `converter/main.das` does. Every file of the engine's program is a
+module-cache dependency of the importing module, so an edit to a converter or frontend file
+converts the import again. No clang, no child process and no file is written: the engine's and
+`c_import.das`'s require closures are held to `converter/REVIEW.md`'s import closure rule by
+`converter/import_closure_gate.das`, whose `IMPORT_ENTRIES` names both, and which checks that the
+engine file `c_import.das` names (`C_IMPORT_ENGINE`) is that entry.
 
 ## 5. The strip {#strip}
 
@@ -96,4 +107,26 @@ into a `var`, the `[c_function]` macro's `unsafe` wrap) that the house rules fla
 writes no lint option for its own modules, so an importing module carries one line,
 `options _nolint = "<codes>"`, naming the lint codes its splice raises (daslib's
 `lint_config.das` `add_module_rule_overrides` reads it). The module also writes the `options`
-the import does not splice (section 2).
+the import does not splice (section 8).
+
+## 8. The options a program importing C needs {#root-options}
+
+The emitter writes, for a converted program, `options solid_context` in every module and
+`options stack = 8388608` and `options strict_aliasing = false` in its root; daslang reads
+`solid_context` per module and the other two from the root program alone. The import splices
+none of them and refuses, at compile time, a program that lacks one:
+
+| option | where | checked when | by |
+|---|---|---|---|
+| `solid_context` | the importing module | the importing module's compile | the reader macro (`prog` is the importing module's own program) |
+| `stack = 8388608` (or more) | the program's root | the root's compile | the infer macro `CImportRootOptions` |
+| `strict_aliasing = false` | the program's root | the root's compile | the infer macro `CImportRootOptions` |
+
+A pass macro runs only in a program that requires its module directly or through a `public`
+chain, so the importing module requires `c_import` with `public` (the reader macro refuses it
+otherwise), and the root of any program that requires an importing module sees the infer macro.
+It acts only when the program is a root (`isModule` false) and one of its modules defines the
+spliced `c2das_layout_check`. It is an infer macro, not a lint macro: a root's
+`options lint = false` turns lint macros off, and it raises a sticky error, since inference drops
+a plain `macro_error` an infer macro raises. Each refusal is a compile error naming the file and
+the exact line to add.

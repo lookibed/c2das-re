@@ -12,8 +12,15 @@ require dastest/review_gate
 //! so a diff touching any of those folders runs it.
 
 //! The entries of the import's closure: Dumper C's driver, whose `dumper_c_tu` the import calls,
-//! and the import's macro module, which calls it, the link and the emitter (`c_import/ARCHITECTURE.md`).
-let IMPORT_ENTRIES <- ["converter/dumper_c.das", "c_import/c_import.das"]
+//! the import's macro module, and its engine, the program the macro compiles and runs, which calls
+//! Dumper C, the link and the emitter (`c_import/ARCHITECTURE.md`).
+let IMPORT_ENTRIES <- ["converter/dumper_c.das", "c_import/c_import.das", "c_import/c_import_engine.das"]
+
+//! The import's macro module and the constant in it that names its engine's file, beside it: the
+//! engine is compiled at macro time, no `require` of the macro reaches it, so the gate holds that
+//! file to an entry of `IMPORT_ENTRIES`.
+let IMPORT_MACRO = "c_import/c_import.das"
+let ENGINE_CONSTANT = "C_IMPORT_ENGINE"
 
 //! The modules no file of the closure requires: the clang binding and Dumper A, which requires it.
 let BANNED_MODULES <- ["cbind", "dumper_a"]
@@ -190,8 +197,28 @@ def private has_any(parts, names : array<string>) : bool {
     return false
 }
 
-//! The findings of every closure of `IMPORT_ENTRIES`, each entry checked from itself.
+//! A finding when the macro module `macro_file` names no engine with `ENGINE_CONSTANT = "<file>"`,
+//! or names one, beside it, that is no entry of `entries`.
+def check_engine_entry(macro_file : string; entries : array<string>) {
+    let marker = "{ENGINE_CONSTANT} = \""
+    for (line, line_no in split(fread(macro_file), "\n"), count(1)) {
+        let at = find(line, marker)
+        if (at >= 0) {
+            let start = at + length(marker)
+            let engine = path_join(dir_name(macro_file), slice(line, start, find(line, "\"", start)))
+            if (!has_value(entries, engine)) {
+                gate_finding(macro_file, line_no, "names the engine `{engine}`, which is no entry of the import's closure: the gate does not read what the macro compiles")
+            }
+            return
+        }
+    }
+    gate_finding(macro_file, "names no engine with `{ENGINE_CONSTANT} = \"<file>\"`")
+}
+
+//! The findings of every closure of `IMPORT_ENTRIES`, each entry checked from itself, and of the
+//! engine `IMPORT_MACRO` names.
 def check_import_closures {
+    check_engine_entry(IMPORT_MACRO, IMPORT_ENTRIES)
     for (entry in IMPORT_ENTRIES) {
         var inscope checked : table<string>
         check_closure(entry, entry, checked)

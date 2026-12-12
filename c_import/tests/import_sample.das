@@ -4,7 +4,7 @@ options solid_context
 
 module import_sample public
 
-require ../c_import.das
+require ../c_import.das public
 
 // `sample.c` imported: its struct, union, static counter and functions spliced here, and a das
 // function of this module that uses them.

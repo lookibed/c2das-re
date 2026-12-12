@@ -1,4 +1,7 @@
 options gen2
+// the root of a program whose modules hold splices writes what the converted C needs (`../ARCHITECTURE.md` section 2)
+options stack = 8388608
+options strict_aliasing = false
 
 require dastest/testing_boost public
 require dastest/testing_support
@@ -29,11 +32,15 @@ def private import_errors(name, body : string) : string => module_errors(name, "
 
 // the errors of compiling a module `c_import/tests/<name>.das` (no file: its text given to the
 // compiler) whose text past its `require` of c_import is `imports`, "" when it compiles
-def private module_errors(name, imports : string) : string {
+def private module_errors(name, imports : string) : string => text_errors(name, "options gen2\noptions solid_context\nmodule {name} public\nrequire ../c_import.das public\n{imports}")
+
+// the errors of compiling the file `c_import/tests/<name>.das` whose text is `text` (no file: the
+// text given to the compiler), "" when it compiles
+def private text_errors(name, text : string) : string {
     let path = "c_import/tests/{name}.das"
     var errors = ""
     var inscope access <- make_file_access("")
-    set_file_source(access, path, "options gen2\nmodule {name} public\nrequire ../c_import.das\n{imports}")
+    set_file_source(access, path, text)
     using() $(var mg : ModuleGroup) {
         using() $(var cop : CodeOfPolicies) {
             compile_file(path, access, unsafe(addr(mg)), cop) $(ok, _program, issues) {
@@ -139,11 +146,42 @@ def test_refusals(t : T?) {
     let undefined = import_errors("refuse_undefined", "scaled.c")
     t |> success(find(undefined, "c_import: dumper: ") >= 0 && find(undefined, "SCALE is defined by the import") >= 0, undefined)
     let twice = module_errors("refuse_twice", "%c_import~ sample.c %%\n%c_import~ second.c %%\n")
-    t |> success(find(twice, "c_import: one import per module: c_import/tests/refuse_twice.das imports at line 4 already; name every C file in that one body, which links them as one program") >= 0, twice)
+    t |> success(find(twice, "c_import: one import per module: c_import/tests/refuse_twice.das imports at line 5 already; name every C file in that one body, which links them as one program") >= 0, twice)
     let linked = import_errors("refuse_link", "sample.c sample.c")
     t |> success(find(linked, "c_import: link: ") >= 0 && find(linked, "share the stem `sample`") >= 0, linked)
     let emitted = import_errors("refuse_emitter", "emitter_refused.c")
     t |> success(find(emitted, "c_import: emitter: ") >= 0 && find(emitted, "not_defined_here") >= 0, emitted)
+}
+
+[test(description = "a module importing C without `options solid_context` is refused, naming the line to add")]
+def test_solid_context_refused(t : T?) {
+    let errors = text_errors("refuse_solid", "options gen2\nmodule refuse_solid public\nrequire ../c_import.das public\n%c_import~ sample.c %%\n")
+    t |> success(find(errors, "c_import: c_import/tests/refuse_solid.das does not write `options solid_context`, which the converted C needs in the module that holds it: add that line to c_import/tests/refuse_solid.das") >= 0, errors)
+}
+
+// the errors of compiling a program `c_import/tests/<name>.das` that requires the importing module
+// `import_sample` and whose root writes the lines `root_options`, "" when it compiles
+def private root_errors(name, root_options : string) : string => text_errors(name, "options gen2\n{root_options}require import_sample\n\n[export]\ndef main \{\n    print(\"\{calls()\}\\n\")\n\}\n")
+
+[test(description = "a program whose root does not write `options stack` or `options strict_aliasing = false` and runs imported C is refused, naming the lines to add; `options lint = false` does not turn the check off")]
+def test_root_options_refused(t : T?) {
+    let stack = root_errors("root_no_stack", "options strict_aliasing = false\n")
+    t |> success(find(stack, "c_import: the program c_import/tests/root_no_stack.das runs imported C and its root does not write `options stack = 8388608`: add to c_import/tests/root_no_stack.das `options stack = 8388608`") >= 0, stack)
+    let small = root_errors("root_small_stack", "options stack = 65536\noptions strict_aliasing = false\n")
+    t |> success(find(small, "does not write `options stack = 8388608`") >= 0, small)
+    let aliasing = root_errors("root_no_aliasing", "options stack = 8388608\n")
+    t |> success(find(aliasing, "c_import: the program c_import/tests/root_no_aliasing.das runs imported C and its root does not write `options strict_aliasing = false`: add to c_import/tests/root_no_aliasing.das `options strict_aliasing = false`") >= 0, aliasing)
+    let strict = root_errors("root_strict", "options stack = 8388608\noptions strict_aliasing = true\n")
+    t |> success(find(strict, "does not write `options strict_aliasing = false`") >= 0, strict)
+    let unlinted = root_errors("root_unlinted", "options lint = false\n")
+    t |> success(find(unlinted, "does not write `options stack = 8388608` and `options strict_aliasing = false`") >= 0, unlinted)
+    t |> equal(root_errors("root_complete", "options stack = 8388608\noptions strict_aliasing = false\n"), "")
+}
+
+[test(description = "a module requiring c_import without `public` is refused: a program's root would not see the check of its options")]
+def test_private_require_refused(t : T?) {
+    let errors = text_errors("refuse_private", "options gen2\noptions solid_context\nmodule refuse_private public\nrequire ../c_import.das\n%c_import~ sample.c %%\n")
+    t |> success(find(errors, "c_import: c_import/tests/refuse_private.das requires c_import without `public`: write its `require` of c_import with `public`, so a program's root sees the check of its options") >= 0, errors)
 }
 
 [test(description = "a C file named by an absolute path imports")]
@@ -151,7 +189,7 @@ def test_absolute_path(t : T?) {
     t |> equal(import_errors("absolute_path", get_full_file_name("c_import/tests/pair_b.c")), "")
 }
 
-[test(description = "a c-testsuite file imported into a program with its own `main` prints the expected output and exits 0 on the interpreter, the JIT and the exe tiers", timeout = 1200)]
+[test(description = "a c-testsuite file imported into a program with its own `main` prints the expected output and exits 0 on the interpreter, the JIT, the exe and the AOT tiers; the AOT context holds no symbol of the converter", timeout = 1200)]
 def test_testsuite_tiers(t : T?) {
     let c_file = "suites/c_testsuite/fetch/c-testsuite/tests/single-exec/00170.c"
     if (!fexist(c_file)) {
@@ -159,12 +197,20 @@ def test_testsuite_tiers(t : T?) {
         return
     }
     let expected = fread(c_file + ".expected")
-    for (tier in ["interp", "jit", "exe"]) {
+    for (tier in ["interp", "jit", "exe", "aot"]) {
         t |> run(tier) @(t : T?) {
             var output : string
-            let rc = run_tier("c_import/tests/testsuite_program.das", tier, path_join(test_temp_dir(), "tiers_{tier}"), output, TIER_MODULES, 600.0)
+            let work = path_join(test_temp_dir(), "tiers_{tier}")
+            let rc = run_tier("c_import/tests/testsuite_program.das", tier, work, output, TIER_MODULES, 600.0)
             t |> equal(rc, 0, output)
             t |> success(find(output, expected) >= 0, output)
+            if (tier == "aot") {
+                let context = fread(path_join(work, "ctx/testsuite_program.das.cpp")) + fread(path_join(work, "ctx/testsuite_program.das.h"))
+                t |> success(!empty(context), "no AOT context in {work}/ctx")
+                for (foreign in ["EOF = int32_t", "flex::", "c_import_engine", "dumper_c", "pp_directives"]) {
+                    t |> equal(find(context, foreign), -1, foreign)
+                }
+            }
         }
     }
 }
@@ -196,8 +242,8 @@ def test_header_dependency(t : T?) {
     mkdir_rec(dir)
     fwrite(path_join(dir, "hdr.c"), "#include \"hdr.h\"\nint value(void) \{ return VALUE; \}\n")
     fwrite(path_join(dir, "hdr.h"), "#define VALUE 1\n")
-    fwrite(path_join(dir, "hdr_mod.das"), "options gen2\n\nmodule hdr_mod public\n\nrequire ../../c_import/c_import.das\n\n%c_import~ hdr.c %%\n")
-    fwrite(path_join(dir, "root.das"), "options gen2\n\nrequire hdr_mod\n\n[export]\ndef main \{\n    print(\"value=\{value()\}\\n\")\n\}\n")
+    fwrite(path_join(dir, "hdr_mod.das"), "options gen2\noptions solid_context\n\nmodule hdr_mod public\n\nrequire ../../c_import/c_import.das public\n\n%c_import~ hdr.c %%\n")
+    fwrite(path_join(dir, "root.das"), "options gen2\noptions stack = 8388608\noptions strict_aliasing = false\n\nrequire hdr_mod\n\n[export]\ndef main \{\n    print(\"value=\{value()\}\\n\")\n\}\n")
     let first = cached_run(dir)
     t |> success(find(first, "value=1") >= 0, first)
     fwrite(path_join(dir, "hdr.h"), "#define VALUE 2\n")

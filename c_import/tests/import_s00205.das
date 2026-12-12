@@ -4,7 +4,7 @@ options solid_context
 
 module import_s00205 public
 
-require ../c_import.das
+require ../c_import.das public
 
 // The c-testsuite file 00205 (`suites/c_testsuite/fetch.sh` fetches it) imported: its conversion
 // needs more than the default stack of the macro's context.

@@ -55,6 +55,26 @@ def test_real_closure(t : T?) {
     }
 }
 
+[test(description = "the engine the macro module names is an entry of the closure; a macro naming another engine, or none, is reported")]
+def test_engine_entry(t : T?) {
+    gate_reset()
+    check_engine_entry(IMPORT_MACRO, IMPORT_ENTRIES)
+    t |> equal(join(gate_findings(), "\n"), "")
+    let folder = path_join(test_temp_dir(), "engine_entry")
+    mkdir_rec(folder)
+    let other = path_join(folder, "other.das")
+    fwrite(other, "let public C_IMPORT_ENGINE = \"elsewhere.das\"\n")
+    let none = path_join(folder, "none.das")
+    fwrite(none, "let public ENGINE = \"c_import_engine.das\"\n")
+    gate_reset()
+    check_engine_entry(other, IMPORT_ENTRIES)
+    check_engine_entry(none, IMPORT_ENTRIES)
+    let found = join(gate_findings(), "\n")
+    gate_reset()
+    t |> success(find(found, "other.das:1: names the engine `{folder}/elsewhere.das`, which is no entry of the import's closure") >= 0, found)
+    t |> success(find(found, "none.das: names no engine with `C_IMPORT_ENGINE = \"<file>\"`") >= 0, found)
+}
+
 [test(description = "a require of a module under cbind's folder (cbind/cbind_boost) and a tab after require are reported")]
 def test_module_paths(t : T?) {
     let found = closure_findings([(name = "paths.das", text = "require cbind/cbind_boost\nrequire\tdumper_a public\n")], "paths.das")
