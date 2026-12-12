@@ -151,6 +151,53 @@ def test_node_builders_set_every_field(t : T?) {
     t |> equal(builders, 6, "the uninitialized-form builder lines of c_ast.das, c_parser.das, c_lr.das and c_grammar.das")
 }
 
+// the string literals between double quotes on line `line`
+def private quoted(line : string) : array<string> {
+    var out : array<string>
+    let parts <- split(line, "\"")
+    for (i in range(length(parts))) {
+        if (i % 2 == 1) {
+            out |> push(parts[i])
+        }
+    }
+    return <- out
+}
+
+[test(description = "every grammar item string c_lr.das matches - whole, or as a prefix ending in a space - is an item of the grammar's state table, and every symbol it looks for after a kernel item's dot (`kernel_names`) stands after one: renaming a production or a symbol fails here, where the adapter would otherwise word an error otherwise with no compile error (review A-F7)")]
+def test_lr_item_literals(t : T?) {
+    var items : table<string; bool>
+    for (s in range(c_lr_state_count())) {
+        var inscope kernel <- invoke(c_lr_state_kernel, s)
+        for (item in kernel) {
+            items |> insert(item, true)
+        }
+    }
+    t |> success(!empty(items), "the state table is read")
+    var checked = 0
+    for (line in split(fread("frontend/c_lr.das"), "\n")) {
+        var inscope strings <- quoted(line)
+        for (q in strings) {
+            if (find(q, " ::= ") >= 0) {
+                checked++
+                let prefix = ends_with(q, " ")
+                var found = false
+                for (item in keys(items)) {
+                    found = found || (prefix ? starts_with(item, q) : item == q)
+                }
+                t |> success(found, "c_lr.das matches the item `{q}`, which no state holds")
+            } elif (find(line, "kernel_names(") >= 0 && find(q, " ") < 0 && !empty(q)) {
+                checked++
+                var found = false
+                for (item in keys(items)) {
+                    found = found || find(item, " . {q}") >= 0
+                }
+                t |> success(found, "c_lr.das looks for `{q}` after a kernel item's dot, which no item holds there")
+            }
+        }
+    }
+    t |> success(checked >= 10, "literals checked: {checked}")
+}
+
 [test(description = "decl_scan is on no call cycle: members_token answers OPENER_AGAIN after it pushes a member's declaration bracket and decl_scan reads the token again in its own loop, so the inliner considers decl_scan's callees")]
 def test_decl_scan_not_on_cycle(t : T?) {
     t |> equal(body_lines_with("def private members_token(", "decl_scan("), 0, "lines of members_token's body that call decl_scan")

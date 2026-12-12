@@ -1756,6 +1756,9 @@ def private lr_type_name_at(var cp : CParser) : int {
     return n
 }
 
+//! The count of the grammar's LR states: the rows of its `state_items` table, each read by `c_lr_state_kernel`.
+def c_lr_state_count() : int => length(c_lr_items)
+
 //! `c_lr_state_kernel`: state `s`'s kernel items in words, from the grammar's `state_items` table
 def private lr_state_kernel(s : int) : array<string> => <- clone_to_move(c_lr_items[s])
 
