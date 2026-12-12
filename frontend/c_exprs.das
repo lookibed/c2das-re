@@ -9,6 +9,7 @@ require c_floats public
 require c_types public
 require c_records public
 require c_macros public
+require c_diag_state
 
 //! The expressions of a unit as Dumper A writes them (`ARCHITECTURE_EXPRS.md`): each parser
 //! expression a C-IR expression node whose `t` is its pool type, with every conversion clang makes
@@ -1935,7 +1936,7 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     if (id.builtin && !callee) {
         c_refuse(r, p, tok, "the builtin '{name}' other than as a callee")
         return null
-    } elif (!callee && key_exists(r.library_results, sym) && !library_wrapped(r, p, sym, id, tok)) {
+    } elif (!callee && tok != r.paren_callee && key_exists(r.library_results, sym) && !library_wrapped(r, p, sym, id, tok)) {
         return null
     } elif (!id.is_function && (starts_with(name, "__start_") || starts_with(name, "__stop_")) && !key_exists(r.defined_names, name)) {
         c_refuse(r, p, tok, "the section bound '{name}', which the linker defines,")
@@ -1943,7 +1944,7 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     } elif (id.enum_t >= 0) {
         return new CirExpr(e = "enum_ref", t = id.t, enum_t = id.enum_t, item = name, trait_v = uint64(id.enum_v))
     }
-    var x = new CirExpr(e = "ref", t = id.builtin ? c_builtin_fn_type(r) : id.t, name = referenced_name(r, sym, id, name, callee))
+    var x = new CirExpr(e = "ref", t = id.builtin ? c_builtin_fn_type(r) : id.t, name = referenced_name(r, sym, id, name, callee || tok == r.paren_callee))
     x.vol = is_volatile(r, id.t)
     // what the object is, by the node (two objects in scope can share a C-IR name), set for every
     // node, so one at a freed node's address never reads that node's
@@ -1967,6 +1968,20 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     return x
 }
 
+// whether token kind `k` is a relational operator: `<`, `>`, `<=` or `>=`
+def private is_relational(k : int) : bool => k == '<' || k == '>' || k == int(CTok.LE) || k == int(CTok.GE)
+
+// whether binary node `node` is a relational comparison whose left operand is one, unparenthesized,
+// where `-Wparentheses` is an error: clang's error at the outer operator (a macro body's at the
+// macro's use), with the error set
+[arch(at="ARCHITECTURE_CLANG_ERRORS.md#c-exprs-chained")]
+def private chained_comparison(var r : CIr; p : CParser; node : CNodeRec) : bool {
+    let left = p.ast.nodes[node.a]
+    return false if (!is_relational(node.op) || left.kind != CNode.BINARY || !is_relational(left.op))
+    let words = "chained comparison 'X {c_kind_name(left.op)} Y {c_kind_name(node.op)} Z'"
+    return c_clang_warning_error(r, p.unit, "parentheses", node.c, "{words} does not behave the same as a mathematical expression")
+}
+
 // an operator node `node` (unary, postfix, binary, assignment, conditional) typed, its operands first
 def private operator_expr(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? {
     let kind = node.kind
@@ -1986,6 +2001,11 @@ def private operator_expr(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
     var a = c_expr(r, p, node.a)
     var b = a == null ? null : c_expr(r, p, node.b)
     return null if (b == null)
+    if (kind == CNode.BINARY && chained_comparison(r, p, node)) {
+        delete_expr(a)
+        delete_expr(b)
+        return null
+    }
     if (kind == CNode.ASSIGN) {
         return assignment(r, p, node.op, a, b, node.tok)
     } elif (node.op != ',') {
@@ -2285,17 +2305,21 @@ def private call_expr(var r : CIr; var p : CParser; node : CNodeRec; n : int) : 
     } elif (spelled == CHOOSE_EXPR && !key_exists(r.ids, callee.a)) {
         return choose_expr(r, p, node)
     }
+    // a parenthesized name calls what the name binds, as clang reads `(f)(1)`: a library function
+    // redeclared with another result is called, not its value's wrapper, as Dumper A writes it
+    var named = node.a
+    while (p.ast.nodes[named].kind == CNode.PAREN) {
+        named = p.ast.nodes[named].a
+    }
     var fn : CirExpr?
     if (callee.kind == CNode.IDENT) {
         fn = reference(r, p, callee.a, callee.tok, true)
         c_macros_leaf(r, p, node.a, fn)
     } else {
+        let outer = r.paren_callee
+        r.paren_callee = p.ast.nodes[named].kind == CNode.IDENT ? p.ast.nodes[named].tok : -1
         fn = c_expr(r, p, node.a)
-    }
-    // a parenthesized name calls what the name binds, as clang reads `(f)(1)`
-    var named = node.a
-    while (p.ast.nodes[named].kind == CNode.PAREN) {
-        named = p.ast.nodes[named].a
+        r.paren_callee = outer
     }
     return fn == null ? null : call(r, p, fn, node.b, node.tok, p.ast.nodes[named].kind == CNode.IDENT ? p.ast.nodes[named].a : -1)
 }
