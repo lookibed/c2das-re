@@ -2994,11 +2994,17 @@ def private in_type_name_group(r : BisonRefusal) : bool {
     return false
 }
 
-// token `t` is a `;` right before the `)` or `]` that `what` names: clang's "unexpected ';' before" it
+// token `t` is a `;` right before the `)`, `]` or initializer list's `}` that `what` names: clang's "unexpected ';'
+// before" it - not before an asm statement's `)` or `__builtin_va_arg`'s, as the RD parser's `take_plain` takes them
 def private semi_before(lx : CLrLexer; t : int; what : string) : bool {
     return false if (kind_at(lx, t) != int(CTok.SEMI))
     let next = kind_at(lx, t + 1)
-    return (what == "')'" && next == int(CTok.RPAREN)) || (what == "']'" && next == int(CTok.RBRACKET))
+    let last = length(lx.nest) - 1
+    if (what == "')'" && next == int(CTok.RPAREN)) {
+        let va_arg = last >= 0 && (lx.nest[last].kind == CLrNest.VA_ARG || (last > 0 && lx.nest[last].kind == CLrNest.TYPE && lx.nest[last - 1].kind == CLrNest.VA_ARG))
+        return !va_arg && length(lx.nest) != lx.asm_level
+    }
+    return (what == "']'" && next == int(CTok.RBRACKET)) || (what == "'\}'" && next == int(CTok.RBRACE) && last >= 0 && lx.nest[last].kind == CLrNest.INIT)
 }
 
 // the kernel items of a type name's group before its declarator (`direct ::= eopen [attrs] gmark abstract RPAREN`)
@@ -4061,11 +4067,15 @@ def c_lr_file_scope_asm(var cp : CParser) {
     }
 }
 
-// the RD parser's `take` of punctuator `k` in a file-scope asm, `clang` its text at a bad byte
+// the RD parser's `take` of punctuator `k` in a file-scope asm, `clang` its text at a bad byte; a `;` right before
+// the `)` is clang's error at the `;`, a prefix's end stands for `k`
 def private file_asm_take(var cp : CParser; k : CTok; clang : string) {
-    return if (cp.failed || cp_accept(cp, k))
+    return if (cp.failed || cp_accept(cp, k) || (cp.prefix && cp_kind(cp) == int(CTok.EOF)))
     if (cp_kind(cp) == int(CTok.UNKNOWN) && !empty(clang)) {
         cp_stop(cp, clang)
+        return
+    } elif (k == CTok.RPAREN && cp_kind(cp) == int(CTok.SEMI) && cp.unit.toks[min(cp.pos + 1, cp.last)].kind == int(CTok.RPAREN)) {
+        cp_stop(cp, "unexpected ';' before ')'")
         return
     }
     cp_fail(cp, "'{c_kind_name(int(k))}'")

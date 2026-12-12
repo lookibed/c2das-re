@@ -398,13 +398,22 @@ def private accept(var p : CParser; k : CTok) : bool {
 }
 
 //! the punctuator `k` at the cursor taken; `clang` is clang's text at a bad byte where it is not
-//! `expected '<k>'`
+//! `expected '<k>'`; a `;` right before the `)`, `]` or `}` it wants is clang's error at the `;`
 def private take(var p : CParser; k : CTok; clang : string = "") {
     return if (closes_at_end(p, k))
-    if (kind(p) == int(CTok.SEMI) && (k == CTok.RPAREN || k == CTok.RBRACKET) && kind_at(p, 1) == int(k)) {
+    if (kind(p) == int(CTok.SEMI) && (k == CTok.RPAREN || k == CTok.RBRACKET || k == CTok.RBRACE) && kind_at(p, 1) == int(k)) {
         stop(p, "unexpected ';' before '{c_kind_name(int(k))}'")
     } elif (!accept(p, k)) {
         fail(p, "'{c_kind_name(int(k))}'", clang)
+    }
+}
+
+//! the punctuator `k` at the cursor taken where clang reads a `;` right before it as any other token: an asm
+//! statement's `)`, `__builtin_va_arg`'s, a record or enum body's `}`
+def private take_plain(var p : CParser; k : CTok) {
+    return if (closes_at_end(p, k))
+    if (!accept(p, k)) {
+        fail(p, "'{c_kind_name(int(k))}'")
     }
 }
 
@@ -852,7 +861,7 @@ def private tag_specifier(var p : CParser) : int {
         return -1 if (!enter(p))
         p.pos++
         body = k == int(CTok.ENUM) ? enumerators(p) : member_declarations(p)
-        take(p, CTok.RBRACE)
+        take_plain(p, CTok.RBRACE)
         leave(p)
         has_body = 1
         c_append(p.ast, attrs, attributes(p))
@@ -1674,7 +1683,7 @@ def private primary(var p : CParser) : int {
         let e = c_assignment(p)
         take(p, CTok.COMMA)
         let t = c_type_name(p)
-        take(p, CTok.RPAREN)
+        take_plain(p, CTok.RPAREN)
         return node(p, CNode.VA_ARG, at, 0, e, t)
     } elif (k == int(CTok.OFFSETOF)) {
         p.pos++
@@ -3151,7 +3160,7 @@ def private asm_statement(var p : CParser) : int {
     if (goto_at >= 0 && sections > 0 && !p.failed) {
         asm_labels(p, sections)
     }
-    take(p, CTok.RPAREN)
+    take_plain(p, CTok.RPAREN)
     p.ast.nodes[n].last = p.failed ? p.ast.nodes[n].last : p.pos - 1
     take_semi(p, "after asm statement")
     if (goto_at >= 0) {

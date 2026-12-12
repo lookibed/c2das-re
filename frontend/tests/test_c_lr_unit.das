@@ -867,6 +867,34 @@ def test_lr_unit_prefix_equals_rd(t : T?) {
     to_log(LOG_INFO, "PREFIX-COUNT {length(rows) - differ}/{length(rows)} equal\n")
 }
 
+// units with a `;` right before a closer, clang's place in the label and its text where the repo's convention
+// stands for it: the closers clang's balanced-delimiter recovery reads as `unexpected ';' before` and those it does not
+let private SEMI_CLOSER_ROWS = fixed_array(
+    ("void f(void) \{ __asm__(\"\" ;); \}", "S30-s1 clang 1:27: expected ')'", "1:27: expected ')', got ';'"),
+    ("void f(int x) \{ __asm__(\"\" : : \"r\"(x) ;); \}", "S30-s2 clang 1:39: expected ')'", "1:39: expected ')', got ';'"),
+    ("void f(void) \{ __asm__ volatile (\"\" : : : \"memory\" ;); \}", "S30-s3 clang 1:52: expected ')'", "1:52: expected ')', got ';'"),
+    ("void f(int n, ...) \{ __builtin_va_list ap; int x = __builtin_va_arg(ap, int;); \}", "S30-s4 clang 1:76: expected ')'", "1:76: expected ')', got ';'"),
+    ("void f(int x) \{ __asm__(\"\" : \"=r\"(x;)); \}", "S30-s5 clang 1:36: unexpected ';' before ')'", "1:36: unexpected ';' before ')'"),
+    ("int x = __builtin_types_compatible_p(int, int;);", "S30-s6 clang 1:46: unexpected ';' before ')'", "1:46: unexpected ';' before ')'"),
+    ("void f(void) \{ int a[2] = \{1;\}; \}", "S30-s7 clang 1:29: unexpected ';' before '\}'", "1:29: unexpected ';' before '\}'"),
+    ("int a[2] = \{1;\};", "S30-s8 clang 1:14: unexpected ';' before '\}'", "1:14: unexpected ';' before '\}'"),
+    ("struct P \{ int a; \} p = \{ .a = 1; \};", "S30-s9 clang 1:33: unexpected ';' before '\}'", "1:33: unexpected ';' before '\}'"),
+    ("int *p = (int[])\{1;\};", "S30-s10 clang 1:19: unexpected ';' before '\}'", "1:19: unexpected ';' before '\}'"),
+    ("int a[2][2] = \{\{1;\}\};", "S30-s11 clang 1:18: unexpected ';' before '\}'", "1:18: unexpected ';' before '\}'"),
+    ("int a[2] = \{1, 2;\};", "S30-s12 clang 1:17: unexpected ';' before '\}'", "1:17: unexpected ';' before '\}'"),
+    ("enum \{ A; \};", "S30-s13 clang 1:9: expected '= constant-expression' or end of enumerator definition", "1:9: expected '\}', got ';'"),
+    ("__asm__(\"\" ;);", "S30-s14 clang 1:12: unexpected ';' before ')'", "1:12: unexpected ';' before ')'"),
+    ("int x; __asm__(\"\" ;); int y;", "S30-s15 clang 1:19: unexpected ';' before ')'", "1:19: unexpected ';' before ')'"))
+
+[test(description = "a `;` right before a closer: before a call's, subscript's, operand's, initializer list's or file-scope asm's closer it is clang's `unexpected ';' before`, before an asm statement's `)`, `__builtin_va_arg`'s `)` or an enum body's `}` it is the token the closer was expected at; both parsers read each unit and its prefix alike")]
+def test_lr_semi_closer_rows(t : T?) {
+    for (row in SEMI_CLOSER_ROWS) {
+        let rd = reading_of(row._0, false)
+        t |> equal(reading_of(row._0, true), rd, row._1)
+        t |> success(starts_with(rd, "error: t.c:{row._2}\n"), "{row._1}: {slice(rd, 0, 200)}")
+    }
+}
+
 // units the end of input cuts right after a seam token - `(`, `{`, `[`, `,`, `=`, `:`, `?`, a type keyword, a
 // typedef name, a label, `case`, `default`, an attribute, `typeof(`, `_Alignas(`, `;` - in a for statement
 // with a statement expression, a record and an enum, an old-style definition, an asm goto, pointer attributes
