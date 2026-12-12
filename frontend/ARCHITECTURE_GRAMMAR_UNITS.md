@@ -86,7 +86,7 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   every name of the identifier list is typed (`listed_typed`) and opens the body (`c_lr_kr_open`,
   `definition_open`, as a prototype definition's `decl_head` action does at its `{`); the grammar refuses a bad
   byte or `__extension__`, and `c_lr_on_error` words clang's implicit-int error or `expected function body after
-  function declarator` (`old_style_bad_due`). An attribute gets the next declaration's bracket pushed by the scan (`old_style_push`),
+  function declarator` (`old_style_bad_due`). An attribute gets the next declaration's bracket pushed by the scan (`old_style_bracket`),
   which reads it whole under it; at the end of input, which no `kr_mark` reduces before, the scan marks
   it as the next declaration's first (`kr_at`) and `c_lr_on_error` reads the bracket (`old_style_pending`).
   Any other token is the next declaration's first: handed on as the list's first is, its bracket pushed by
