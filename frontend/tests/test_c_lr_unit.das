@@ -323,7 +323,7 @@ def private text_unit(text : string; lr : bool) : string {
 // stands (S29-s), a token after a file-scope function declarator where clang wants the body (S29-f), a `case` or `default`
 // label's missing `:` (S29-l), a missing `)` (S29-p), `]` (S29-b) or builtin's `,` (S29-k), a missing expression (S29-e, S29-x), the tokens after a tag's body (S29-g, S29-h), an error at the end of
 // input past trailing blanks, comments, empty lines and splices (S29-z), an old-style definition's undeclared
-// parameter, the last first, before its declarator's redefinition (S29-r), a missing `(` (S29-q), `do`'s `while` (S29-v) or conditional's `:` (S29-c) and a storage class or function specifier after a type name's
+// parameter, the last first, before its declarator's redefinition (S29-r), a missing `(` (S29-q), `do`'s `while` (S29-v), conditional's `:` (S29-c) or `}` (S29-y) and a storage class or function specifier after a type name's
 // specifiers (S29-n); the third
 // field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:`, `)`, `]`, builtin's `,` or expression in clang's text
 // at clang's place, other missing tokens in the repo's `expected <what>, got <token>` convention
@@ -745,7 +745,26 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("void f(int a) \{ int b = a ? a ? 1 : 2 3; \}\n", "S29-c14 1:39: expected ':'", "error: t.c:1:39: expected ':'"),
     ("void f(int a) \{ int b = (a ? 1); \}\n", "S29-c15 1:31: expected ':'", "error: t.c:1:31: expected ':'"),
     ("void f(int a) \{ int b = a ? 1 @; \}\n", "S29-c16 1:31: expected ':'", "error: t.c:1:31: expected ':'"),
-    ("void f(int a) \{ int b = a ? 1\n 2; \}\n", "S29-c17 2:2: expected ':'", "error: t.c:2:2: expected ':'"))
+    ("void f(int a) \{ int b = a ? 1\n 2; \}\n", "S29-c17 2:2: expected ':'", "error: t.c:2:2: expected ':'"),
+    ("void f(void) \{ int a;\n", "S29-y01 1:22: expected '\}'", "error: t.c:1:22: expected '\}'"),
+    ("struct S \{ int a;\n", "S29-y02 1:18: expected '\}'", "error: t.c:1:18: expected '\}'"),
+    ("int a[2] = \{ 1, 2 ;\n", "S29-y03 1:19: expected '\}'", "error: t.c:1:19: expected '\}'"),
+    ("enum E \{ A, B ;\n", "S29-y04 1:15: expected '= constant-expression' or end of enumerator definition", "error: t.c:1:15: expected '= constant-expression' or end of enumerator definition"),
+    ("enum E \{ A B \};\n", "S29-y05 1:11: missing ',' between enumerators", "error: t.c:1:11: missing ',' between enumerators"),
+    ("int a[2] = \{ 1 2 \};\n", "S29-y06 1:16: expected '\}'", "error: t.c:1:16: expected '\}'"),
+    ("void f(void) \{ int a[2] = \{ 1, 2; \}\n", "S29-y07 1:33: unexpected ';' before '\}'", "error: t.c:1:33: unexpected ';' before '\}'"),
+    ("int a = \{ 1 ;\n", "S29-y08 1:13: expected '\}'", "error: t.c:1:13: expected '\}'"),
+    ("void f(void) \{ if (1) \{ int a;\n", "S29-y09 1:31: expected '\}'", "error: t.c:1:31: expected '\}'"),
+    ("enum E \{ A\n", "S29-y10 1:11: expected '= constant-expression' or end of enumerator definition", "error: t.c:1:11: expected '= constant-expression' or end of enumerator definition"),
+    ("enum E \{ A = 1 B \};\n", "S29-y11 1:15: missing ',' between enumerators", "error: t.c:1:15: missing ',' between enumerators"),
+    ("enum E \{ A = 1 ;\n", "S29-y12 1:16: expected '\}' or ','", "error: t.c:1:16: expected '\}' or ','"),
+    ("enum E \{ A = 1\n", "S29-y14 1:15: expected '\}' or ','", "error: t.c:1:15: expected '\}' or ','"),
+    ("int f(void) \{ \{ return 0; \}\n", "S29-y15 1:28: expected '\}'", "error: t.c:1:28: expected '\}'"),
+    ("struct T \{ int a; \} t = \{ 1 2 \};\n", "S29-y16 1:29: expected '\}'", "error: t.c:1:29: expected '\}'"),
+    ("int a[2] = \{ 1, 2 \};\nint b[2] = \{ 1 2;\n", "S29-y17 2:16: expected '\}'", "error: t.c:2:16: expected '\}'"),
+    ("enum E \{ A __attribute__((unused)) B \};\n", "S29-y18 1:35: missing ',' between enumerators", "error: t.c:1:35: missing ',' between enumerators"),
+    ("enum E \{ A 1 \};\n", "S29-y19 1:12: expected '= constant-expression' or end of enumerator definition", "error: t.c:1:12: expected '= constant-expression' or end of enumerator definition"),
+    ("int a[2] = \{ [0] = 1 2 \};\n", "S29-y20 1:22: expected '\}'", "error: t.c:1:22: expected '\}'"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -1537,10 +1556,10 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
 // digest per input set
 let private READING_DIGESTS <- {
-    "text" => 0xbab2815712cde1d7ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
-    "definition" => 0xf4125b89418c3948ul, "file" => 0xa55f1b4485d10673ul, "fixtures" => 0xed92d1a36882197ul,
-    "program" => 0x97678e468ad26a29ul, "prefix" => 0x84570ef3b3165319ul, "seam" => 0xa61caffce4e56349ul,
-    "statements" => 0xaca8b300087d221eul, "expressions" => 0x55b51b5298997f77ul, "type names" => 0xef83894a784fc268ul
+    "text" => 0x66518ec799378e31ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
+    "definition" => 0xf4125b89418c3948ul, "file" => 0x22036d03eeb7d4b3ul, "fixtures" => 0xed92d1a36882197ul,
+    "program" => 0x97678e468ad26a29ul, "prefix" => 0x5ef8402b85f1acfaul, "seam" => 0x44a2f9be751171b7ul,
+    "statements" => 0xaca8b300087d221eul, "expressions" => 0x55b51b5298997f77ul, "type names" => 0xc5be1c3dd1e704a8ul
 }
 
 [test(description = "what the LR grammar reads - the tree, typedef-name table and side tables, or the error's text and place and the side tables - over every unit input of this file (text, built, source, definition, file-scope, fixture and whole-program rows), the prefix and seam rows each read with its prefix re-read, and statements, expressions and type names read by their own entries, whole and cut, folds into the pinned digest of each input set")]

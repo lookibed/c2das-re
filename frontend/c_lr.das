@@ -673,6 +673,7 @@ def private cp_missing(var cp : CParser; text : string) {
 def c_lr_semi_error(lx : CLrLexer; t : int; err : string) : string {
     return c_missing_expression(lx.cp, t) if (t >= 0 && ends_with(err, ": expected expression"))
     return c_missing_lparen(lx.cp, t, "") if (t >= 0 && ends_with(err, ": expected '('"))
+    return c_missing_rbrace(lx.cp, t) if (t >= 0 && ends_with(err, ": expected '\}'"))
     return c_missing_lparen(lx.cp, t, "do/while") if (t >= 0 && ends_with(err, ": expected '(' do/while"))
     return err if (t <= 0)
     let unended = ends_with(err, c_kind_redefinition(c_spelling(lx.cp.unit, t))) ? c_tag_definition_unended(lx.cp, t) : ""
@@ -3204,6 +3205,8 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         what = pointer ? "a declarator" : "a declaration"
     } elif (r.term == r.eof && key_exists(names, "RBRACE") && top_nest(p.lexer) == CLrNest.BLOCK) {
         what = "'\}'"
+    } elif (!empty(start.what) && tk.kind == int(CTok.EOF) && start.what == "a member declaration") {
+        what = "'\}'"
     } elif (!empty(start.what)) {
         what = start.what
         clang = start.clang
@@ -3279,7 +3282,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     if (what == "'('" && empty(clang)) {
         clang = has_value(kernel_at(r.states, 0), "statement ::= DO statement WHILE . LPAREN expr RPAREN SEMI") ? "expected '(' do/while" : "expected '('"
     }
-    let text = (tk.kind == int(CTok.UNKNOWN) || what == "';'" || what == "an expression" || what == "'('" || what == "'while'" || what == "':'" ? (empty(clang) ? "expected {what}" : clang)
+    let text = (tk.kind == int(CTok.UNKNOWN) || what == "';'" || what == "an expression" || what == "'('" || what == "'while'" || what == "':'" || what == "'\}'" ? (empty(clang) ? "expected {what}" : clang)
         : semi_before(p.lexer, idx, what) ? "unexpected ';' before {what}" : what == "')'" || comma == "')'" ? c_missing_rparen(p.lexer.cp, idx)
         : what == "']'" ? "expected ']'" : !empty(comma) ? "expected ','" : "expected {what}, got {got}")
     return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))

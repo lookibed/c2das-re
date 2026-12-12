@@ -155,7 +155,7 @@ def test_malformed_records(t : T?) {
         ("struct", "t.c:1:1: declaration of anonymous struct must be a definition"),
         ("enum *p;", "t.c:1:6: expected a tag name or '\{' after 'enum', got '*'"),
         ("enum = 1;", "t.c:1:6: expected a tag name or '\{' after 'enum', got '='"),
-        ("struct S \{ int a;", "t.c:1:18: expected a member declaration, got end of input"),
+        ("struct S \{ int a;", "t.c:1:18: expected '\}'"),
         ("struct S \{ static int a; \};", "t.c:1:12: expected a member declaration, got 'static'"),
         ("struct S \{ x; \};", "t.c:1:12: expected a member declaration, got 'x'"),
         ("struct S \{ int a : ; \};", "t.c:1:20: expected expression"),
@@ -163,11 +163,11 @@ def test_malformed_records(t : T?) {
         ("struct S \{ int a __asm__(\"x\"); \};", "t.c:1:17: expected ';' at end of declaration list"),
         ("struct S __attribute__((packed)) \{ int a; \};", "t.c:1:34: expected a declarator, got '\{'"),
         ("enum E \{ \};", "t.c:1:10: expected an enumerator, got '\}'"),
-        ("enum E \{ A B \};", "t.c:1:12: expected '\}', got 'B'"),
+        ("enum E \{ A B \};", "t.c:1:11: missing ',' between enumerators"),
         ("enum E \{ A = \};", "t.c:1:14: expected expression"),
         ("enum E \{ 1 \};", "t.c:1:10: expected an enumerator, got '1'"),
         ("enum E \{ A,, \};", "t.c:1:12: expected an enumerator, got ','"),
-        ("enum E \{ A", "t.c:1:11: expected '\}', got end of input"))
+        ("enum E \{ A", "t.c:1:11: expected '= constant-expression' or end of enumerator definition"))
     for (c in cases) {
         t |> equal(unit(c._0), "error: {c._1}", c._0)
     }
@@ -261,7 +261,7 @@ def test_malformed_definitions(t : T?) {
         ("int a, f(void) \{\}", "t.c:1:15: expected ';' after top level declarator"),
         ("int (*fp)(void) \{\}", "t.c:1:16: expected ';' after top level declarator"),
         ("int f(void) int x; \{\}", "t.c:1:12: expected ';' after top level declarator"),
-        ("int f(void) \{ \{ return 0; \}", "t.c:1:28: expected '\}', got end of input"),
+        ("int f(void) \{ \{ return 0; \}", "t.c:1:28: expected '\}'"),
         ("int f(a) int a = 1; \{\}", "t.c:1:15: expected ';' at end of declaration"),
         ("int f(a) static int a; \{\}", "t.c:1:10: expected 'register' as a parameter's storage class, got 'static'"),
         ("int f3(a) register a; \{ return a; \}", "t.c:1:20: {IMPLICIT_INT}"),

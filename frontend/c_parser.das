@@ -440,6 +440,32 @@ def private attribute_open_missing(var p : CParser) {
     }
 }
 
+//! The place and text of clang's error where a `}` is missing at token `t`: in an enum's body a name there is
+//! `missing ',' between enumerators` where clang places a missing token, another token `expected '}' or ','`
+//! after an enumerator's value, else `expected '= constant-expression' or end of enumerator definition`; a `;`
+//! right before a `}` is `unexpected ';' before '}'`; else `expected '}'` - at the token.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def c_missing_rbrace(p : CParser; t : int) : string {
+    let k = p.unit.toks[t].kind
+    let open = brace_open_before(p, t)
+    if (open >= 0 && tag_keyword_of(p, open) == int(CTok.ENUM)) {
+        return "{c_missing_place(p.unit, t)}: missing ',' between enumerators" if (k == int(CTok.IDENTIFIER))
+        var depth = 0
+        var at = t - 1
+        while (at > open && (depth > 0 || p.unit.toks[at].kind != int(CTok.COMMA))) {
+            let b = p.unit.toks[at].kind
+            depth += b == int(CTok.RPAREN) ? 1 : b == int(CTok.LPAREN) ? -1 : 0
+            break if (depth == 0 && b == int(CTok.ASSIGN))
+            at--
+        }
+        let valued = at > open && p.unit.toks[at].kind == int(CTok.ASSIGN)
+        return "{c_error_where(p.unit, t)}: {valued ? "expected '\}' or ','" : "expected '= constant-expression' or end of enumerator definition"}"
+    } elif (k == int(CTok.SEMI) && t < p.last && p.unit.toks[t + 1].kind == int(CTok.RBRACE)) {
+        return "{c_where(p.unit, t)}: unexpected ';' before '\}'"
+    }
+    return "{c_error_where(p.unit, t)}: expected '\}'"
+}
+
 //! clang's text where a `)` is missing at token `t`: `expected ')'` at the token, or where a storage class
 //! or function specifier follows a type name's specifiers, the type name's error for it
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
@@ -682,7 +708,7 @@ def private take(var p : CParser; k : CTok; clang : string = "") {
 
 //! the punctuator `k` refused at the cursor: a `for` header's `;` is clang's `clang` at the token, a `;`
 //! that ends the construct `clang` names (`take_ending`'s words) clang's error for it (`c_semi_missed`),
-//! a label's `:` clang's (`c_missing_label_colon`), a conditional's `:` and a `do`'s `while` clang's at the token, a `(` clang's (`c_missing_lparen`), a `)` clang's (`c_missing_rparen`), a `]` clang's
+//! a label's `:` clang's (`c_missing_label_colon`), a `}` clang's (`c_missing_rbrace`), a conditional's `:` and a `do`'s `while` clang's at the token, a `(` clang's (`c_missing_lparen`), a `)` clang's (`c_missing_rparen`), a `]` clang's
 //! `expected ']'` at the token, a `,` whose `clang` is `expected ','` that text where clang places a missing
 //! token, one whose `clang` is `expected ')'` clang's missing `)`; else `fail`
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
@@ -706,6 +732,11 @@ def private take_failed(var p : CParser; k : CTok; clang : string) {
     } elif (k == CTok.LPAREN) {
         if (!p.failed) {
             failure(p, p.pos, c_missing_lparen(p, p.pos, clang))
+        }
+        p.pos = p.last
+    } elif (k == CTok.RBRACE) {
+        if (!p.failed) {
+            failure(p, p.pos, c_missing_rbrace(p, p.pos))
         }
         p.pos = p.last
     } elif (k == CTok.WHILE) {
@@ -1106,7 +1137,11 @@ def private member_declarations(var p : CParser) : int {
         var typed = false
         let specs = specifiers(p, CSpecifiers.TYPE_NAME, typed)
         if (specs < 0) {
-            fail(p, "a member declaration", "type name requires a specifier or qualifier")
+            if (kind(p) == int(CTok.EOF)) {
+                stop(p, "expected '\}'")
+            } else {
+                fail(p, "a member declaration", "type name requires a specifier or qualifier")
+            }
             break
         } elif (!typed && kind(p) == int(CTok.UNKNOWN)) {
             stop(p, "expected member name or ';' after declaration specifiers")

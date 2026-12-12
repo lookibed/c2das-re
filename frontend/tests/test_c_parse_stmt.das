@@ -215,7 +215,7 @@ def test_asm_string_literals(t : T?) {
 [test(description = "a malformed statement ends with a located error at each position: a block's end, each parenthesis, `while` after `do`, each `;` of a `for`, a label, a `case`, an asm statement's parts, and a declaration where a statement must stand")]
 def test_malformed(t : T?) {
     let cases = fixed_array(
-        ("\{ x; ", "t.c:1:6: expected '\}', got end of input"),
+        ("\{ x; ", "t.c:1:6: expected '\}'"),
         ("if x) ;", "t.c:1:4: expected '(' after 'if'"),
         ("if (x ;", "t.c:1:7: expected ')'"),
         ("if (x) int y;", "t.c:1:8: expected expression"),

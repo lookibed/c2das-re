@@ -173,7 +173,10 @@ stays `unexpected ';' before ')'`. A missing `(` is clang's at the token, named 
 '('`, else `expected '('`; after `__attribute__`, `_Alignas` or `__builtin_types_compatible_p` it stands
 where clang places a missing token (`expected '(' after 'attribute'`, `expected '('`), the second `(` of an
 attribute as `expected '(' after '('`. A `do`'s missing `while` is `expected 'while' in do/while loop` at the token. A conditional's missing `:` is
-`expected ':'` at the token. A missing `]` is clang's `expected ']'` at the token. The `,` of `_Static_assert`, `__builtin_offsetof` and `__builtin_va_arg` is
+`expected ':'` at the token. A missing `}` is `expected '}'` at the token (`c_missing_rbrace`), a `;` right before one
+`unexpected ';' before '}'`, and in an enum's body a name `missing ',' between enumerators` where clang places
+a missing token, another token `expected '}' or ','` after an enumerator's value, else `expected '=
+constant-expression' or end of enumerator definition`. A missing `]` is clang's `expected ']'` at the token. The `,` of `_Static_assert`, `__builtin_offsetof` and `__builtin_va_arg` is
 `expected ','` where clang places a missing token, and that of `__builtin_types_compatible_p` clang's
 missing `)` at the token; the LR grammar's hook finds the builtin on the parse stack (`builtin_comma`).
 

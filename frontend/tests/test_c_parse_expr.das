@@ -392,7 +392,7 @@ def test_malformed(t : T?) {
         ("sizeof(_Alignas(8))", "t.c:1:8: expected expression"),
         ("_Alignof(_Alignas(8) int)", "t.c:1:10: expected expression"),
         ("__builtin_offsetof(T, a[1 ... 2])", "t.c:1:27: expected ']'"),
-        ("(T)\{1", "t.c:1:6: expected '\}', got end of input"),
+        ("(T)\{1", "t.c:1:6: expected '\}'"),
         ("__builtin_types_compatible_p(int T)", "t.c:1:34: expected ')'"),
         ("__builtin_types_compatible_p(int, int", "t.c:1:38: expected ')'"),
         ("__builtin_offsetof(T a)", "t.c:1:21: expected ','"),
