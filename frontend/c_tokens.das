@@ -281,6 +281,34 @@ def c_where(unit : CUnit; t : int) : string {
     return "{c_file_name(unit, tok.file)}:{tok.line}:{tok.col}"
 }
 
+//! `file:line:col` of an error at token `t`: `c_where`, the end of input where clang places it (`c_end_where`).
+[cold_path]
+def c_error_where(unit : CUnit; t : int) : string =>
+    t == length(unit.toks) - 1 && unit.toks[t].kind == int(CTok.EOF) ? c_end_where(unit) : c_where(unit, t)
+
+//! `file:line:col` where clang places the end of input: at the main file's last newline when the file ends
+//! with one, else past its last byte - past trailing blanks, comments and empty lines, unlike the end of the
+//! last token, which the EOF token keeps; the line splices before it and a line marker's presumed lines counted.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def c_end_where(unit : CUnit) : string {
+    let lx & = unsafe(unit.pp.lx)
+    let len = lx.flex.len
+    let ends_line = len > 0 && int(lx.flex.bytes[len - 1]) == '\n'
+    let at = ends_line ? len - 1 : len
+    var start = at
+    while (start > 0 && int(lx.flex.bytes[start - 1]) != '\n') {
+        start--
+    }
+    var line = lx.flex.line - (ends_line ? 1 : 0)
+    var col = at - start + 1
+    let k = length(lx.splices)
+    if (k > 0) {
+        line += k
+        col = lx.splices[k - 1].at >= start ? at - lx.splices[k - 1].at + 1 : col
+    }
+    return "{c_file_name(unit, unit.pp.state.pname)}:{int(uint(line) + unit.pp.state.line_delta)}:{col}"
+}
+
 //! The name of token kind `k` as a message spells it: a punctuator or a keyword's first spelling;
 //! any other kind by its number.
 def c_kind_name(k : int) : string {

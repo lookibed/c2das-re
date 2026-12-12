@@ -348,15 +348,14 @@ def test_malformed(t : T?) {
         ("((a", "t.c:1:4: expected ')'"),
         ("a)", "t.c:1:2: expected end of input, got ')'"),
         ("f(g(", "t.c:1:5: expected expression"),
-        // the end of input stands at the last token's end, clang's past the trailing blank (1:6 here, 1:8 below)
-        ("f(a, ", "t.c:1:5: expected expression"),
+        ("f(a, ", "t.c:1:6: expected expression"),
         ("a[1", "t.c:1:4: expected ']'"),
         ("a ? b", "t.c:1:6: expected ':', got end of input"),
         ("a +", "t.c:1:4: expected expression"),
         ("a = = b", "t.c:1:5: expected expression"),
         ("1 2", "t.c:1:3: expected end of input, got '2'"),
         ("(int)", "t.c:1:6: expected expression"),
-        ("(T)\{1, ", "t.c:1:7: expected expression"),
+        ("(T)\{1, ", "t.c:1:8: expected expression"),
         ("(T)\{.x", "t.c:1:7: expected '=', got end of input"),
         // clang 22.1.8 reads a designator's index as an assignment expression: "expression is not assignable" at 1:8, a
         // check the parser does not make; its missing `]` is the same place

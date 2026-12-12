@@ -286,7 +286,7 @@ def private failure(var p : CParser; at : int; text : string) {
 //! the first error, at the cursor's token; the cursor moves to the end so every loop stops
 def private stop(var p : CParser; what : string) {
     if (!p.failed) {
-        failure(p, p.pos, "{c_where(p.unit, p.pos)}: {what}")
+        failure(p, p.pos, "{c_error_where(p.unit, p.pos)}: {what}")
     }
     p.pos = p.last
 }
@@ -357,7 +357,7 @@ def c_semi_missed(p : CParser; t : int; after : string) : string {
         }
         return at < t ? "{c_where(p.unit, at)}: function definition declared 'typedef'" : c_missing_semi(p.unit, t, after)
     } elif (!((k >= int(CTok.CONST) && k <= int(CTok.NORETURN)) || k == int(CTok.STATIC_ASSERT) || type_starts_at(p, t))) {
-        return "{c_where(p.unit, t)}: {FN_BODY}"
+        return "{c_error_where(p.unit, t)}: {FN_BODY}"
     }
     return c_missing_semi(p.unit, t, after)
 }
@@ -429,7 +429,7 @@ def c_missing_expression(p : CParser; t : int) : string {
     } elif (k == int(CTok.IDENTIFIER) && c_is_typedef(p, p.unit.toks[t].sym)) {
         return "{c_where(p.unit, t)}: unexpected type name '{c_spelling(p.unit, t)}': expected expression"
     }
-    return "{c_where(p.unit, t)}: expected expression"
+    return "{c_error_where(p.unit, t)}: expected expression"
 }
 
 // clang's refusal of the token at the cursor right after the body of a tag of keyword `kw` raised (`c_tag_end_refused`):

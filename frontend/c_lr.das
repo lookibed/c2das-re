@@ -580,7 +580,7 @@ def private with_specifier(set, k : int) : int {
 //! the RD parser's first error `text` at token `t`; a refusal (`refused`) gives way to the one the
 //! RD parser holds, as its `refuse` does
 def private stop_at(var lx : CLrLexer; t : int; text : string; refused : bool) {
-    c_lr_failure(lx.cp, t, refused && !empty(lx.cp.refusal) ? lx.cp.refusal : "{c_where(lx.cp.unit, t)}: {text}")
+    c_lr_failure(lx.cp, t, refused && !empty(lx.cp.refusal) ? lx.cp.refusal : "{c_error_where(lx.cp.unit, t)}: {text}")
     lx.cp.pos = lx.cp.last
     lx.failed = true
     lx.err = lx.cp.err
@@ -650,7 +650,7 @@ def private cp_failure(var cp : CParser; at : string; text : string) {
 
 //! the RD parser's `stop`: `text` at the cursor's token
 def private cp_stop(var cp : CParser; text : string) {
-    cp_failure(cp, c_where(cp.unit, cp.pos), text)
+    cp_failure(cp, c_error_where(cp.unit, cp.pos), text)
 }
 
 //! the RD parser's `missing`: `text` where clang places a token missing before the cursor
@@ -3333,7 +3333,7 @@ def c_lr_prefix_closed(var lx : CLrLexer; marks : int) {
 //! redefinition error the constructs before it end at the held token, where the RD parser's cursor stands.
 def c_lr_refused(var lx : CLrLexer; err : string) {
     let t = c_lr_error_token(lx, err)
-    c_lr_failure(lx.cp, t, c_lr_semi_error(lx, t, err))
+    c_lr_failure(lx.cp, t, c_lr_semi_error(lx, t, c_lr_end_placed(lx.cp, t, err)))
     if (t != lx.tok.index && ends_with(err, IMPLICIT_INT)) {
         c_lr_cut_at_held(lx)
     } elif (t >= 0 && (ends_with(err, "redefinition of parameter '{c_spelling(lx.cp.unit, t)}'") || ends_with(err, c_parameter_word_text(lx.cp, t)))) {
@@ -3341,6 +3341,16 @@ def c_lr_refused(var lx : CLrLexer; err : string) {
     } elif (t >= 0 && ends_with(err, c_kind_redefinition(c_spelling(lx.cp.unit, t)))) {
         lx.cp.cut.y = held_token(lx)
     }
+}
+
+//! The error `err` at token `t` placed at the end of input where clang places it (`c_where`) when `t` is the end of
+//! input and `err` stands at the place the EOF token keeps; else `err` itself.
+[cold_path]
+def c_lr_end_placed(cp : CParser; t : int; err : string) : string {
+    return err if (t != cp.last || cp.unit.toks[t].kind != int(CTok.EOF))
+    let tok = cp.unit.toks[t]
+    let kept = "{c_file_name(cp.unit, tok.file)}:{tok.line}:{tok.col}: "
+    return starts_with(err, kept) ? "{c_error_where(cp.unit, t)}: {slice(err, length(kept))}" : err
 }
 
 //! The token the RD parser's error stands at when the driver refuses the lookahead: an untyped declarator's

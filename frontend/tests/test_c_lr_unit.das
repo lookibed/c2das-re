@@ -321,7 +321,8 @@ def private text_unit(text : string; lr : bool) : string {
 // where clang wants the body (S27-x) and an asm label or `=` after an old-style declarator, which clang refuses
 // after the name's checks without reading it (S27-a), a missing `;` after each construct clang names, in each place it
 // stands (S29-s), a token after a file-scope function declarator where clang wants the body (S29-f), a `case` or `default`
-// label's missing `:` (S29-l), a missing `)` (S29-p), `]` (S29-b) or builtin's `,` (S29-k), a missing expression (S29-e, S29-x), the tokens after a tag's body (S29-g, S29-h) and a storage class or function specifier after a type name's
+// label's missing `:` (S29-l), a missing `)` (S29-p), `]` (S29-b) or builtin's `,` (S29-k), a missing expression (S29-e, S29-x), the tokens after a tag's body (S29-g, S29-h), an error at the end of
+// input past trailing blanks, comments, empty lines and splices (S29-z) and a storage class or function specifier after a type name's
 // specifiers (S29-n); the third
 // field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:`, `)`, `]`, builtin's `,` or expression in clang's text
 // at clang's place, other missing tokens in the repo's `expected <what>, got <token>` convention
@@ -687,7 +688,17 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("struct R \{ struct S \{ int a; \} : 2; \};\n", "S29-h36 1:32: expected ';' after struct", "error: t.c:1:32: expected ';' after struct"),
     ("void f(struct S \{ int a; \} int);\n", "S29-h37 1:27: expected ';' after struct", "error: t.c:1:27: expected ';' after struct"),
     ("int x = sizeof(struct S \{ int a; \} int);\n", "S29-h39 1:35: expected ';' after struct", "error: t.c:1:35: expected ';' after struct"),
-    ("int x = sizeof(struct S \{ int a; \});\n", "S29-h40 accepted", ""))
+    ("int x = sizeof(struct S \{ int a; \});\n", "S29-h40 accepted", ""),
+    ("int x = 1 + \n", "S29-z01 1:13: expected expression", "error: t.c:1:13: expected expression"),
+    ("int x = 1 +  \n", "S29-z02 1:14: expected expression", "error: t.c:1:14: expected expression"),
+    ("int x = 1 + /* c */\n", "S29-z04 1:20: expected expression", "error: t.c:1:20: expected expression"),
+    ("int x = 1 + /* c */ \n", "S29-z05 1:21: expected expression", "error: t.c:1:21: expected expression"),
+    ("int x = 1 +\n\n\n", "S29-z06 3:1: expected expression", "error: t.c:3:1: expected expression"),
+    ("int x = 1 +\n  \n", "S29-z07 2:3: expected expression", "error: t.c:2:3: expected expression"),
+    ("int x  \n", "S29-z09 1:6: expected ';' after top level declarator", "error: t.c:1:6: expected ';' after top level declarator"),
+    ("int x\n\n  \n\n", "S29-z10 1:6: expected ';' after top level declarator", "error: t.c:1:6: expected ';' after top level declarator"),
+    ("int x = 1 +\\\n\n", "S29-z12 2:1: expected expression", "error: t.c:2:1: expected expression"),
+    ("int x = 1 + \\\n  \n", "S29-z13 2:3: expected expression", "error: t.c:2:3: expected expression"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -1479,9 +1490,9 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // digest per input set
 let private READING_DIGESTS <- {
     "text" => 0x5e70b952a3a14756ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
-    "definition" => 0xf4125b89418c3948ul, "file" => 0x919e11cc172b560ul, "fixtures" => 0xed92d1a36882197ul,
-    "program" => 0x97678e468ad26a29ul, "prefix" => 0xf168eacaaa2ea278ul, "seam" => 0x6e69f82449db8d9dul,
-    "statements" => 0xa26494a794a83a6aul, "expressions" => 0x55b51b5298997f77ul, "type names" => 0xef83894a784fc268ul
+    "definition" => 0xf4125b89418c3948ul, "file" => 0xa55f1b4485d10673ul, "fixtures" => 0xed92d1a36882197ul,
+    "program" => 0x97678e468ad26a29ul, "prefix" => 0xf168eacaaa2ea278ul, "seam" => 0xa57c9073189f7e64ul,
+    "statements" => 0x8b846e1912e3b107ul, "expressions" => 0x55b51b5298997f77ul, "type names" => 0xef83894a784fc268ul
 }
 
 [test(description = "what the LR grammar reads - the tree, typedef-name table and side tables, or the error's text and place and the side tables - over every unit input of this file (text, built, source, definition, file-scope, fixture and whole-program rows), the prefix and seam rows each read with its prefix re-read, and statements, expressions and type names read by their own entries, whole and cut, folds into the pinned digest of each input set")]
