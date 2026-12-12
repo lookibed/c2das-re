@@ -204,7 +204,10 @@ else a member name; a type name when it holds `INT` (every type keyword is its o
 (`semi_words`, `ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`) -, a string literal or `'('` when that is all it holds,
 else the first closer it holds of `:` (a `case` or `default` label's clang's missing `:`, `label_words`), `]`
 (`expected ']'`), `}`, `)` (clang's `c_missing_rparen`), `=` (where no compound assignment operator is expected), `,`
-(a builtin's: `builtin_comma`). At a bad byte the text is clang's, as the RD parser's `fail` words it, and at a `...`
+(a builtin's: `builtin_comma`). After a run of string literals in an expression (`primary ::= strings .` on top of the read-time
+stack) the set holds `STRING_LITERAL`, the run's optional next literal, beside what the expression's place wants; the
+hook drops it, since clang never wants that literal, so the place's own terminals word the token - `'asm'`'s string
+words, keyed on `STRING_LITERAL` with `[` or `(`, stay the asm operand's. At a bad byte the text is clang's, as the RD parser's `fail` words it, and at a `...`
 right after a parameter list's `(`. The place is the token's file, line and column, read from the token and named in
 the answer's `file` - clang's identifier-list error met at a later token is placed at the list's first name, in that
 name's file - so the hook reads no stack position and the driver keeps none (`positions = false`).

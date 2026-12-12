@@ -3160,6 +3160,9 @@ def private list_start_words(lx : CLrLexer) : tuple<what : string; clang : strin
 def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<int>>) : BisonAnswer {  // nolint:STYLE037,STYLE038 - one flat dispatch from the expected set to the RD parser's words
     var inscope want <- invoke(expected)
     var inscope names <- {for (x in want); r.names[x] => true}
+    if (has_value(kernel_at(r.read_states, 0), "primary ::= strings .")) {
+        names |> erase("STRING_LITERAL")
+    }
     var start = list_start_words(p.lexer)
     if (empty(start.what)) {
         start = declarator_start_words(r)
