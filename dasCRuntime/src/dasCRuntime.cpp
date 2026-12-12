@@ -91,6 +91,7 @@ public:
         addExtern<DAS_BIND_FUN(c_setlocale)>(*this, lib, "setlocale", SideEffects::modifyExternal, "crt::c_setlocale")->args({"category", "locale"})->unsafeOperation = true;
         addExtern<DAS_BIND_FUN(c_localeconv)>(*this, lib, "localeconv", SideEffects::modifyExternal, "crt::c_localeconv")->unsafeOperation = true;
         addExtern<DAS_BIND_FUN(c_dupfd)>(*this, lib, "c_dupfd", SideEffects::modifyExternal, "crt::c_dupfd")->args({"fd", "low"});
+        addExtern<DAS_BIND_FUN(c_exit_unflushed)>(*this, lib, "c_exit_unflushed", SideEffects::modifyExternal, "crt::c_exit_unflushed")->args({"code"});
         addExtern<DAS_BIND_FUN(c_stdin)>(*this, lib, "c_stdin", SideEffects::modifyExternal, "crt::c_stdin")->unsafeOperation = true;
         addExtern<DAS_BIND_FUN(c_stdout)>(*this, lib, "c_stdout", SideEffects::modifyExternal, "crt::c_stdout")->unsafeOperation = true;
         addExtern<DAS_BIND_FUN(c_stderr)>(*this, lib, "c_stderr", SideEffects::modifyExternal, "crt::c_stderr")->unsafeOperation = true;

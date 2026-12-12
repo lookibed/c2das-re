@@ -165,8 +165,10 @@ inline uint8_t * c_setlocale(int32_t category, const uint8_t * locale) { return 
 inline void * c_localeconv() { return ::localeconv(); }
 
 //! POSIX descriptors: `fcntl(fd, F_DUPFD, low)`, the lowest free descriptor from `low` up made a
-//! duplicate of `fd` that a spawned child inherits, -1 when `fd` is closed.
+//! duplicate of `fd` that a spawned child inherits, -1 when `fd` is closed; `_exit`, which ends the
+//! process with no stream flushed and no handler run.
 inline int32_t c_dupfd(int32_t fd, int32_t low) { return ::fcntl(fd, F_DUPFD, low); }
+inline void c_exit_unflushed(int32_t code) { ::_exit(code); }
 
 //! stdio: a `FILE *` is `void *`, opaque on both sides.
 inline void * c_stdin() { return stdin; }

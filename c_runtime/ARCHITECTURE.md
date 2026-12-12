@@ -22,8 +22,8 @@ chartered here.
   `setvbuf`); `c_exit(code)` runs the handlers, flushes every C stream (`crt::fflush(null)`, C99 7.20.4.3)
   and ends the process with `exit_now`, which flushes only stdout and stderr before `_exit`; not
   daslang's `exit`, because that reports 1 whatever its argument
-  (`docs/probe-findings.md` F1), `c_abort` is `exit_now(3)` with no handler run, which is C's rule
-  and the baseline's code; `c_assert_fail(expr, file, line, func)` is glibc's `__assert_fail`, which
+  (`docs/probe-findings.md` F1), `c_abort` is `_exit(3)` (`crt::c_exit_unflushed`), no handler run and no
+  stream flushed, as glibc's `abort` leaves buffered output unwritten, with the baseline's code; `c_assert_fail(expr, file, line, func)` is glibc's `__assert_fail`, which
   `assert` calls without `NDEBUG`: glibc's message on stderr (`argv[0]` first when `c_args` holds
   one), then `c_abort`'s code 3 where glibc raises `SIGABRT`.
 - `c_runtime/c_signal.das` - C's `signal` in the dialect (`docs/stdlib-examples.md` "signal.h",

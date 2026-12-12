@@ -49,6 +49,12 @@ def test_c_exit(t : T?) {
         t |> equal(r.rc, 5, r.out)
         t |> equal(fread(file), "early\nlate\n")
     }
+    t |> run("c_abort leaves what a C stream holds unwritten, as glibc's abort does") @(t : T?) {
+        let body = "options gen2\nrequire crt\nrequire c_runtime/c_exit\n[export]\ndef main : int \{\n    unsafe \{\n        crt::fputs(reinterpret<uint8?>(\"before abort\"), crt::c_stdout())\n    \}\n    c_abort()\n    return 0\n\}\n"
+        let r = runtime_child("abort_unflushed", body, false)
+        t |> equal(r.rc, 3, r.out)
+        t |> equal(r.out, "")
+    }
     t |> run("c_abort exits 3 and runs no handler") @(t : T?) {
         let r = runtime_child("abort", program("    c_abort()\n    return 0\n"), false)
         t |> equal(r.rc, 3)

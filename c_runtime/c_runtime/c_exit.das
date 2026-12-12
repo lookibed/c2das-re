@@ -10,7 +10,8 @@ require c_runtime/c_args
 //! either on the normal return from `main` (the `[finalize]` walker) or inside `c_exit`,
 //! which then flushes every C stream and ends the process with `exit_now` so the code reaches
 //! the parent (`exit_now` flushes only stdout and stderr before `_exit`); `c_abort`
-//! ends it with code 3 and runs no handler, which is C's rule and the MSVC baseline's code. The
+//! ends it with code 3 through `_exit`, flushing no stream and running no handler, as glibc's
+//! `abort` leaves buffered output unwritten; the code is the MSVC baseline's. The
 //! return from `main` also flushes every C stream while the context lives: a buffer the program
 //! handed `setvbuf` is das memory, which libc's own flush at process exit would read freed.
 
@@ -41,7 +42,7 @@ def c_exit(code : int) {
 }
 
 def c_abort {
-    unsafe(exit_now(3))
+    crt::c_exit_unflushed(3)
 }
 
 //! glibc's `__assert_fail`, which `assert` calls without `NDEBUG` when its expression is zero:
