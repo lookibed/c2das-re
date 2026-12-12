@@ -13,7 +13,7 @@ require ../../frontend/c_grammar.das
 require ../../frontend/c_dump.das
 require ../../frontend/c_defines.das
 require ../../frontend/pp_eval.das
-require ../../converter/dumper_a.das
+require ../../converter/dumper_inputs.das
 require ../../suites/csmith/generate.das
 require ../pp/pp_oracle.das
 require ../pp/pp_token_oracle.das
