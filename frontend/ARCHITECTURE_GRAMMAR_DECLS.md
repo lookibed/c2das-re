@@ -73,8 +73,8 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
 - after a declarator: `,`, `;`, an asm label (`CLrNest.ASM`, an expression bracket whose `)` the grammar's `asm_label` action closes, `c_lr_asm_label_close`), `=` (the initializer is the
   expression path's, its first token one level as `c_assignment` or `init_list` counts it; under
   `typedef` the `init_head` action - `decl_head =`, reduced in a consistent state before the
-  initializer's first token is scanned - refuses with `expected ';', got '='` at the `=`, as the RD
-  parser's `take_semi` words it). In an old-style declaration list an asm label's keyword and `=` are handed on
+  initializer's first token is scanned - refuses with clang's `illegal initializer` at the declarator's name, as the RD
+  parser's `take_semi` words it, `ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`). In an old-style declaration list an asm label's keyword and `=` are handed on
   as a kind no terminal has (`ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions`).
 
 In a named declarator a `(` at the declarator's start is nested, and the group is the grammar's alone: `gparen`

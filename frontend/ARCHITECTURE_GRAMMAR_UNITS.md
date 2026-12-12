@@ -77,7 +77,7 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   declarator reduces, so `c_lr_on_error` makes the same check first (`old_style_name_at_end`), the error at the
   name; `c_lr_error_token` places either error at the name through `kr_name`. The list's first declaration follows the grammar's empty `kr_start`, reduced with its first token held:
   after a declarator that opened no identifier list (`kr_f`, `idlist_at`) a typedef name there starts no list,
-  refused with the RD parser's `expected ';'` at it (`c_lr_kr_start`). With the list's last `;` scanned, the scan hands a `{` on as itself and a bad byte as any next token is: the grammar's
+  refused as the RD parser's missing `;` (`c_lr_kr_start`, `ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`). With the list's last `;` scanned, the scan hands a `{` on as itself and a bad byte as any next token is: the grammar's
   empty `kr_open` before the body, reduced with that `{` held, checks that
   every name of the identifier list is typed (`listed_typed`) and opens the body (`c_lr_kr_open`,
   `definition_open`, as a prototype definition's `decl_head` action does at its `{`); the grammar refuses a bad

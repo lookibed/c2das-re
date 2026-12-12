@@ -644,6 +644,16 @@ def c_expansion_end(unit : CUnit; call : int) : string {
     return "{c_file_name(unit, c.pname)}:{int(c.end_pline)}:{c.end_col + (named ? c.name.len : 1)}"
 }
 
+//! `file:line:col` where clang places a token missing before token `t`: at the end of the token
+//! before it, the end of the expansion that token ends (`c_expansion_end`), or `t`'s own place when
+//! the outermost expansion that made the token before made `t` too
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags"), cold_path]
+def c_missing_place(unit : CUnit; t : int) : string {
+    let last = unit.toks[t - 1]
+    return (last.call < 0 ? "{c_file_name(unit, last.file)}:{last.line}:{last.col + last.len}"
+        : unit.toks[t].call == last.call ? c_where(unit, t) : c_expansion_end(unit, last.made_by))
+}
+
 //! The index in the unit's tokens of the preprocessor's token `emitted` (its count of the tokens
 //! before it, as a pragma's `emitted` gives it): past one more for each `::` split before it and
 //! each annotation token before it.

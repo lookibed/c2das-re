@@ -126,20 +126,18 @@ type name`, else implicit `int` is an error at the name once the declarator is c
 hold it (`c_declarator_place`; `expected a type` past the list in `_Atomic(`, `_Alignas(` and the builtins), a
 file-scope function keeps a typed one's order, and `const;` declares nothing. No combination check is left for types.
 
-A declarator is parsed in one of three modes: named, abstract, or either, which a parameter takes.
-`*` with its qualifiers and attributes wraps the declarator after it; then a name, or a
-parenthesised declarator, then any `[...]` and `(...)` suffixes. In the abstract modes a `(` opens a list when the
-first token past its attributes is `)`, a specifier word or a refused word, else a group, as clang's `isGrouping` (a
-name in a type name's group is `type-id cannot have a name`; attributes alone, `argument required after attribute`). A `[...]` holds
-`static` once, qualifiers, a size or `*`; `static` needs a size. As clang takes them (C11 6.7.6.2p1,
-6.7.6.3p7), a qualifier or `static` stands only in a parameter's outermost array, `[*]` only in a
-parameter's array at any level, and each array declarator keeps its `[` (the node's `d`) to place
-the refusal of either elsewhere. A parameter list holds parameter declarations, whose one storage
-class may be `register`, each with the attributes after its declarator (its name bound after them,
-as clang binds it), and `...` after one of them: C23 takes `...` alone, gnu17 does not. In a
-named declarator an identifier no typedef binds right after the `(` opens an old-style identifier
-list instead (C11 6.7.6.3p3): its names are `ident_param` nodes and the function declarator's flag
-is 2.
+A declarator is parsed in one of three modes: named, abstract, or either, which a parameter takes. `*` with its
+qualifiers and attributes wraps the declarator after it; then a name, or a parenthesised declarator, then any `[...]`
+and `(...)` suffixes. In the abstract modes a `(` opens a list when the first token past its attributes is `)`, a
+specifier word or a refused word, else a group, as clang's `isGrouping` (a name in a type name's group is
+`type-id cannot have a name`; attributes alone, `argument required after attribute`). A `[...]` holds `static` once,
+qualifiers, a size or `*`; `static` needs a size. As clang takes them (C11 6.7.6.2p1, 6.7.6.3p7), a qualifier or
+`static` stands only in a parameter's outermost array, `[*]` only in a parameter's array at any level, and each array
+declarator keeps its `[` (the node's `d`) to place the refusal of either elsewhere. A parameter list holds parameter
+declarations, whose one storage class may be `register`, each with the attributes after its declarator (its name bound
+after them, as clang binds it), and `...` after one of them: C23 takes `...` alone, gnu17 does not. In a named
+declarator an identifier no typedef binds right after the `(` opens an old-style identifier list instead (C11
+6.7.6.3p3): its names are `ident_param` nodes and the function declarator's flag is 2.
 
 ## 18. Expressions {#c-expressions}
 
@@ -167,12 +165,13 @@ left operand's.
 ## 19. Errors and the nesting bound {#c-parser-errors}
 
 The parser stops at the first error: `failed` is set, `err` holds `file:line:col: what` at the token where it stopped,
-and the cursor moves to the EOF token, so every loop ends; every loop consumes a token or stops. Malformed input reads
-`expected <what>, got '<token>'` (`got end of input` at the end); a `;` right before the `)` or `]` it expects reads
-clang's `unexpected ';' before ')'`. A construct the parser does not take reads `<construct> is not parsed`: a label
-address `&&label`, a computed goto `goto *`, `asm goto`, a nested function definition, `_Generic`, `__int128`,
-`_Imaginary`, `__auto_type`, `__real__`, `__imag__` and `__label__`. `asm goto` is read whole first and its refusal
-held in `refusal` (`refuse_later`) until the unit's end, so an error clang raises later comes first, the read's too
+and the cursor moves to the EOF token, so every loop ends; every loop consumes a token or stops. A missing `;` is
+clang's error (`ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`); other malformed input reads
+`expected <what>, got '<token>'` (`got end of input` at the end), a `;` right before the `)` or `]` it expects clang's
+`unexpected ';' before ')'`. A construct the parser does not take reads `<construct> is not parsed`: a label address
+`&&label`, a computed goto `goto *`, `asm goto`, a nested function definition, `_Generic`, `__int128`, `_Imaginary`,
+`__auto_type`, `__real__`, `__imag__` and `__label__`. `asm goto` is read whole first and its refusal held in
+`refusal` (`refuse_later`) until the unit's end, so an error clang raises later comes first, the read's too
 (`ARCHITECTURE_COMPILE_DIAGS.md#c-first-error`); a held refusal stands before any later one.
 
 Recursion is bounded so that deep input ends in a located refusal, never in a stack overflow,
@@ -269,13 +268,13 @@ list ends with the prototype's scope. Which declaration a tag names is the check
 attributes alone (`__attribute__((unused));`) is a declaration with no declarator, as clang takes
 it; a file-scope asm, read to its `;` as clang reads it, is refused as Dumper A fails it closed.
 
-The first declarator of a file-scope declaration starts a function definition when it declares a
-function through its own function declarator, that declarator holds the only identifier list, there
-is no asm label and no `typedef`, and a `{` follows, or, after an identifier list, anything but `;`,
-`,` or `=` (a prefix's end there stands for `;`). Otherwise its `{` is `expected ';'`, as for `int
-a, f(void) {}`, a pointer to a function, or an asm label, which clang rejects on a definition.
-Attributes after the declarator stay, as clang takes them. A definition's own parameters take no
-`[*]` at any level, as clang requires a bound there; a prototype inside one may.
+The first declarator of a file-scope declaration starts a function definition when it declares a function through its
+own function declarator, that declarator holds the only identifier list, there is no asm label and no `typedef`, and a
+`{` follows, or, after an identifier list, anything but `;`, `,` or `=` (a prefix's end there stands for `;`).
+Otherwise its `{` is a missing `;` (`ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`), as for `int a, f(void) {}`, a
+pointer to a function, or an asm label, which clang rejects on a definition; under `typedef` it is clang's
+`function definition declared 'typedef'`. Attributes after the declarator stay, as clang takes them. A definition's
+own parameters take no `[*]` at any level, as clang requires a bound there; a prototype inside one may.
 
 The function's name is bound as an ordinary identifier around the definition. Then a scope opens for the parameters. After an identifier list, the old-style
 declaration list follows: each declaration takes `register` alone as its storage class, no initializer and no asm label (`;` wanted at either after the name's checks,

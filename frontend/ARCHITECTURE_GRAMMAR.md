@@ -55,19 +55,17 @@ count, the operator tokens in `c`, and `d_function`'s prototype run, so it canno
 equal. The dump costs one string build per call, a step array and a mark per node; it is a test
 and tool path, never called by a parse.
 
-`c_side_dump(p)` writes what the parser fills beside the tree, index-free in the same way: each
-`attribute_values` and `hint_values` entry as its token and the tree of its node, `hint_conflicts`
-and `hinted_loops` by token, `open_nodes` as sorted `kind@tok`, `prototype_bindings` in order,
-the floating-point state (`fp_at`'s options per token, `fp_pushed`, `fp`, `fp_eval_set`,
-`fp_state`), then `refusal`, `int128_names`, the first error's `cut`, `failed_at` and `held_at`,
-`decl_start`, `body_at`, `items` and `prefix`, then the binding table - every symbol bound to more
-than `NONE`, by symbol number - and the count of open scopes. The comparing tests append it to every
-result, accepted or refused. `depth` after an error is left out: no reader sees it, the next open
-resets it. So is the binding table of a reading that stopped at an error: what it holds is the names
-bound before the stop, which no reader sees either - the prefix re-read (`c_parse_prefix`) starts
-from a reset table - and the two parsers stop at different points of a declarator's binding (the RD
-parser binds a name right after its declarator, the LR grammar at the init-declarator's reduction,
-which an error token never triggers). The open-scope count is written after an error too.
+`c_side_dump(p)` writes what the parser fills beside the tree, index-free in the same way: each `attribute_values` and
+`hint_values` entry as its token and the tree of its node, `hint_conflicts` and `hinted_loops` by token, `open_nodes`
+as sorted `kind@tok`, `prototype_bindings` in order, the floating-point state (`fp_at`'s options per token,
+`fp_pushed`, `fp`, `fp_eval_set`, `fp_state`), then `refusal`, `int128_names`, the first error's `cut`, `failed_at`
+and `held_at`, `decl_start`, `body_at`, `items` and `prefix`, then the binding table - every symbol bound to more than
+`NONE`, by symbol number - and the count of open scopes. The comparing tests append it to every result, accepted or
+refused. `depth` after an error is left out: no reader sees it, the next open resets it. So is the binding table of a
+reading that stopped at an error: what it holds is the names bound before the stop, which no reader sees either - the
+prefix re-read (`c_parse_prefix`) starts from a reset table - and the two parsers stop at different points of a
+declarator's binding (the RD parser binds a name right after its declarator, the LR grammar at the init-declarator's
+reduction, which an error token never triggers). The open-scope count is written after an error too.
 
 `c_reading_dump(p, u, msvc, read)` is one reading's whole text, the parser A/B lane's and the LR
 unit test's alike: the tree or the error, the end cursor, `c_typedef_table`, the side dump, and
@@ -238,12 +236,14 @@ expression when it holds `IDENTIFIER` and `INT_CONSTANT`, a label name after `go
 `IDENTIFIER` and `)` (a declarator after a `*`); when it holds `IDENTIFIER` alone of those, a parameter name in an
 identifier list, `identifier` in an asm goto's label list, a declarator when `(` and `*` are expected too, else a
 member name; a type name when it holds `INT` (every type keyword is its own terminal) and none of `)`, `,`, `;`,
-`'{' after a parenthesised type name` when `LBRACE` is all it holds, `';'` when it holds `;`, a string literal or
-`'('` when that is all it holds, else the first closer it holds of `:`, `]`, `}`, `)`, `=` (where no compound
-assignment operator is expected), `,`. At a bad byte the text is clang's, as the RD parser's `fail` words it, and at a
-`...` right after a parameter list's `(`. The place is the token's file, line and column, read from the token and
-named in the answer's `file` - clang's identifier-list error met at a later token is placed at the list's first name, in that name's
-file - so the hook reads no stack position and the driver keeps none (`positions = false`).
+`'{' after a parenthesised type name` when `LBRACE` is all it holds, `';'` when it holds `;` - clang's missing `;`,
+its words those of the innermost kernel item on the parse stack that waits for a `;`, a statement or a block item
+(`semi_words`, `ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`) -, a string literal or `'('` when that is all it holds,
+else the first closer it holds of `:`, `]`, `}`, `)`, `=` (where no compound assignment operator is expected), `,`. At
+a bad byte the text is clang's, as the RD parser's `fail` words it, and at a `...` right after a parameter list's `(`.
+The place is the token's file, line and column, read from the token and named in the answer's `file` - clang's
+identifier-list error met at a later token is placed at the list's first name, in that name's file - so the hook reads
+no stack position and the driver keeps none (`positions = false`).
 
 ## A prefix's end {#c-lr-prefix}
 

@@ -160,7 +160,7 @@ def test_malformed_records(t : T?) {
         ("struct S \{ x; \};", "t.c:1:12: expected a member declaration, got 'x'"),
         ("struct S \{ int a : ; \};", "t.c:1:20: expected an expression, got ';'"),
         ("struct S \{ int a, ; \};", "t.c:1:19: expected a declarator, got ';'"),
-        ("struct S \{ int a __asm__(\"x\"); \};", "t.c:1:18: expected ';', got '__asm__'"),
+        ("struct S \{ int a __asm__(\"x\"); \};", "t.c:1:17: expected ';' at end of declaration list"),
         ("struct S __attribute__((packed)) \{ int a; \};", "t.c:1:34: expected a declarator, got '\{'"),
         ("enum E \{ \};", "t.c:1:10: expected an enumerator, got '\}'"),
         ("enum E \{ A B \};", "t.c:1:12: expected '\}', got 'B'"),
@@ -256,13 +256,13 @@ def test_parameter_redefinition(t : T?) {
 [test(description = "a malformed definition ends with a located error: a declarator a body cannot follow, an unbalanced body, and every rule of an old-style declaration list")]
 def test_malformed_definitions(t : T?) {
     let cases = fixed_array(
-        ("int f(void) __asm__(\"g\") \{\}", "t.c:1:26: expected ';', got '\{'"),
-        ("typedef int F(void) \{\}", "t.c:1:21: expected ';', got '\{'"),
-        ("int a, f(void) \{\}", "t.c:1:16: expected ';', got '\{'"),
-        ("int (*fp)(void) \{\}", "t.c:1:17: expected ';', got '\{'"),
-        ("int f(void) int x; \{\}", "t.c:1:13: expected ';', got 'int'"),
+        ("int f(void) __asm__(\"g\") \{\}", "t.c:1:25: expected ';' after top level declarator"),
+        ("typedef int F(void) \{\}", "t.c:1:1: function definition declared 'typedef'"),
+        ("int a, f(void) \{\}", "t.c:1:15: expected ';' after top level declarator"),
+        ("int (*fp)(void) \{\}", "t.c:1:16: expected ';' after top level declarator"),
+        ("int f(void) int x; \{\}", "t.c:1:12: expected ';' after top level declarator"),
         ("int f(void) \{ \{ return 0; \}", "t.c:1:28: expected '\}', got end of input"),
-        ("int f(a) int a = 1; \{\}", "t.c:1:16: expected ';', got '='"),
+        ("int f(a) int a = 1; \{\}", "t.c:1:15: expected ';' at end of declaration"),
         ("int f(a) static int a; \{\}", "t.c:1:10: expected 'register' as a parameter's storage class, got 'static'"),
         ("int f3(a) register a; \{ return a; \}", "t.c:1:20: {IMPLICIT_INT}"),
         ("int f(a) const *a; \{ return 0; \}", "t.c:1:17: {IMPLICIT_INT}"),
@@ -274,7 +274,7 @@ def test_malformed_definitions(t : T?) {
         ("int f(a) _Static_assert(1, \"\"); int a; \{\}", "t.c:1:10: expected a declaration, got '_Static_assert'"),
         ("int f(a) int a;", "t.c:1:16: expected a declaration, got end of input"),
         ("int f(a) x; \{\}", "t.c:1:10: expected a declaration, got 'x'"),
-        ("int f(a) int a __asm__(\"x\"); \{\}", "t.c:1:16: expected ';', got '__asm__'"),
+        ("int f(a) int a __asm__(\"x\"); \{\}", "t.c:1:15: expected ';' at end of declaration"),
         ("int f(a) int; int a; \{\}", "t.c:1:10: declaration does not declare a parameter"),
         ("int f(a) struct S \{ int z; \}; int a; \{\}", "t.c:1:10: declaration does not declare a parameter"),
         ("int f(a) enum \{ Q \}; int a; \{\}", "t.c:1:10: declaration does not declare a parameter"))
@@ -307,8 +307,9 @@ def test_file_scope(t : T?) {
     t |> success(!starts_with(unit("const void *c = L\"a\" \"b\" L\"c\";"), "error"), unit("const void *c = L\"a\" \"b\" L\"c\";"))
     t |> success(!starts_with(unit("const void *d = u8\"a\" \"b\" u8\"c\";"), "error"), unit("const void *d = u8\"a\" \"b\" u8\"c\";"))
     t |> equal(unit("const;"), "(decl 0 [(spec const)] [])")
-    // clang 22.1.8: a file-scope function declarator with no type specifier keeps a typed one's order
-    t |> equal(unit("static x(void) ++;"), "error: t.c:1:16: expected ';', got '++'")
+    // clang 22.1.8: a file-scope function declarator with no type specifier keeps a typed one's order - a token no
+    // declaration specifier starts after it wants the function's body
+    t |> equal(unit("static x(void) ++;"), "error: t.c:1:16: expected function body after function declarator")
     t |> equal(unit("__attribute__((x)) x;"), "error: t.c:1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
     t |> equal(unit("__attribute__((unused)) const;"), "(decl 0 [(attribute __attribute__((unused))) (spec const)] [])")
     for (text in fixed_array("int f(a);", "int f(a), g;", "int f(a) = 0;")) {

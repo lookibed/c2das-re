@@ -131,3 +131,29 @@ builder each stop at their first error, and the unit's error is chosen from them
   refuses (`c_cut_short`), so no check of the construct itself, or of one around it, fires. A
   statement expression's value is refused, and its statements are built before (`statement_value`),
   so an error clang raises in them stands.
+
+## 145. A missing `;` {#c-missing-semi}
+
+A `;` missing where a construct ends is clang's error in both parsers, worded and placed by one
+function, `c_semi_missed`: the RD parser's `take_semi` hands it the words of the construct the `;`
+ends, and the LR grammar's hook reads them off the parse stack (`ARCHITECTURE_GRAMMAR.md#c-lr-errors`).
+The text is `expected ';'` and the words: `after expression`, `after return statement`, `after break
+statement`, `after continue statement`, `after goto statement`, `after do/while statement`, `after asm
+statement`, `after top level declarator` at file scope, `at end of declaration` in a block or an
+old-style declaration list, `at end of declaration list` after a member, `after '_Static_assert'`,
+`after top-level asm block`; a `for` header's clause is `expected ';' in 'for' statement specifier` at
+the token. The place is the one clang's `ExpectAndConsume` gives a missing token (`c_missing_place`):
+the end of the token before, across a newline too, or the end of the macro expansion that token
+ends. A `,` or `:` there is a mistyped `;` and its own place; a `)` or `]` right before a `;` that ends
+an expression statement, a declaration or a `_Static_assert` - the constructs clang ends with
+`ExpectAndConsumeSemi` - is `extraneous ')' before ';'` at it (`c_missing_semi`).
+
+Three declaration errors stand there instead, as clang raises them first: an `=` after a typedef's
+declarator is `illegal initializer (only variables can be initialized)` at its name; after the first
+declarator of a file-scope declaration, a function's with no asm label (`c_name_function`), a `{`
+under `typedef` is `function definition declared 'typedef'` at that keyword, and a token that starts
+no declaration specifier is `expected function body after function declarator` at it, as clang wants
+the function's body there. The declarator is the init-declarator's made last, or, in the LR grammar,
+which refuses the token before it makes one, the declarator node made last past its attributes and
+asm label. None of this runs on valid input: the RD parser reaches it once `take` refused the token
+(`take_failed`), the LR grammar once its driver did.

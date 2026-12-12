@@ -1121,7 +1121,7 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("init_head", "decl_head ASSIGN") <| $(n : int; a : CLrToken) : int {
         if (c_lr_typedef_decl(p.lexer)) {
-            c_lr_fail(p.lexer.cp, a.index, "expected ';', got '='")
+            c_lr_failure(p.lexer.cp, a.index, c_lr_semi_error(p.lexer, a.index, "{c_where(p.lexer.cp.unit, a.index)}: expected ';'"))
             bison_refuse(p, p.lexer.cp.err)
         }
         return n
@@ -1617,7 +1617,6 @@ def private lr_entry(var p : CLrParser; lead : int; file_place : bool = false) :
     p.lexer.kr_word = -1
     p.lexer.kr_name = -1
     p.lexer.kr_at = -1
-    p.lexer.stmt_kind = -1
     let marks = length(p.lexer.cp.scopes.marks)
     if (lead == int(CLrTok.DECL_START)) {
         p.lexer.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = p.lexer.cp.pos, file = file_place))

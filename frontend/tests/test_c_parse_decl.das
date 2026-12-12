@@ -195,7 +195,7 @@ def test_typedef_table(t : T?) {
         t |> equal(decls("typedef int U; U u; typedef int U; U *v;"),
                    "(decl 0 [(spec typedef) (spec int)] [(init_decl (d_name U) - -)]) (decl 0 [(typedef_name U)] [(init_decl (d_name u) - -)]) (decl 0 [(spec typedef) (spec int)] [(init_decl (d_name U) - -)]) (decl 0 [(typedef_name U)] [(init_decl (d_pointer (d_name v) []) - -)])")
         t |> equal(decls("typedef int U, *P; P q;"), "(decl 0 [(spec typedef) (spec int)] [(init_decl (d_name U) - -) (init_decl (d_pointer (d_name P) []) - -)]) (decl 0 [(typedef_name P)] [(init_decl (d_name q) - -)])")
-        t |> equal(decls("typedef int U = 1;"), "error: t.c:1:15: expected ';', got '='")
+        t |> equal(decls("typedef int U = 1;"), "error: t.c:1:13: illegal initializer (only variables can be initialized)")
     }
     t |> run("`T a;`: a typedef name as the type") @(t : T?) {
         t |> equal(decls("T a;"), "(decl 0 [(typedef_name T)] [(init_decl (d_name a) - -)])")
@@ -284,8 +284,8 @@ def test_refusals(t : T?) {
 // malformed declarations and the located error each ends with
 let private MALFORMED_ROWS = fixed_array(
     ("int", "t.c:1:4: expected a declarator, got end of input"),
-    ("int x", "t.c:1:6: expected ';', got end of input"),
-    ("int x y;", "t.c:1:7: expected ';', got 'y'"),
+    ("int x", "t.c:1:6: expected ';' at end of declaration"),
+    ("int x y;", "t.c:1:6: expected ';' at end of declaration"),
     ("int = 3;", "t.c:1:5: expected a declarator, got '='"),
     ("int x = ;", "t.c:1:9: expected an expression, got ';'"),
     ("int x = \{1,", "t.c:1:12: expected an expression, got end of input"),
@@ -308,7 +308,7 @@ let private MALFORMED_ROWS = fixed_array(
     ("int g __attribute__((aligned(4) = 5;", "t.c:1:32: expected ')'"),
     ("_Static_assert(1, 2);", "t.c:1:19: expected a string literal, got '2'"),
     ("_Static_assert(1", "t.c:1:17: expected ',', got end of input"),
-    ("_Static_assert(1, \"m\")", "t.c:1:23: expected ';', got end of input"),
+    ("_Static_assert(1, \"m\")", "t.c:1:23: expected ';' after '_Static_assert'"),
     ("long long long x;", "t.c:1:11: expected a type specifier that combines with those before it, got 'long'"),
     ("int n = sizeof(int (__attribute__((unused)) x));", "t.c:1:45: type-id cannot have a name"),
     ("int n = sizeof(int (__attribute__((unused)) x[2]));", "t.c:1:45: type-id cannot have a name"),
@@ -335,14 +335,16 @@ let private MALFORMED_ROWS = fixed_array(
     // a member's `(` always opens a group - clang's "expected member name or ';' after declaration specifiers" at its next token
     ("struct S \{ int (); \};", "t.c:1:17: expected a declarator, got ')'"),
     ("struct S \{ int (int); \};", "t.c:1:17: expected a declarator, got 'int'"),
-    // a type name after a declarator that ends in no identifier list starts no declaration list (clang's "expected ';' after top level declarator")
-    ("int x T y;", "t.c:1:7: expected ';', got 'T'"),
-    ("int f(int) T x;", "t.c:1:12: expected ';', got 'T'"),
-    ("int (x) T;", "t.c:1:9: expected ';', got 'T'"),
-    ("int a[2] T;", "t.c:1:10: expected ';', got 'T'"),
-    // a word or a bad byte right after a tag, before the tag's specifier reduces, follows a type specifier (clang 22.1.8:
-    // "expected ';' after top level declarator" at 1:11, "expected ')'" at 1:19 and at 1:17)
-    ("struct S x y;", "t.c:1:12: expected ';', got 'y'"),
+    // a type name after a declarator that ends in no identifier list starts no declaration list (clang 22.1.8 in a block:
+    // "expected ';' at end of declaration" at the declarator's end)
+    ("int x T y;", "t.c:1:6: expected ';' at end of declaration"),
+    ("int f(int) T x;", "t.c:1:11: expected ';' at end of declaration"),
+    ("int (x) T;", "t.c:1:8: expected ';' at end of declaration"),
+    ("int a[2] T;", "t.c:1:9: expected ';' at end of declaration"),
+    // a word or a bad byte right after a tag, before the tag's specifier reduces, follows a type specifier (clang 22.1.8 in a
+    // block: "variable has incomplete type 'struct S'" at 1:10, a check the parser does not make, then "expected ';' at end of
+    // declaration" at 1:11; "expected ')'" at 1:19 and at 1:17)
+    ("struct S x y;", "t.c:1:11: expected ';' at end of declaration"),
     ("void f(struct S x y);", "t.c:1:19: expected ')', got 'y'"),
     ("void f(struct S @);", "t.c:1:17: expected ')'"),
     // a bad byte after a member's specifiers, a tag's among them (clang 22.1.8, at the byte)
@@ -514,8 +516,8 @@ def test_declaration_details(t : T?) {
 [test(description = "a function definition is told by its declarator: a function applied to its name through parentheses, the first declarator only, never a non-function; `c_name_function` finds the function node, not a pointer around it, and none for no declarator")]
 def test_definition_identified(t : T?) {
     t |> equal(decls("int (f)(void) \{\}"), "error: t.c:1:15: a nested function definition is not parsed")
-    t |> equal(decls("int x \{\}"), "error: t.c:1:7: expected ';', got '\{'")
-    t |> equal(decls("int x, f(void) \{\}"), "error: t.c:1:16: expected ';', got '\{'")
+    t |> equal(decls("int x \{\}"), "error: t.c:1:6: expected ';' at end of declaration")
+    t |> equal(decls("int x, f(void) \{\}"), "error: t.c:1:15: expected ';' at end of declaration")
     t |> equal(name_function_of("int *f(void);"), "(d_function 0 (d_name f) [(param [(spec void)] -)])")
     t |> equal(name_function_of("int (f)(int);"), "(d_function 0 (d_paren (d_name f) []) [(param [(spec int)] -)])")
     t |> equal(name_function_of("int (*fp)(int);"), "-")

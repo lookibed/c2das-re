@@ -307,29 +307,102 @@ def private take_semi(var p : CParser; after : string) {
     take_ending(p, CTok.SEMI, after)
 }
 
-//! the punctuator `k` that ends a construct at the cursor taken; at a bad byte clang's error
-//! `expected '<k>' <after>` where clang places a missing token: at the end of the token before it,
-//! the end of the expansion that token ends (`c_expansion_end`), or the bad byte's own
-//! place when that expansion made the bad byte too
-[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+//! the punctuator `k` that ends the construct `after` names at the cursor taken; at a bad byte clang's
+//! error `expected '<k>' <after>` where clang places a missing token, elsewhere `take`'s
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi")]
 def private take_ending(var p : CParser; k : CTok; after : string) {
     if (kind(p) == int(CTok.UNKNOWN) && p.pos > 0) {
         missing(p, "expected '{c_kind_name(int(k))}' {after}")
         return
     }
-    take(p, k)
+    take(p, k, after)
 }
 
-//! the first error, `what`, where clang places a token missing before the cursor: at the end of the
-//! token before it, the end of the expansion that token ends (`c_expansion_end`), or the cursor's
-//! own place when the outermost expansion that made the token before made the cursor's token too
+//! The place and text of clang's error for the `;` that ends the construct `after` names (`after
+//! expression`, `at end of declaration`, ...) missing before token `t`: a `)` or `]` right before a
+//! `;` is `extraneous ')' before ';'` at it where clang's `ExpectAndConsumeSemi` ends the construct, a
+//! `,` or `:` is taken for a mistyped `;` at its own place, any other token wants the `;` where clang
+//! places a missing token (`c_missing_place`).
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def c_missing_semi(unit : CUnit; t : int; after : string) : string {
+    let k = unit.toks[t].kind
+    let extraneous = has_value(SEMI_WORDS_CHECKED, after) && (k == int(CTok.RPAREN) || k == int(CTok.RBRACKET))
+    return "{c_where(unit, t)}: extraneous '{c_kind_name(k)}' before ';'" if (extraneous && unit.toks[t + 1].kind == int(CTok.SEMI))
+    let at = k == int(CTok.COMMA) || k == int(CTok.COLON) ? c_where(unit, t) : c_missing_place(unit, t)
+    return "{at}: expected ';' {after}"
+}
+
+//! The place and text of clang's error where the `;` that ends the declaration or construct `after` names
+//! (`take_semi`'s words) is missing before token `t`: an `=` after a typedef's declarator is
+//! `illegal initializer` at its name; after the first declarator of a file-scope declaration, a function's
+//! with no asm label, a `{` is the definition clang reads there - under `typedef` its error at that
+//! keyword -, and a token that starts no declaration specifier is `FN_BODY` at it, as clang wants a body
+//! there; else `c_missing_semi`.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def c_semi_missed(p : CParser; t : int; after : string) : string {
+    let file = after == "after top level declarator"
+    let d = file || after == "at end of declaration" ? declarator_before(p) : int2(-1, 0)
+    let k = p.unit.toks[t].kind
+    let name = d.x >= 0 && k == int(CTok.ASSIGN) ? c_declarator_name_tok(p.ast, d.x) : -1
+    if (name >= 0 && c_is_typedef(p, p.unit.toks[name].sym)) {
+        return "{c_where(p.unit, name)}: illegal initializer (only variables can be initialized)"
+    } elif (!file || d.x < 0 || d.y != 0 || c_name_function(p.ast, d.x) < 0 || !first_declarator(p, d.x)) {
+        return c_missing_semi(p.unit, t, after)
+    } elif (k == int(CTok.LBRACE)) {
+        var at = p.decl_start
+        while (at < t && p.unit.toks[at].kind != int(CTok.TYPEDEF)) {
+            at++
+        }
+        return at < t ? "{c_where(p.unit, at)}: function definition declared 'typedef'" : c_missing_semi(p.unit, t, after)
+    } elif (!((k >= int(CTok.CONST) && k <= int(CTok.NORETURN)) || k == int(CTok.STATIC_ASSERT) || type_starts_at(p, t))) {
+        return "{c_where(p.unit, t)}: {FN_BODY}"
+    }
+    return c_missing_semi(p.unit, t, after)
+}
+
+// the declarator the nodes made last end with and 1 in `y` when an asm label follows it: an init-declarator's, made
+// last; else the declarator node made last past attributes and an asm label, which the LR grammar makes once the
+// declarator is read whole; -1 when an initializer or no declarator ends them
+def private declarator_before(p : CParser) : int2 {
+    var at = length(p.ast.nodes) - 1
+    if (at >= 0 && p.ast.nodes[at].kind == CNode.INIT_DECL) {
+        return int2(p.ast.nodes[at].a, p.ast.nodes[at].c >= 0 ? 1 : 0)
+    }
+    var limit = p.last
+    var labelled = 0
+    while (at >= 0) {
+        let n = p.ast.nodes[at]
+        if (n.tok < limit && (n.kind == CNode.ATTRIBUTE || n.kind == CNode.ASM_LABEL)) {
+            limit = n.tok
+            labelled = n.kind == CNode.ASM_LABEL ? 1 : labelled
+        } elif (n.tok < limit) {
+            let declarator = n.kind == CNode.D_NAME || n.kind == CNode.D_POINTER || n.kind == CNode.D_ARRAY || n.kind == CNode.D_FUNCTION || n.kind == CNode.D_PAREN
+            return int2(declarator ? at : -1, labelled)
+        }
+        at--
+    }
+    return int2(-1, labelled)
+}
+
+// declarator node `d` belongs to the first init-declarator of the external declaration being read: no init-declarator
+// made before it starts in that declaration
+def private first_declarator(p : CParser; d : int) : bool {
+    var at = d - 1
+    while (at >= 0 && p.ast.nodes[at].tok >= p.decl_start) {
+        return false if (p.ast.nodes[at].kind == CNode.INIT_DECL)
+        at--
+    }
+    return true
+}
+
+// the constructs whose `;` clang takes with `ExpectAndConsumeSemi`, which reads a stray `)` or `]` before it
+let private SEMI_WORDS_CHECKED = fixed_array("after expression", "after top level declarator", "at end of declaration", "after '_Static_assert'")
+
+//! the first error, `what`, where clang places a token missing before the cursor (`c_missing_place`)
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
 def private missing(var p : CParser; what : string) {
     if (!p.failed) {
-        let last = p.unit.toks[p.pos - 1]
-        let at = (last.call < 0 ? "{c_file_name(p.unit, last.file)}:{last.line}:{last.col + last.len}"
-            : p.unit.toks[p.pos].call == last.call ? c_where(p.unit, p.pos) : c_expansion_end(p.unit, last.made_by))
-        failure(p, p.pos, "{at}: {what}")
+        failure(p, p.pos, "{c_missing_place(p.unit, p.pos)}: {what}")
     }
     p.pos = p.last
 }
@@ -394,12 +467,29 @@ def private accept(var p : CParser; k : CTok) : bool {
 }
 
 //! the punctuator `k` at the cursor taken; `clang` is clang's text at a bad byte where it is not
-//! `expected '<k>'`
+//! `expected '<k>'`, or the words of the construct a `;` ends (`take_ending`)
 def private take(var p : CParser; k : CTok; clang : string = "") {
     return if (closes_at_end(p, k))
     if (kind(p) == int(CTok.SEMI) && (k == CTok.RPAREN || k == CTok.RBRACKET) && kind_at(p, 1) == int(k)) {
         stop(p, "unexpected ';' before '{c_kind_name(int(k))}'")
     } elif (!accept(p, k)) {
+        take_failed(p, k, clang)
+    }
+}
+
+//! the punctuator `k` refused at the cursor: a `for` header's `;` is clang's `clang` at the token, a `;`
+//! that ends the construct `clang` names (`take_ending`'s words) clang's error for it (`c_semi_missed`);
+//! else `fail`
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def private take_failed(var p : CParser; k : CTok; clang : string) {
+    if (k == CTok.SEMI && clang == FOR_SEMI) {
+        stop(p, clang)
+    } elif (k == CTok.SEMI && !empty(clang)) {
+        if (!p.failed) {
+            failure(p, p.pos, c_semi_missed(p, p.pos, clang))
+        }
+        p.pos = p.last
+    } else {
         fail(p, "'{c_kind_name(int(k))}'", clang)
     }
 }

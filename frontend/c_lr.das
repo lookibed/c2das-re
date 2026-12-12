@@ -308,7 +308,6 @@ struct CLrLexer {
     pass_label : bool   //!< those annotations followed a label
     fp_due : int        //!< a block's `{` whose first item is not scanned yet, -1 otherwise
     kr_f : int          //!< the function declarator of the old-style definition whose declaration list is being read, -1 otherwise
-    stmt_kind : int     //!< in a function body, the kind of the statement begun last - `do` for a `do`'s tail - whose `;` a bad byte may miss
     // TEMPORARY - removed in stage 5 (the nest: an old-style bracket's place before its declarator reduces)
     kr_at : int         //!< the first token of an old-style definition's declaration list, scanned before its declarator's reduction; -1 otherwise
     kr_word : int       //!< the refused specifier word of the old-style declaration being read that clang names first (`c_parameter_word_with`), -1 for none
@@ -656,55 +655,93 @@ def private cp_stop(var cp : CParser; text : string) {
 
 //! the RD parser's `missing`: `text` where clang places a token missing before the cursor
 def private cp_missing(var cp : CParser; text : string) {
-    cp_failure(cp, missing_place(cp, cp.pos), text)
+    cp_failure(cp, c_missing_place(cp.unit, cp.pos), text)
 }
 
-// `file:line:col` where clang places a token missing before token `t`, as the RD parser's `missing` does
-def private missing_place(cp : CParser; t : int) : string {
-    let last = cp.unit.toks[t - 1]
-    return (last.call < 0 ? "{c_file_name(cp.unit, last.file)}:{last.line}:{last.col + last.len}"
-        : cp.unit.toks[t].call == last.call ? c_where(cp.unit, t) : c_expansion_end(cp.unit, last.made_by))
-}
-
-//! the words after `expected ';'` of a jump statement's missing `;`, as the RD parser's `statement` passes them to `take_semi`
-let private STATEMENT_SEMIS = fixed_array((CTok.GOTO, "after goto statement"), (CTok.CONTINUE, "after continue statement"),
-                                          (CTok.BREAK, "after break statement"), (CTok.RETURN, "after return statement"),
-                                          (CTok.DO, "after do/while statement"), (CTok.ASM, "after asm statement"))
-
-//! The error `err` the driver words at token `t` with the declaration's `;` expected: at a bad byte,
-//! the RD parser's `take_semi` - `expected ';' at end of declaration`, after a `_Static_assert`
-//! `expected ';' after '_Static_assert'`, where clang places the missing token; else `err` itself.
-[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
+//! The error `err` the driver words at token `t` with a `;` expected: `expected ';' <words>` from the
+//! hook (`semi_words`) is the RD parser's `take_semi` error for those words (`c_semi_missed`), a `for`
+//! header's text at the token stands; a declaration's `expected ';'` raised by an action is worded by
+//! the declaration's bracket (`decl_semi_words`); at a bad byte the RD parser's `take_ending` of a
+//! label's `:` or `fail` of a `,`; else `err` itself.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi")]
 def c_lr_semi_error(lx : CLrLexer; t : int; err : string) : string {
-    return err if (t <= 0 || lx.cp.unit.toks[t].kind != int(CTok.UNKNOWN))
-    return label_colon_error(lx, t, err) if (ends_with(err, ": expected ':'"))
-    let asserting = !empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.ASSERT && kind_at(lx, t + 1) != int(CTok.RPAREN)
-    let comma = (asserting && ends_with(err, ": expected ')'")) || (ends_with(err, ": expected ','") && !empty(lx.nest) && (top_nest(lx) == CLrNest.OFFSETOF || top_nest(lx) == CLrNest.ASSERT))
-    return "{missing_place(lx.cp, t)}: expected ','" if (comma)
+    return err if (t <= 0)
+    if (lx.cp.unit.toks[t].kind == int(CTok.UNKNOWN)) {
+        return label_colon_error(lx, t, err) if (ends_with(err, ": expected ':'"))
+        let asserting = !empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.ASSERT && kind_at(lx, t + 1) != int(CTok.RPAREN)
+        let comma = (asserting && ends_with(err, ": expected ')'")) || (ends_with(err, ": expected ','") && !empty(lx.nest) && (top_nest(lx) == CLrNest.OFFSETOF || top_nest(lx) == CLrNest.ASSERT))
+        return "{c_missing_place(lx.cp.unit, t)}: expected ','" if (comma)
+    }
+    return err if (ends_with(err, FOR_SEMI_TEXT))
+    let words = find(err, SEMI_WORDS_LEAD)
+    return c_semi_missed(lx.cp, t, slice(err, words + length(SEMI_WORDS_LEAD))) if (words >= 0)
     return err if (!ends_with(err, ": expected ';'"))
-    let heading = !empty(lx.frames) && lx.frames[length(lx.frames) - 1].kind == int(CTok.FOR) && lx.frames[length(lx.frames) - 1].state == CLrFrameState.HEAD
-    return "{c_where(lx.cp.unit, t)}: expected ';' in 'for' statement specifier" if (heading && !empty(lx.nest) && top_nest(lx) != CLrNest.DECL)
-    if (empty(lx.nest) || lx.nest[length(lx.nest) - 1].kind == CLrNest.BLOCK) {
-        return err if (!lx.statement && lx.cp.body_at < 0)
-        let first = lx.cp.body_at >= 0 ? lx.stmt_kind : lx.cp.unit.toks[lx.entry_at].kind
-        var after = "after expression"
-        for (named in STATEMENT_SEMIS) {
-            after = int(named._0) == first ? named._1 : after
-        }
-        return "{missing_place(lx.cp, t)}: expected ';' {after}"
+    let after = decl_semi_words(lx)
+    return after == FOR_SEMI_TEXT ? "{c_where(lx.cp.unit, t)}: {after}" : c_semi_missed(lx.cp, t, after)
+}
+
+let private FOR_SEMI_TEXT = "expected ';' in 'for' statement specifier"
+
+// what the hook's text for a missing `;` holds before the words it read off the parse stack
+let private SEMI_WORDS_LEAD = ": expected ';' "
+
+// the words after `expected ';'` of the declaration whose `;` is missing, by its bracket - `FOR_SEMI_TEXT` whole in a
+// `for` header; a `}` the scan took before the refusal popped that bracket, which stood in a block or the entry's
+// statement, else at file scope
+def private decl_semi_words(lx : CLrLexer) : string {
+    if (empty(lx.nest) || top_nest(lx) != CLrNest.DECL) {
+        return !empty(lx.nest) || lx.statement || lx.cp.body_at >= 0 ? "at end of declaration" : "after top level declarator"
     }
     let top = lx.nest[length(lx.nest) - 1]
-    return err if (top.kind != CLrNest.DECL)
-    return "{c_where(lx.cp.unit, t)}: expected ';' in 'for' statement specifier" if (top.for_init)
-    let after = top.assert ? "after '_Static_assert'" : top.member ? "at end of declaration list" : top.file ? "after top level declarator" : "at end of declaration"
-    return "{missing_place(lx.cp, t)}: expected ';' {after}"
+    return FOR_SEMI_TEXT if (top.for_init)
+    return top.assert ? "after '_Static_assert'" : top.member ? "at end of declaration list" : top.file ? "after top level declarator" : "at end of declaration"
 }
+
+// the words after `expected ';'` of the construct whose `;` the refused token stands at, read off the parse stack
+// `states` from the top: the innermost kernel item that waits for a statement or a block item ends an expression
+// statement; one with `SEMI` after its dot names its rule - a jump, `do` or asm statement, a member declaration, a
+// `_Static_assert`, a declaration (`decl_semi_words`); a `for` header's part is `FOR_SEMI_TEXT` whole
+def private semi_words(lx : CLrLexer; states : array<int>) : string {
+    for (d in range(length(states))) {
+        for (item in kernel_at(states, d)) {
+            let dot = find(item, " . ")
+            continue if (dot < 0)
+            let rest = "{slice(item, dot + 2)} "
+            if (starts_with(rest, " statement ") || starts_with(rest, " block_items ") || starts_with(rest, " RBRACE ")) {
+                return "after expression"
+            } elif (starts_with(rest, " for_part ")) {
+                return FOR_SEMI_TEXT
+            } elif (find(rest, " SEMI ") >= 0) {
+                return rule_semi_words(lx, slice(item, 0, dot))
+            }
+        }
+    }
+    return "after expression"
+}
+
+// the words of the rule `lhs ::= symbols` read up to the dot whose `;` is missing, as the RD parser's `take_semi` gets them
+def private rule_semi_words(lx : CLrLexer; rule : string) : string {
+    return decl_semi_words(lx) if (starts_with(rule, "decl_body "))
+    return FOR_SEMI_TEXT if (starts_with(rule, "for_part "))
+    return "at end of declaration list" if (starts_with(rule, "member_item "))
+    return "after '_Static_assert'" if (starts_with(rule, "static_assert "))
+    return "after expression" if (!starts_with(rule, "statement "))
+    for (named in STATEMENT_SEMIS) {
+        return named._1 if (starts_with(rule, named._0))
+    }
+    return "after expression"
+}
+
+// the first symbols of a statement rule whose `;` clang names, and its words
+let private STATEMENT_SEMIS = fixed_array(("statement ::= GOTO", "after goto statement"), ("statement ::= CONTINUE", "after continue statement"),
+                                          ("statement ::= BREAK", "after break statement"), ("statement ::= RETURN", "after return statement"),
+                                          ("statement ::= DO", "after do/while statement"), ("statement ::= asm_body", "after asm statement"))
 
 // the RD parser's `take_ending` of a label's `:` at bad byte `t`: after `case` or `default`, where
 // clang places the missing token; else `err` itself
 def private label_colon_error(lx : CLrLexer; t : int; err : string) : string {
-    return "{missing_place(lx.cp, t)}: expected ':' after 'default'" if (kind_at(lx, t - 1) == int(CTok.DEFAULT))
-    return "{missing_place(lx.cp, t)}: expected ':' after 'case'" if (lx.case_level >= 0)
+    return "{c_missing_place(lx.cp.unit, t)}: expected ':' after 'default'" if (kind_at(lx, t - 1) == int(CTok.DEFAULT))
+    return "{c_missing_place(lx.cp.unit, t)}: expected ':' after 'case'" if (lx.case_level >= 0)
     return err
 }
 
@@ -2236,7 +2273,6 @@ def private statement_start(var lx : CLrLexer; t, k, prev, prev_i : int; due : b
     frame_body(lx, t, k, prev)
     return true if (lx.failed)
     let tail = !empty(lx.frames) && lx.frames[length(lx.frames) - 1].state == CLrFrameState.TAIL && lx.frames[length(lx.frames) - 1].level == length(lx.nest)
-    lx.stmt_kind = tail ? int(CTok.DO) : k == int(CTok.UNKNOWN) ? lx.stmt_kind : k
     if (k == int(CTok.IF) || k == int(CTok.SWITCH) || (k == int(CTok.WHILE) && !tail) || k == int(CTok.FOR) || k == int(CTok.DO)) {
         c_scope_open(lx.cp)
         lx.frames |> push(CLrFrame(kind = k, state = CLrFrameState.HEAD, level = length(lx.nest)))
@@ -3152,6 +3188,8 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         return BisonAnswer(text = PARAM_LIST_WITHOUT_TYPES, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
     } elif (key_exists(names, "SEMI")) {
         what = "';'"
+        let words = semi_words(p.lexer, r.states)
+        clang = words == FOR_SEMI_TEXT ? words : "expected ';' {words}"
     } elif (length(names) == 1 && key_exists(names, "STRING_LITERAL")) {
         what = "a string literal"
         let in_asm = p.lexer.asm_level >= 0 || top_nest(p.lexer) == CLrNest.ASM
@@ -3177,7 +3215,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         clang = "expected ')'"
     }
     let got = tk.kind == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.lexer.cp.unit, idx)}'"
-    let text = (tk.kind == int(CTok.UNKNOWN) ? (empty(clang) ? "expected {what}" : clang)
+    let text = (tk.kind == int(CTok.UNKNOWN) || what == "';'" ? (empty(clang) ? "expected {what}" : clang)
         : semi_before(p.lexer, idx, what) ? "unexpected ';' before {what}" : "expected {what}, got {got}")
     return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
 }
@@ -3431,7 +3469,7 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
         c_lr_fail(lx.cp, lx.cp.ast.nodes[lx.cp.ast.nodes[ids].b].tok, PARAM_LIST_WITHOUT_TYPES)
         return -1
     } elif (body && !(shape && top.file)) {
-        c_lr_fail(lx.cp, lx.tok.index, "expected ';', got '\{'")
+        c_lr_failure(lx.cp, lx.tok.index, c_lr_semi_error(lx, lx.tok.index, "{c_where(lx.cp.unit, lx.tok.index)}: expected ';'"))
         return -1
     }
     if (!c_lr_redeclared(lx, d, c_lr_binding(lx))) {
@@ -3843,7 +3881,7 @@ def c_lr_old_decl(var lx : CLrLexer; b : int3) : bool {
 //! identifier list - a type name there is no declaration list's.
 def c_lr_kr_start(var lx : CLrLexer) : bool {
     return true if (lx.kr_f >= 0 || lx.idlist_at >= 0)
-    c_lr_fail(lx.cp, lx.tok.index, "expected ';', got '{c_spelling(lx.cp.unit, lx.tok.index)}'")
+    c_lr_failure(lx.cp, lx.tok.index, c_lr_semi_error(lx, lx.tok.index, "{c_where(lx.cp.unit, lx.tok.index)}: expected ';'"))
     return false
 }
 
@@ -4043,8 +4081,9 @@ def c_lr_file_scope_asm(var cp : CParser) {
         file_asm_literal(cp)
     }
     file_asm_take(cp, CTok.RPAREN, "")
-    if (!cp.failed && cp_kind(cp) == int(CTok.UNKNOWN)) {
-        cp_missing(cp, "expected ';' after top-level asm block")
+    if (!cp.failed && cp_kind(cp) != int(CTok.SEMI) && (!cp.prefix || cp_kind(cp) != int(CTok.EOF))) {
+        c_lr_failure(cp, cp.pos, c_missing_semi(cp.unit, cp.pos, "after top-level asm block"))
+        cp.pos = cp.last
     }
     file_asm_take(cp, CTok.SEMI, "")
     if (!cp.failed) {

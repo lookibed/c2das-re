@@ -153,7 +153,9 @@ def test_scopes(t : T?) {
     t |> run("f1 and f5: a block's object or typedef ends with the block") @(t : T?) {
         t |> equal(stmt("\{ \{ int T; T = 1; \} T c; \}"),
                    "(compound [(compound [(decl 0 [(spec int)] [(init_decl (d_name T) - -)]) (expr_stmt (assign = (ident T) (int 1)))]) (decl 0 [(typedef_name T)] [(init_decl (d_name c) - -)])])")
-        t |> equal(stmt("\{ \{ typedef char U; U c; \} U d; \}"), "error: t.c:1:30: expected ';', got 'd'")
+        // clang 22.1.8 in a function body: "use of undeclared identifier 'U'" at 1:28, a lookup the parser does not make;
+        // with `U` an object, "expected ';' after expression" at 1:29
+        t |> equal(stmt("\{ \{ typedef char U; U c; \} U d; \}"), "error: t.c:1:29: expected ';' after expression")
     }
     t |> run("an `if` body and a `while` body end their declarations") @(t : T?) {
         t |> equal(stmt("\{ if (1) \{ int T; \} T a; while (1) \{ int T; \} T b; \}"),
@@ -220,17 +222,17 @@ def test_malformed(t : T?) {
         ("while (x) ", "t.c:1:10: expected an expression, got end of input"),
         ("switch x;", "t.c:1:8: expected '(', got 'x'"),
         ("do x; (x);", "t.c:1:7: expected 'while', got '('"),
-        ("do x; while (x)", "t.c:1:16: expected ';', got end of input"),
+        ("do x; while (x)", "t.c:1:16: expected ';' after do/while statement"),
         ("for (;;", "t.c:1:8: expected an expression, got end of input"),
-        ("for (int i = 0 i;;) ;", "t.c:1:16: expected ';', got 'i'"),
-        ("for (i; i ) ;", "t.c:1:11: expected ';', got ')'"),
-        ("for (i i;;) ;", "t.c:1:8: expected ';', got 'i'"),
+        ("for (int i = 0 i;;) ;", "t.c:1:16: expected ';' in 'for' statement specifier"),
+        ("for (i; i ) ;", "t.c:1:11: expected ';' in 'for' statement specifier"),
+        ("for (i i;;) ;", "t.c:1:8: expected ';' in 'for' statement specifier"),
         ("goto 1;", "t.c:1:6: expected a label name, got '1'"),
-        ("return 1", "t.c:1:9: expected ';', got end of input"),
+        ("return 1", "t.c:1:9: expected ';' after return statement"),
         ("case 1 x;", "t.c:1:8: expected ':', got 'x'"),
         ("case 1 ... ;", "t.c:1:12: expected an expression, got ';'"),
         ("default x;", "t.c:1:9: expected ':', got 'x'"),
-        ("x", "t.c:1:2: expected ';', got end of input"),
+        ("x", "t.c:1:2: expected ';' after expression"),
         ("else x;", "t.c:1:1: expected an expression, got 'else'"),
         ("asm(x);", "t.c:1:5: expected a string literal, got 'x'"),
         ("asm \"\";", "t.c:1:5: expected '(', got '\"\"'"),
@@ -251,7 +253,7 @@ def test_malformed(t : T?) {
         ("asm(\"\" : \"=r\"(x) : \"r\"(x) :", "t.c:1:28: expected ')', got end of input"),
         ("asm(\"\" : : :", "t.c:1:13: expected ')', got end of input"),
         ("asm(\"\" :", "t.c:1:9: expected a string literal, got end of input"),
-        ("asm(\"nop\")", "t.c:1:11: expected ';', got end of input"))
+        ("asm(\"nop\")", "t.c:1:11: expected ';' after asm statement"))
     for (c in cases) {
         t |> equal(stmt(c._0), "error: {c._1}", c._0)
     }

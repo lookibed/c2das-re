@@ -52,8 +52,9 @@ loosened.**
 
 **A diff that makes `c_tokens.das` or `c_parser.das` reject an input ends it with one error at a
 token's place, `file:line:col: ...`: a construct it does not take as `<construct> is not parsed`,
-malformed input as `expected <what>, got <token>` - never a tree built past the error, a guess, or
-a panic. Each new error message has a test with its exact text and place.**
+a missing `;` as clang's text at clang's place, other malformed input as `expected <what>, got
+<token>` - never a tree built past the error, a guess, or a panic. Each new error message has a test
+with its exact text and place.**
 
 **A diff that adds a loop to `c_parser.das` makes each turn consume a token or end at the first
 error; one that adds a recursion a run of tokens can repeat makes it open a nesting level

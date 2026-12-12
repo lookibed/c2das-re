@@ -319,21 +319,22 @@ def private text_unit(text : string; lr : bool) : string {
 // lists outside a definition (N1), a storage class in a declarator group inside a function body (S25-g), an old-style
 // declaration's refused specifier words in clang's order (S26-k), `__extension__` ending an old-style declaration list
 // where clang wants the body (S27-x) and an asm label or `=` after an old-style declarator, which clang refuses
-// after the name's checks without reading it (S27-a); the third
-// field both parsers' error, "" for a unit both take with equal trees. The texts are the repo's `expected <what>, got
-// <token>` convention; B3-4's place is the token after the missing `;`, by the same convention
+// after the name's checks without reading it (S27-a), a missing `;` after each construct clang names, in each place it
+// stands (S29-s), and a token after a file-scope function declarator where clang wants the body (S29-f); the third
+// field both parsers' error, "" for a unit both take with equal trees: a missing `;` in clang's text at clang's place,
+// other missing tokens in the repo's `expected <what>, got <token>` convention
 let private CLANG_UNIT_ROWS = fixed_array(
     ("_Alignas(", "B2n-1 1:10: expected expression", "error: t.c:1:10: expected an expression, got end of input"),
     ("_Alignas((", "B2n-2 1:11: expected expression", "error: t.c:1:11: expected an expression, got end of input"),
     ("struct S \{ _Alignas(", "B2n-3 1:21: expected expression", "error: t.c:1:21: expected an expression, got end of input"),
     ("typedef _Alignas(", "B2n-4 1:18: expected expression", "error: t.c:1:18: expected an expression, got end of input"),
     ("_Alignas(f(", "B2n-5 1:10: call to undeclared function 'f'; ISO C99 and later do not support implicit function declarations", "error: t.c:1:12: expected an expression, got end of input"),
-    ("typedef int T", "B3-1 1:14: expected ';' after top level declarator", "error: t.c:1:14: expected ';', got end of input"),
-    ("typedef int T, U", "B3-2 1:17: expected ';' after top level declarator", "error: t.c:1:17: expected ';', got end of input"),
-    ("typedef int (*T)(int)", "B3-3 1:22: expected ';' after top level declarator", "error: t.c:1:22: expected ';', got end of input"),
-    ("typedef int T int x;\n", "B3-4 1:14: expected ';' after top level declarator", "error: t.c:1:15: expected ';', got 'int'"),
-    ("typedef int f(int)", "B3-5 1:19: expected function body after function declarator", "error: t.c:1:19: expected ';', got end of input"),
-    ("typedef int T[3]", "B3-6 1:17: expected ';' after top level declarator", "error: t.c:1:17: expected ';', got end of input"),
+    ("typedef int T", "B3-1 1:14: expected ';' after top level declarator", "error: t.c:1:14: expected ';' after top level declarator"),
+    ("typedef int T, U", "B3-2 1:17: expected ';' after top level declarator", "error: t.c:1:17: expected ';' after top level declarator"),
+    ("typedef int (*T)(int)", "B3-3 1:22: expected ';' after top level declarator", "error: t.c:1:22: expected ';' after top level declarator"),
+    ("typedef int T int x;\n", "B3-4 1:14: expected ';' after top level declarator", "error: t.c:1:14: expected ';' after top level declarator"),
+    ("typedef int f(int)", "B3-5 1:19: expected function body after function declarator", "error: t.c:1:19: expected function body after function declarator"),
+    ("typedef int T[3]", "B3-6 1:17: expected ';' after top level declarator", "error: t.c:1:17: expected ';' after top level declarator"),
     ("typedef int T @\n", "B3-7 1:14: expected ';' after top level declarator", "error: t.c:1:14: expected ';' after top level declarator"),
     ("typedef int T; void f(void)\{ __extension__ T * x; x = 0; \}\n", "DB024-1 accepted", ""),
     ("typedef int T; void f(void)\{ int T = 1, x = 2; __extension__ T * x; \}\n", "DB024-2 accepted", ""),
@@ -399,18 +400,117 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int f(a) __extension__\n", "S27-x11 1:10: expected function body after function declarator", "error: t.c:1:10: expected function body after function declarator"),
     ("int f; int f(a) __extension__ int a; \{\}\n", "S27-x12 1:17: expected function body after function declarator", "error: t.c:1:17: expected function body after function declarator"),
     ("__extension__ int f(a) __extension__ int a; \{\}\n", "S27-x13 1:24: expected function body after function declarator", "error: t.c:1:24: expected function body after function declarator"),
-    ("int f(a) int a asm(1); \{\}\n", "S27-a1 1:15: expected ';' at end of declaration", "error: t.c:1:16: expected ';', got 'asm'"),
-    ("int f(a, b) int a asm(1), b; \{\}\n", "S27-a2 1:18: expected ';' at end of declaration", "error: t.c:1:19: expected ';', got 'asm'"),
-    ("int f(a) int a asm(1) __attribute__((unused)); \{\}\n", "S27-a3 1:15: expected ';' at end of declaration", "error: t.c:1:16: expected ';', got 'asm'"),
-    ("int f(a) int a __asm__(L\"x\"); \{\}\n", "S27-a4 1:15: expected ';' at end of declaration", "error: t.c:1:16: expected ';', got '__asm__'"),
-    ("int f(a) int a asm\n", "S27-a5 1:15: expected ';' at end of declaration", "error: t.c:1:16: expected ';', got 'asm'"),
+    ("int f(a) int a asm(1); \{\}\n", "S27-a1 1:15: expected ';' at end of declaration", "error: t.c:1:15: expected ';' at end of declaration"),
+    ("int f(a, b) int a asm(1), b; \{\}\n", "S27-a2 1:18: expected ';' at end of declaration", "error: t.c:1:18: expected ';' at end of declaration"),
+    ("int f(a) int a asm(1) __attribute__((unused)); \{\}\n", "S27-a3 1:15: expected ';' at end of declaration", "error: t.c:1:15: expected ';' at end of declaration"),
+    ("int f(a) int a __asm__(L\"x\"); \{\}\n", "S27-a4 1:15: expected ';' at end of declaration", "error: t.c:1:15: expected ';' at end of declaration"),
+    ("int f(a) int a asm\n", "S27-a5 1:15: expected ';' at end of declaration", "error: t.c:1:15: expected ';' at end of declaration"),
     ("int f(a) int c asm(1); \{\}\n", "S27-a6 1:14: parameter named 'c' is missing", "error: t.c:1:14: expected a name of the identifier list, got 'c'"),
     ("int f(a) int a, a asm(\"x\"); \{\}\n", "S27-a7 1:17: redefinition of parameter 'a'", "error: t.c:1:17: expected a parameter declared once, got 'a'"),
     ("int f(a) int (*c)(int) asm(1); \{\}\n", "S27-a8 1:16: parameter named 'c' is missing", "error: t.c:1:16: expected a name of the identifier list, got 'c'"),
     ("int f(a) int c __attribute__((x)) asm(1); \{\}\n", "S27-a9 1:14: parameter named 'c' is missing", "error: t.c:1:14: expected a name of the identifier list, got 'c'"),
     ("int f(a) int c = 1; \{\}\n", "S27-a10 1:14: parameter named 'c' is missing", "error: t.c:1:14: expected a name of the identifier list, got 'c'"),
     ("int f(a) int a, a = 1; \{\}\n", "S27-a11 1:17: redefinition of parameter 'a'", "error: t.c:1:17: expected a parameter declared once, got 'a'"),
-    ("int f(a) register a asm(1); \{\}\n", "S27-a12 1:19: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:19: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"))
+    ("int f(a) register a asm(1); \{\}\n", "S27-a12 1:19: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:19: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int x int y;\n", "S29-s01 1:6: expected ';' after top level declarator", "error: t.c:1:6: expected ';' after top level declarator"),
+    ("int x\n", "S29-s02 1:6: expected ';' after top level declarator", "error: t.c:1:6: expected ';' after top level declarator"),
+    ("int x\nint y;\n", "S29-s03 1:6: expected ';' after top level declarator", "error: t.c:1:6: expected ';' after top level declarator"),
+    ("void f(void) \{ int a = 1 a = 2; \}\n", "S29-s04 1:25: expected ';' at end of declaration", "error: t.c:1:25: expected ';' at end of declaration"),
+    ("void f(void) \{ int a\n  int b; \}\n", "S29-s05 1:21: expected ';' at end of declaration", "error: t.c:1:21: expected ';' at end of declaration"),
+    ("void f(void) \{ int a, b c; \}\n", "S29-s06 1:24: expected ';' at end of declaration", "error: t.c:1:24: expected ';' at end of declaration"),
+    ("void f(int a) \{ a = 1 a = 2; \}\n", "S29-s07 1:22: expected ';' after expression", "error: t.c:1:22: expected ';' after expression"),
+    ("void f(int a) \{ a = 1\n  a = 2; \}\n", "S29-s08 1:22: expected ';' after expression", "error: t.c:1:22: expected ';' after expression"),
+    ("void f(int a) \{ a++ \}\n", "S29-s09 1:20: expected ';' after expression", "error: t.c:1:20: expected ';' after expression"),
+    ("int f(void) \{ return 1 \}\n", "S29-s10 1:23: expected ';' after return statement", "error: t.c:1:23: expected ';' after return statement"),
+    ("void f(void) \{ for (;;) break \}\n", "S29-s12 1:30: expected ';' after break statement", "error: t.c:1:30: expected ';' after break statement"),
+    ("void f(void) \{ for (;;) continue \}\n", "S29-s13 1:33: expected ';' after continue statement", "error: t.c:1:33: expected ';' after continue statement"),
+    ("void f(void) \{ l: goto l \}\n", "S29-s14 1:25: expected ';' after goto statement", "error: t.c:1:25: expected ';' after goto statement"),
+    ("void f(void) \{ do ; while (0) \}\n", "S29-s15 1:30: expected ';' after do/while statement", "error: t.c:1:30: expected ';' after do/while statement"),
+    ("void f(void) \{ asm(\"nop\") \}\n", "S29-s16 1:26: expected ';' after asm statement", "error: t.c:1:26: expected ';' after asm statement"),
+    ("struct S \{ int a int b; \};\n", "S29-s17 1:17: expected ';' at end of declaration list", "error: t.c:1:17: expected ';' at end of declaration list"),
+    ("struct S \{ int a, b int c; \};\n", "S29-s19 1:20: expected ';' at end of declaration list", "error: t.c:1:20: expected ';' at end of declaration list"),
+    ("void f(void) \{ for (int i = 0 i < 1; i++) ; \}\n", "S29-s20 1:31: expected ';' in 'for' statement specifier", "error: t.c:1:31: expected ';' in 'for' statement specifier"),
+    ("void f(int i) \{ for (i = 0 i < 1; i++) ; \}\n", "S29-s21 1:28: expected ';' in 'for' statement specifier", "error: t.c:1:28: expected ';' in 'for' statement specifier"),
+    ("void f(int i) \{ for (i = 0; i < 1 i++) ; \}\n", "S29-s22 1:35: expected ';' in 'for' statement specifier", "error: t.c:1:35: expected ';' in 'for' statement specifier"),
+    ("_Static_assert(1, \"x\") int y;\n", "S29-s23 1:23: expected ';' after '_Static_assert'", "error: t.c:1:23: expected ';' after '_Static_assert'"),
+    ("void f(void) \{ _Static_assert(1, \"x\") \}\n", "S29-s24 1:38: expected ';' after '_Static_assert'", "error: t.c:1:38: expected ';' after '_Static_assert'"),
+    ("int a = 1 int b;\n", "S29-s25 1:10: expected ';' after top level declarator", "error: t.c:1:10: expected ';' after top level declarator"),
+    ("int a[2] = \{1, 2\} int b;\n", "S29-s26 1:18: expected ';' after top level declarator", "error: t.c:1:18: expected ';' after top level declarator"),
+    ("int f(int x) int y;\n", "S29-s27 1:13: expected ';' after top level declarator", "error: t.c:1:13: expected ';' after top level declarator"),
+    ("typedef int T T x;\n", "S29-s28 1:14: expected ';' after top level declarator", "error: t.c:1:14: expected ';' after top level declarator"),
+    ("int x;\nint y\n\n", "S29-s29 2:6: expected ';' after top level declarator", "error: t.c:2:6: expected ';' after top level declarator"),
+    ("void f(int a) \{ a = (1) \}\n", "S29-s30 1:24: expected ';' after expression", "error: t.c:1:24: expected ';' after expression"),
+    ("int f(int); void g(int a) \{ a = f(1)); \}\n", "S29-s31 1:37: extraneous ')' before ';'", "error: t.c:1:37: extraneous ')' before ';'"),
+    ("int x);\n", "S29-s32 1:6: extraneous ')' before ';'", "error: t.c:1:6: extraneous ')' before ';'"),
+    ("void f(void) \{ for (;;) break, \}\n", "S29-s34 1:30: expected ';' after break statement", "error: t.c:1:30: expected ';' after break statement"),
+    ("void f(void) \{ int a = 1 \}\n", "S29-s38 1:25: expected ';' at end of declaration", "error: t.c:1:25: expected ';' at end of declaration"),
+    ("void f(int a) \{ a = 1 @ \}\n", "S29-s39 1:22: expected ';' after expression", "error: t.c:1:22: expected ';' after expression"),
+    ("extern int x __attribute__((unused)) int y;\n", "S29-s40 1:37: expected ';' after top level declarator", "error: t.c:1:37: expected ';' after top level declarator"),
+    ("int f(void) asm(\"g\") int y;\n", "S29-s41 1:21: expected ';' after top level declarator", "error: t.c:1:21: expected ';' after top level declarator"),
+    ("asm(\"x\") int y;\n", "S29-s42 1:9: expected ';' after top-level asm block", "error: t.c:1:9: expected ';' after top-level asm block"),
+    ("void f(int a) \{ if (a) a = 1 else a = 2; \}\n", "S29-s43 1:29: expected ';' after expression", "error: t.c:1:29: expected ';' after expression"),
+    ("void f(int a) \{ while (a) a-- \}\n", "S29-s44 1:30: expected ';' after expression", "error: t.c:1:30: expected ';' after expression"),
+    ("void f(int a) \{ a = 1 /* c */\n  a = 2; \}\n", "S29-s45 1:22: expected ';' after expression", "error: t.c:1:22: expected ';' after expression"),
+    ("int x]\n;\n", "S29-s46 1:6: extraneous ']' before ';'", "error: t.c:1:6: extraneous ']' before ';'"),
+    ("void f(int a) \{ a = 1]; \}\n", "S29-s47 1:22: extraneous ']' before ';'", "error: t.c:1:22: extraneous ']' before ';'"),
+    ("struct S \{ int a: 3 int b; \};\n", "S29-s50 1:20: expected ';' at end of declaration list", "error: t.c:1:20: expected ';' at end of declaration list"),
+    ("void f(void) \{ for (int i = 0, j = 1 i < 1; i++) ; \}\n", "S29-s51 1:38: expected ';' in 'for' statement specifier", "error: t.c:1:38: expected ';' in 'for' statement specifier"),
+    ("struct S \{ int a; \} s int y;\n", "S29-s54 1:22: expected ';' after top level declarator", "error: t.c:1:22: expected ';' after top level declarator"),
+    ("enum E \{ A \} e int y;\n", "S29-s55 1:15: expected ';' after top level declarator", "error: t.c:1:15: expected ';' after top level declarator"),
+    ("int x = 1\n\n\nint y;\n", "S29-s57 1:10: expected ';' after top level declarator", "error: t.c:1:10: expected ';' after top level declarator"),
+    ("int f(int a) \{ return a); \}\n", "S29-s62 1:24: expected ';' after return statement", "error: t.c:1:24: expected ';' after return statement"),
+    ("void f(void) \{ for (;;) break); \}\n", "S29-s63 1:30: expected ';' after break statement", "error: t.c:1:30: expected ';' after break statement"),
+    ("struct S \{ int a); \};\n", "S29-s64 1:17: expected ';' at end of declaration list", "error: t.c:1:17: expected ';' at end of declaration list"),
+    ("_Static_assert(1, \"x\"));\n", "S29-s65 1:23: extraneous ')' before ';'", "error: t.c:1:23: extraneous ')' before ';'"),
+    ("asm(\"x\"));\n", "S29-s66 1:9: expected ';' after top-level asm block", "error: t.c:1:9: expected ';' after top-level asm block"),
+    ("void f(void) \{ do ; while (0)); \}\n", "S29-s67 1:30: expected ';' after do/while statement", "error: t.c:1:30: expected ';' after do/while statement"),
+    ("int x: 3;\n", "S29-s68 1:6: expected ';' after top level declarator", "error: t.c:1:6: expected ';' after top level declarator"),
+    ("void f(void) \{ int a: \}\n", "S29-s69 1:21: expected ';' at end of declaration", "error: t.c:1:21: expected ';' at end of declaration"),
+    ("struct S \{ int a: 1, b int c; \};\n", "S29-s70 1:23: expected ';' at end of declaration list", "error: t.c:1:23: expected ';' at end of declaration list"),
+    ("void f(int a) \{ a = 1: \}\n", "S29-s71 1:22: expected ';' after expression", "error: t.c:1:22: expected ';' after expression"),
+    ("int x, y int z;\n", "S29-s72 1:9: expected ';' after top level declarator", "error: t.c:1:9: expected ';' after top level declarator"),
+    ("int f(a) int a asm(1); \{\}\n", "S29-s73 1:15: expected ';' at end of declaration", "error: t.c:1:15: expected ';' at end of declaration"),
+    ("int f(a) int a \{\}\n", "S29-s74 1:15: expected ';' at end of declaration", "error: t.c:1:15: expected ';' at end of declaration"),
+    ("int f(a) int a\n\{\}\n", "S29-s75 1:15: expected ';' at end of declaration", "error: t.c:1:15: expected ';' at end of declaration"),
+    ("void f(int a) \{ a = 1 /* c */ \}\n", "S29-s76 1:22: expected ';' after expression", "error: t.c:1:22: expected ';' after expression"),
+    ("void f(void) \{ int a = (1) int b; \}\n", "S29-s78 1:27: expected ';' at end of declaration", "error: t.c:1:27: expected ';' at end of declaration"),
+    ("int x __asm__(\"y\") int z;\n", "S29-s79 1:19: expected ';' after top level declarator", "error: t.c:1:19: expected ';' after top level declarator"),
+    ("int f(int a) \{ return a]; \}\n", "S29-s80 1:24: expected ';' after return statement", "error: t.c:1:24: expected ';' after return statement"),
+    ("void f(void) \{ _Static_assert(1, \"x\")); \}\n", "S29-s81 1:38: extraneous ')' before ';'", "error: t.c:1:38: extraneous ')' before ';'"),
+    ("int x int\n", "S29-s82 1:6: expected ';' after top level declarator", "error: t.c:1:6: expected ';' after top level declarator"),
+    ("typedef int T = 1;\n", "S29-s83 1:13: illegal initializer (only variables can be initialized)", "error: t.c:1:13: illegal initializer (only variables can be initialized)"),
+    ("void f(void) \{ typedef int T = 1; \}\n", "S29-s84 1:28: illegal initializer (only variables can be initialized)", "error: t.c:1:28: illegal initializer (only variables can be initialized)"),
+    ("void f(void) \{ int a[2] \}\n", "S29-s86 1:24: expected ';' at end of declaration", "error: t.c:1:24: expected ';' at end of declaration"),
+    ("struct S \{ int a; \}; struct S s int y;\n", "S29-s87 1:32: expected ';' after top level declarator", "error: t.c:1:32: expected ';' after top level declarator"),
+    ("void f(void) \{ int a; a = 1 int b; \}\n", "S29-s88 1:28: expected ';' after expression", "error: t.c:1:28: expected ';' after expression"),
+    ("void f(void) \{ asm(\"nop\") int a; \}\n", "S29-s91 1:26: expected ';' after asm statement", "error: t.c:1:26: expected ';' after asm statement"),
+    ("int f(void) \{ return 1 /* x */\n\}\n", "S29-s93 1:23: expected ';' after return statement", "error: t.c:1:23: expected ';' after return statement"),
+    ("int f(void) x\n", "S29-f01 1:13: expected function body after function declarator", "error: t.c:1:13: expected function body after function declarator"),
+    ("int f(void)\n", "S29-f02 1:12: expected function body after function declarator", "error: t.c:1:12: expected function body after function declarator"),
+    ("typedef int f(int)\n", "S29-f03 1:19: expected function body after function declarator", "error: t.c:1:19: expected function body after function declarator"),
+    ("static x(void) ++;\n", "S29-f04 1:16: expected function body after function declarator", "error: t.c:1:16: expected function body after function declarator"),
+    ("int f(void) )\n", "S29-f05 1:13: expected function body after function declarator", "error: t.c:1:13: expected function body after function declarator"),
+    ("int f(void) __attribute__((unused)) y\n", "S29-f06 1:37: expected function body after function declarator", "error: t.c:1:37: expected function body after function declarator"),
+    ("int f(void) const int x;\n", "S29-f07 1:12: expected ';' after top level declarator", "error: t.c:1:12: expected ';' after top level declarator"),
+    ("int f(void) static int x;\n", "S29-f08 1:12: expected ';' after top level declarator", "error: t.c:1:12: expected ';' after top level declarator"),
+    ("typedef int T;\nint f(void) T x;\n", "S29-f09 2:12: expected ';' after top level declarator", "error: t.c:2:12: expected ';' after top level declarator"),
+    ("int a, f(void) x\n", "S29-f10 1:15: expected ';' after top level declarator", "error: t.c:1:15: expected ';' after top level declarator"),
+    ("int (*fp)(void) x\n", "S29-f11 1:16: expected ';' after top level declarator", "error: t.c:1:16: expected ';' after top level declarator"),
+    ("int f(void) asm(\"g\") x\n", "S29-f12 1:21: expected ';' after top level declarator", "error: t.c:1:21: expected ';' after top level declarator"),
+    ("int f(void) _Static_assert(1, \"x\");\n", "S29-f13 1:12: expected ';' after top level declarator", "error: t.c:1:12: expected ';' after top level declarator"),
+    ("int f(void) __extension__ int x;\n", "S29-f14 1:13: expected function body after function declarator", "error: t.c:1:13: expected function body after function declarator"),
+    ("int (f)(void) x\n", "S29-f16 1:15: expected function body after function declarator", "error: t.c:1:15: expected function body after function declarator"),
+    ("void g(void) \{ int f(void) x \}\n", "S29-f17 1:27: expected ';' at end of declaration", "error: t.c:1:27: expected ';' at end of declaration"),
+    ("int f(void) 1\n", "S29-f18 1:13: expected function body after function declarator", "error: t.c:1:13: expected function body after function declarator"),
+    ("int f(void) \"s\"\n", "S29-f19 1:13: expected function body after function declarator", "error: t.c:1:13: expected function body after function declarator"),
+    ("int f(void) struct S x;\n", "S29-f20 1:12: expected ';' after top level declarator", "error: t.c:1:12: expected ';' after top level declarator"),
+    ("typedef int F(void) \{\}\n", "S29-f21 1:1: function definition declared 'typedef'", "error: t.c:1:1: function definition declared 'typedef'"),
+    ("int typedef F(void) \{\}\n", "S29-f22 1:5: function definition declared 'typedef'", "error: t.c:1:5: function definition declared 'typedef'"),
+    ("__extension__ typedef int F(void) \{\}\n", "S29-f23 1:15: function definition declared 'typedef'", "error: t.c:1:15: function definition declared 'typedef'"),
+    ("typedef int F(void), G(void) \{\}\n", "S29-f24 1:29: expected ';' after top level declarator", "error: t.c:1:29: expected ';' after top level declarator"),
+    ("typedef int (*F)(void) \{\}\n", "S29-f25 1:23: expected ';' after top level declarator", "error: t.c:1:23: expected ';' after top level declarator"),
+    ("int f(void) \{\} int g(void) x\n", "S29-f26 1:28: expected function body after function declarator", "error: t.c:1:28: expected function body after function declarator"),
+    ("int f(void);\nint g(void) asm(\"h\") __attribute__((x)) y\n", "S29-f27 2:40: expected ';' after top level declarator", "error: t.c:2:40: expected ';' after top level declarator"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -419,7 +519,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, a missing `;` after each construct clang names and a token where clang wants a function's body, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
@@ -431,7 +531,22 @@ def test_lr_unit_clang_rows(t : T?) {
             t |> success(starts_with(rd, "{row._2}\n"), "{row._1}: {slice(rd, 0, 200)}")
         }
     }
+    for (row in CLANG_SOURCE_ROWS) {
+        let rd = source_unit(row._0, false)
+        t |> equal(source_unit(row._0, true), rd, row._1)
+        t |> success(starts_with(rd, "{row._2}\n"), "{row._1}: {slice(rd, 0, 200)}")
+    }
 }
+
+// units clang 22.1.8 refuses as CLANG_UNIT_ROWS do, read through the preprocessor: a `;` missing after a macro
+// expansion, at the end of the expansion or of its call, or inside one where it made the next token too (S29-s)
+let private CLANG_SOURCE_ROWS = fixed_array(
+    ("#define E 1\nint x = E int y;\n", "S29-s35 2:10: expected ';' after top level declarator", "error: main.c:2:10: expected ';' after top level declarator"),
+    ("#define D int x\nD int y;\n", "S29-s36 2:2: expected ';' after top level declarator", "error: main.c:2:2: expected ';' after top level declarator"),
+    ("#define D int x int y\nD;\n", "S29-s37 2:1: expected ';' after top level declarator", "error: main.c:2:1: expected ';' after top level declarator"),
+    ("#define E(x) x\nvoid f(int a) \{ a = E(1) a = 2; \}\n", "S29-s52 2:25: expected ';' after expression", "error: main.c:2:25: expected ';' after expression"),
+    ("#define R return 1\nint f(void) \{ R \}\n", "S29-s53 2:16: expected ';' after return statement", "error: main.c:2:16: expected ';' after return statement"),
+    ("#define SL int x\nSL\nint y;\n", "S29-s77 2:3: expected ';' after top level declarator", "error: main.c:2:3: expected ';' after top level declarator"))
 
 // the unit `text` read through the preprocessor as `main.c`
 def private source_unit(text : string; lr : bool) : string {
@@ -1180,10 +1295,10 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
 // digest per input set
 let private READING_DIGESTS <- {
-    "text" => 0x5eafe21da688dbf7ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
-    "definition" => 0xd03fe350611bebc6ul, "file" => 0x3c726b4def2c2258ul, "fixtures" => 0xed92d1a36882197ul,
-    "program" => 0x97678e468ad26a29ul, "prefix" => 0x2411d930d64bd114ul, "seam" => 0xe40dec3f3aceab5eul,
-    "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0x25f3f3fb0d69f0c2ul, "type names" => 0x84103fd7fcb7144ful
+    "text" => 0xd0ecdb425f0f62e8ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
+    "definition" => 0xf4125b89418c3948ul, "file" => 0x18cd4d516430c478ul, "fixtures" => 0xed92d1a36882197ul,
+    "program" => 0x97678e468ad26a29ul, "prefix" => 0xc4c296881e22e71dul, "seam" => 0x39b28320143f1dbbul,
+    "statements" => 0xf0e7e8b2dc0f2bf0ul, "expressions" => 0xa896199da0d22b55ul, "type names" => 0x84103fd7fcb7144ful
 }
 
 [test(description = "what the LR grammar reads - the tree, typedef-name table and side tables, or the error's text and place and the side tables - over every unit input of this file (text, built, source, definition, file-scope, fixture and whole-program rows), the prefix and seam rows each read with its prefix re-read, and statements, expressions and type names read by their own entries, whole and cut, folds into the pinned digest of each input set")]
