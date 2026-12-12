@@ -50,13 +50,14 @@ valid unit, and a poisoned name in it unreported.
 the allocation tests of `tests/test_c_tokens.das` and `tests/test_c_parse_expr.das` are never
 loosened.**
 
-**A diff that makes `c_tokens.das`, `c_parser.das` or `c_lr.das` reject an input ends it with one
-error, `file:line:col: ...`. Where clang rejects the input too, the error stands at the line and
-column of clang's first error, and its text is clang's own or `expected <what>`, with `, got
-<token>` when a token stands there; a construct clang takes and the parser does not is
-`<construct> is not parsed` at the construct's token. The parser never builds a tree past the
-error, guesses, or panics. Each new error message has a test with its exact text and place, and
-where clang rejects the input, a test row that holds clang's text and place beside it.**
+**A diff that makes `c_tokens.das`, `c_parser.das`, `c_grammar.das` or `c_lr.das` reject an input
+ends it with one error, `file:line:col: ...`. Where clang rejects the input too, the error stands
+at the line and column of clang's first error, and its text is clang's own or `expected <what>`,
+with `, got <token>` (`, got end of input` at the end); a construct clang takes and the parser
+does not is `<construct> is not parsed` at the construct's token. The parser never builds a tree
+past the error, guesses, or panics. Each new error message has a test with its exact text and
+place, and where clang rejects the input, a row of clang's text and place in the clang lists of
+`tests/test_c_lr_unit.das` or `tests/test_c_lr_decl.das`.**
 
 **A diff that adds a loop to `c_parser.das` makes each turn consume a token or end at the first
 error; one that adds a recursion a run of tokens can repeat makes it open a nesting level
