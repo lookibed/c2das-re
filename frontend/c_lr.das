@@ -3069,7 +3069,7 @@ def private identifier_words(lx : CLrLexer; r : BisonRefusal; names : table<stri
     let what = (before == int(CTok.GOTO) ? "a label name" : before == int(CTok.LBRACKET) ? "an asm operand name"
         : has_value(kernel_at(r.read_states, 0), "idlist ::= idlist COMMA . IDENTIFIER") ? "a parameter name" : labels ? "identifier" : declarator ? "a declarator" : "a member name")
     let clang = (before == int(CTok.PERIOD) && top_nest(lx) == CLrNest.INIT ? "expected a field designator, such as '.field = 4'"
-        : before == int(CTok.LPAREN) ? "expected ')'" : declarator ? "expected identifier or '('" : "expected identifier")
+        : declarator ? "expected identifier or '('" : before == int(CTok.LPAREN) ? "expected ')'" : "expected identifier")
     return (what = what, clang = clang)
 }
 

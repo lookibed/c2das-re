@@ -1708,7 +1708,7 @@ def test_lr_old_style_prefix_rows(t : T?) {
 // cursors stand at the end, and a token refused after a parameter declarator whose suffix holds a type name, which
 // leaves the parameter's own specifiers deciding its implicit int, a `(` or `[` a declaration's initializer leaves to a
 // missing `;`, and a postfix operator after `sizeof`, `_Alignof` or `__alignof__` of a parenthesised type name - first on
-// its line, after a splice or a comment spanning lines too
+// its line, after a splice or a comment spanning lines too -, and a bad byte right after a named declarator's group `(`
 let private CLANG_READING_ROWS = fixed_array(
     ("int x = \\\n", "RF31-L2-a clang 1:10: expected expression", "1:10: expected expression"),
     ("int x = 1 + \\\n", "RF31-L2-b clang 1:14: expected expression", "1:14: expected expression"),
@@ -1818,7 +1818,14 @@ let private CLANG_READING_ROWS = fixed_array(
     ("void f(void) \{ return sizeof(int)[0]; \}\n", "RF32-q24 clang 1:34: expression cannot be followed by a postfix '[' operator; add parentheses", "1:34: expression cannot be followed by a postfix '[' operator; add parentheses"),
     ("int x = __alignof(int).x;\n", "RF32-q25 clang 1:23: expression cannot be followed by a postfix '.' operator; add parentheses", "1:23: expression cannot be followed by a postfix '.' operator; add parentheses"),
     ("int x = sizeof(int) /**/ [1];\n", "RF32-q26 clang 1:26: expression cannot be followed by a postfix '[' operator; add parentheses", "1:26: expression cannot be followed by a postfix '[' operator; add parentheses"),
-    ("int x = sizeof(int)/*\n*/[1];\n", "RF32-q27 clang 2:3: expression cannot be followed by a postfix '[' operator; add parentheses", "2:3: expression cannot be followed by a postfix '[' operator; add parentheses"))
+    ("int x = sizeof(int)/*\n*/[1];\n", "RF32-q27 clang 2:3: expression cannot be followed by a postfix '[' operator; add parentheses", "2:3: expression cannot be followed by a postfix '[' operator; add parentheses"),
+    ("int (@);\n", "RF32-g01 clang 1:6: expected identifier or '('", "1:6: expected identifier or '('"),
+    ("int (*(@));\n", "RF32-g02 clang 1:8: expected identifier or '('", "1:8: expected identifier or '('"),
+    ("int ((@));\n", "RF32-g03 clang 1:7: expected identifier or '('", "1:7: expected identifier or '('"),
+    ("int ( @\n", "RF32-g04 clang 1:7: expected identifier or '('", "1:7: expected identifier or '('"),
+    ("void f(void) \{ int (@); \}\n", "RF32-g05 clang 1:21: expected identifier or '('", "1:21: expected identifier or '('"),
+    ("typedef int (@);\n", "RF32-g06 clang 1:14: expected identifier or '('", "1:14: expected identifier or '('"),
+    ("int a, (@);\n", "RF32-g07 clang 1:9: expected identifier or '('", "1:9: expected identifier or '('"))
 
 // a header `h.h` the unit includes, read through the preprocessor: a missing token after a token of the header a line
 // splice runs through - its place past the splice, read from the closed header's splice table
@@ -1826,7 +1833,7 @@ let private CLANG_HEADER_ROWS = fixed_array(
     ("#include \"h.h\"\nint z;\n", "int x = 1\\\n2 int y;\n", "RF31-L1-h1 clang ./h.h:2:2: expected ';' after top level declarator", "./h.h:2:2: expected ';' after top level declarator"),
     ("#include \"h.h\"\n", "int ab\\\nc int y;\n", "RF31-L1-h2 clang ./h.h:2:2: expected ';' after top level declarator", "./h.h:2:2: expected ';' after top level declarator"))
 
-[test(description = "units with clang's error in the row read whole with their prefix re-read - a file-scope asm with no `(`, a missing token after a token a line splice runs through, in the unit and in a header it includes, the end of input after a file's last line splice or `\r\n`, a run of string literals in an expression before a token its place does not take, a redefinition another declaration follows, a token refused after a parameter declarator whose suffix holds a type name, a `(` or `[` after a declaration's initializer, a postfix operator after `sizeof` of a type name: both parsers' readings equal and the RD error stands at clang's place")]
+[test(description = "units with clang's error in the row read whole with their prefix re-read - a file-scope asm with no `(`, a missing token after a token a line splice runs through, in the unit and in a header it includes, the end of input after a file's last line splice or `\r\n`, a run of string literals in an expression before a token its place does not take, a redefinition another declaration follows, a token refused after a parameter declarator whose suffix holds a type name, a `(` or `[` after a declaration's initializer, a postfix operator after `sizeof` of a type name, a bad byte after a named declarator's group `(`: both parsers' readings equal and the RD error stands at clang's place")]
 def test_lr_clang_reading_rows(t : T?) {
     for (row in CLANG_READING_ROWS) {
         let rd = reading_of(row._0, false)
