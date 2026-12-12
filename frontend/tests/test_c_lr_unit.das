@@ -323,7 +323,7 @@ def private text_unit(text : string; lr : bool) : string {
 // stands (S29-s), a token after a file-scope function declarator where clang wants the body (S29-f), a `case` or `default`
 // label's missing `:` (S29-l), a missing `)` (S29-p), `]` (S29-b) or builtin's `,` (S29-k), a missing expression (S29-e, S29-x), the tokens after a tag's body (S29-g, S29-h), an error at the end of
 // input past trailing blanks, comments, empty lines and splices (S29-z), an old-style definition's undeclared
-// parameter, the last first, before its declarator's redefinition (S29-r), a missing `(` (S29-q) and a storage class or function specifier after a type name's
+// parameter, the last first, before its declarator's redefinition (S29-r), a missing `(` (S29-q) or `do`'s `while` (S29-v) and a storage class or function specifier after a type name's
 // specifiers (S29-n); the third
 // field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:`, `)`, `]`, builtin's `,` or expression in clang's text
 // at clang's place, other missing tokens in the repo's `expected <what>, got <token>` convention
@@ -731,7 +731,14 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int x __attribute__ ((unused)) __attribute__ y;\n", "S29-q22 1:45: expected '(' after 'attribute'", "error: t.c:1:45: expected '(' after 'attribute'"),
     ("void f(int a) \{ if @ ; \}\n", "S29-q24 1:20: expected '(' after 'if'", "error: t.c:1:20: expected '(' after 'if'"),
     ("typeof(int) y; __typeof__ int z;\n", "S29-q25 1:27: expected '(' after '__typeof__'", "error: t.c:1:27: expected '(' after '__typeof__'"),
-    ("int x = __builtin_va_arg;\n", "S29-q26 1:25: expected '(' after '__builtin_va_arg'", "error: t.c:1:25: expected '(' after '__builtin_va_arg'"))
+    ("int x = __builtin_va_arg;\n", "S29-q26 1:25: expected '(' after '__builtin_va_arg'", "error: t.c:1:25: expected '(' after '__builtin_va_arg'"),
+    ("void f(void) \{ do ; (0); \}\n", "S29-v01 1:21: expected 'while' in do/while loop", "error: t.c:1:21: expected 'while' in do/while loop"),
+    ("void f(int x) \{ do ; x = 1; \}\n", "S29-v02 1:22: expected 'while' in do/while loop", "error: t.c:1:22: expected 'while' in do/while loop"),
+    ("void f(void) \{ do ; \}\n", "S29-v03 1:21: expected 'while' in do/while loop", "error: t.c:1:21: expected 'while' in do/while loop"),
+    ("void f(void) \{ do \{\} 1; \}\n", "S29-v04 1:22: expected 'while' in do/while loop", "error: t.c:1:22: expected 'while' in do/while loop"),
+    ("void f(void) \{ do ;\n", "S29-v05 1:20: expected 'while' in do/while loop", "error: t.c:1:20: expected 'while' in do/while loop"),
+    ("void f(void) \{ do do ; while (0); (1); \}\n", "S29-v06 1:35: expected 'while' in do/while loop", "error: t.c:1:35: expected 'while' in do/while loop"),
+    ("void f(void) \{ do ; @ \}\n", "S29-v07 1:21: expected 'while' in do/while loop", "error: t.c:1:21: expected 'while' in do/while loop"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {

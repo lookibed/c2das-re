@@ -221,7 +221,7 @@ def test_malformed(t : T?) {
         ("if (x) int y;", "t.c:1:8: expected expression"),
         ("while (x) ", "t.c:1:11: expected expression"),
         ("switch x;", "t.c:1:8: expected '(' after 'switch'"),
-        ("do x; (x);", "t.c:1:7: expected 'while', got '('"),
+        ("do x; (x);", "t.c:1:7: expected 'while' in do/while loop"),
         ("do x; while (x)", "t.c:1:16: expected ';' after do/while statement"),
         ("for (;;", "t.c:1:8: expected expression"),
         ("for (int i = 0 i;;) ;", "t.c:1:16: expected ';' in 'for' statement specifier"),
