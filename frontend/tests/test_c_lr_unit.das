@@ -764,7 +764,126 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int a[2] = \{ 1, 2 \};\nint b[2] = \{ 1 2;\n", "S29-y17 2:16: expected '\}'", "error: t.c:2:16: expected '\}'"),
     ("enum E \{ A __attribute__((unused)) B \};\n", "S29-y18 1:35: missing ',' between enumerators", "error: t.c:1:35: missing ',' between enumerators"),
     ("enum E \{ A 1 \};\n", "S29-y19 1:12: expected '= constant-expression' or end of enumerator definition", "error: t.c:1:12: expected '= constant-expression' or end of enumerator definition"),
-    ("int a[2] = \{ [0] = 1 2 \};\n", "S29-y20 1:22: expected '\}'", "error: t.c:1:22: expected '\}'"))
+    ("int a[2] = \{ [0] = 1 2 \};\n", "S29-y20 1:22: expected '\}'", "error: t.c:1:22: expected '\}'"),
+    ("void f(int T) \{ typedef int T; \}\n", "S30-b1 1:29: redefinition of 'T' as different kind of symbol", "error: t.c:1:29: redefinition of 'T' as different kind of symbol"),
+    ("void f(enum \{ A \} x) \{ typedef int A; \}\n", "S30-b2 1:36: redefinition of 'A' as different kind of symbol", "error: t.c:1:36: redefinition of 'A' as different kind of symbol"),
+    ("void f(a) int a; \{ typedef int a; \}\n", "S30-b3 1:32: redefinition of 'a' as different kind of symbol", "error: t.c:1:32: redefinition of 'a' as different kind of symbol"),
+    ("void f(int A) \{ enum \{ A \}; \}\n", "S30-b4 1:24: redefinition of 'A'", "error: t.c:1:24: redefinition of 'A'"),
+    ("void f(enum \{ A \} x) \{ int A; \}\n", "S30-b5 1:28: redefinition of 'A' as different kind of symbol", "error: t.c:1:28: redefinition of 'A' as different kind of symbol"),
+    ("void f(enum \{ A \} x) \{ enum \{ A \}; \}\n", "S30-b6 1:31: redefinition of enumerator 'A'", "error: t.c:1:31: redefinition of enumerator 'A'"),
+    ("void f(a) int a; \{ enum \{ a \}; \}\n", "S30-b7 1:27: redefinition of 'a'", "error: t.c:1:27: redefinition of 'a'"),
+    ("void f(int T) \{ \{ typedef int T; \} \}\n", "S30-b8 accepted", ""),
+    ("void f(int T) \{ (void)(\{ typedef int T; 0; \}); \}\n", "S30-b9 accepted", ""),
+    ("void f(int i) \{ for (int i = 0; i < 1; i++) ; \}\n", "S30-b10 accepted", ""),
+    ("void f(int T) \{ for (typedef int T;;) break; \}\n", "S30-b11 accepted", ""),
+    ("void f(int L) \{ goto L; L: ; \}\n", "S30-b12 accepted", ""),
+    ("void f(int x) \{ typedef int f; \}\n", "S30-b13 accepted", ""),
+    ("void f(int T) \{ \} typedef int T;\n", "S30-b14 accepted", ""),
+    ("void f(int T) \{ void g(int T); \}\n", "S30-b15 accepted", ""),
+    ("typedef int T; void f(T x) \{ int T; \}\n", "S30-b16 accepted", ""),
+    ("void f(enum \{ A \} x) \{ int y = A; \}\n", "S30-b17 accepted", ""),
+    ("struct S \{ const : 3; int y; \};\n", "S30-m1 1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ int x; const : 3, y : 2; \};\n", "S30-m2 1:25: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:25: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ volatile : 1; \};\n", "S30-m3 1:21: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:21: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ const __attribute__((packed)) : 3; \};\n", "S30-m4 1:42: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:42: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ const : 3 __attribute__((aligned(4))); \};\n", "S30-m5 1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ const x : 3, : 2; \};\n", "S30-m6 1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ __extension__ const : 3; \};\n", "S30-m7 1:32: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:32: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ const : 3 \};\n", "S30-m8 1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ _Atomic : 3; \};\n", "S30-m9 1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("void f(void) \{ struct S \{ const : 3; \} s; \}\n", "S30-m10 1:33: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:33: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("struct S \{ int : 3; int y; \};\n", "S30-m11 accepted", ""),
+    ("void f(void) \{\n  struct S \{ int a[(\{ int *@; 1; \})]; \};\n\}\n", "S30-d1 2:28: expected identifier or '('", "error: t.c:2:28: expected identifier or '('"),
+    ("void f(void) \{ struct S \{ int a[(\{ int *@; 1; \})]; \}; \}\n", "S30-d2 1:41: expected identifier or '('", "error: t.c:1:41: expected identifier or '('"),
+    ("struct S \{ int *@; \};\n", "S30-d3 1:17: expected member name or ';' after declaration specifiers", "error: t.c:1:17: expected member name or ';' after declaration specifiers"),
+    ("struct S \{ struct T \{ int *@; \} t; \};\n", "S30-d4 1:28: expected member name or ';' after declaration specifiers", "error: t.c:1:28: expected member name or ';' after declaration specifiers"),
+    ("void f(void) \{ struct S \{ int a[(\{ int x, *@; 1; \})]; \}; \}\n", "S30-d5 1:44: expected identifier or '('", "error: t.c:1:44: expected identifier or '('"),
+    ("void f(void) \{ struct S \{ int a[(\{ struct U \{ int *@; \} u; 1; \})]; \}; \}\n", "S30-d6 1:52: expected member name or ';' after declaration specifiers", "error: t.c:1:52: expected member name or ';' after declaration specifiers"),
+    ("struct S \{ int (*@); \};\n", "S30-d7 1:18: expected member name or ';' after declaration specifiers", "error: t.c:1:18: expected member name or ';' after declaration specifiers"),
+    ("void f(void) \{ int a[(\{ int *@; 1; \})]; \}\n", "S30-d8 1:30: expected identifier or '('", "error: t.c:1:30: expected identifier or '('"),
+    ("struct S \{ int x, *@; \};\n", "S30-d9 1:20: expected member name or ';' after declaration specifiers", "error: t.c:1:20: expected member name or ';' after declaration specifiers"),
+    ("void f(void) \{ struct S \{ int a[(\{ int (*@); 1; \})]; \}; \}\n", "S30-d10 1:42: expected identifier or '('", "error: t.c:1:42: expected identifier or '('"),
+    ("void f(void) \{ struct S \{ int a[(\{ typedef int *@; 1; \})]; \}; \}\n", "S30-d11 1:49: expected identifier or '('", "error: t.c:1:49: expected identifier or '('"),
+    ("typedef int f;\nint f(int a[*]) \{ return 0; \}\n", "S30-o1 2:5: redefinition of 'f' as different kind of symbol", "error: t.c:2:5: redefinition of 'f' as different kind of symbol"),
+    ("typedef int f; int f(int a[*]) \{ return 0; \}\n", "S30-o2 1:20: redefinition of 'f' as different kind of symbol", "error: t.c:1:20: redefinition of 'f' as different kind of symbol"),
+    ("typedef int f; int f(int a[*], int b) \{ return 0; \}\n", "S30-o3 1:20: redefinition of 'f' as different kind of symbol", "error: t.c:1:20: redefinition of 'f' as different kind of symbol"),
+    ("typedef int f; int f(int (*g)(int a[*])) \{ return 0; \}\n", "S30-o4 1:20: redefinition of 'f' as different kind of symbol", "error: t.c:1:20: redefinition of 'f' as different kind of symbol"),
+    ("typedef int f; int f(a) int a; \{ return a; \}\n", "S30-o5 1:20: redefinition of 'f' as different kind of symbol", "error: t.c:1:20: redefinition of 'f' as different kind of symbol"),
+    ("enum \{ f \}; int f(void) \{ return 0; \}\n", "S30-o6 1:17: redefinition of 'f' as different kind of symbol", "error: t.c:1:17: redefinition of 'f' as different kind of symbol"),
+    ("enum \{ f \}; int f(a) int a; \{ return a; \}\n", "S30-o7 1:17: redefinition of 'f' as different kind of symbol", "error: t.c:1:17: redefinition of 'f' as different kind of symbol"),
+    ("typedef int f; int f(a) int b; \{ return 0; \}\n", "S30-o8 1:29: parameter named 'b' is missing", "error: t.c:1:29: expected a name of the identifier list, got 'b'"),
+    ("typedef int f; int f(a) int a; @\n", "S30-o9 1:32: expected function body after function declarator", "error: t.c:1:32: expected function body after function declarator"),
+    ("typedef int f; int f(a) int a; __extension__ \{ return a; \}\n", "S30-o10 1:32: expected function body after function declarator", "error: t.c:1:32: expected function body after function declarator"),
+    ("typedef int f; int f(a) int a[*]; \{ return 0; \}\n", "S30-o11 1:30: star modifier used outside of function prototype", "error: t.c:1:30: star modifier used outside of function prototype"),
+    ("typedef int f; int f(a) int a, a; \{ return 0; \}\n", "S30-o12 1:32: redefinition of parameter 'a'", "error: t.c:1:32: expected a parameter declared once, got 'a'"),
+    ("typedef int f; int f(a) int a; int a; \{ return 0; \}\n", "S30-o13 1:36: redefinition of parameter 'a'", "error: t.c:1:36: expected a parameter declared once, got 'a'"),
+    ("int x; void f(void)\{ __attribute__((unused)) x = 1; \}\n", "S30-a1 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("void f(void)\{ int x; __attribute__((unused)) x y; \}\n", "S30-a2 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((unused)) x; \}\n", "S30-a3 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((unused)) x[2]; \}\n", "S30-a4 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((unused)) x, y; \}\n", "S30-a5 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("void f(void)\{ enum \{ E \}; __attribute__((unused)) E = 1; \}\n", "S30-a6 1:51: expected identifier or '('", "error: t.c:1:51: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((unused)) x(1); \}\n", "S30-a7 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((unused)) x @; \}\n", "S30-a8 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("int x; void f(int x)\{ __attribute__((unused)) x = 1; \}\n", "S30-a9 1:47: expected identifier or '('", "error: t.c:1:47: expected identifier or '('"),
+    ("int x; void f(void)\{ (void)(\{ __attribute__((unused)) x = 1; 0; \}); \}\n", "S30-a10 1:55: expected identifier or '('", "error: t.c:1:55: expected identifier or '('"),
+    ("int x; void f(int a)\{ switch (a) \{ case 1: __attribute__((unused)) x = 1; \} \}\n", "S30-a11 1:68: expected identifier or '('", "error: t.c:1:68: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((unused)) __attribute__((cold)) x = 1; \}\n", "S30-a12 1:68: expected identifier or '('", "error: t.c:1:68: expected identifier or '('"),
+    ("int x(void); void f(void)\{ __attribute__((unused)) x(); \}\n", "S30-a13 1:52: expected identifier or '('", "error: t.c:1:52: expected identifier or '('"),
+    ("int x; void f(void)\{ \{ __attribute__((unused)) x = 1; \} \}\n", "S30-a14 1:48: expected identifier or '('", "error: t.c:1:48: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((unused)) x; int y; \}\n", "S30-a15 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
+    ("int x; void f(void)\{ __attribute__((x)) x++; \}\n", "S30-a16 1:41: expected identifier or '('", "error: t.c:1:41: expected identifier or '('"),
+    ("void f(void)\{ __attribute__((unused)) x++; \}\n", "S30-a17 1:39: unknown type name 'x'", "error: t.c:1:39: unknown type name 'x'"),
+    ("void f(void)\{ __attribute__((unused)) x = 1; \}\n", "S30-a18 1:39: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:39: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int x; void f(void)\{ __extension__ __attribute__((unused)) x = 1; \}\n", "S30-a19 1:60: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:60: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int x; void f(void)\{ for (__attribute__((unused)) x = 1;;) break; \}\n", "S30-a20 1:51: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:51: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int x; void f(void)\{ L: __attribute__((unused)) x = 1; \}\n", "S30-a21 accepted", ""),
+    ("int x; void f(void)\{ __attribute__((unused)) const x = 1; \}\n", "S30-a22 1:52: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:52: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int x; __attribute__((unused)) x y;\n", "S30-a23 1:32: unknown type name 'x'", "error: t.c:1:32: unknown type name 'x'"),
+    ("int x; void g(__attribute__((unused)) x y);\n", "S30-a24 1:39: unknown type name 'x'", "error: t.c:1:39: unknown type name 'x'"),
+    ("int x; struct S \{ __attribute__((packed)) x y; \};\n", "S30-a25 1:43: unknown type name 'x'", "error: t.c:1:43: unknown type name 'x'"),
+    ("typedef int T; void f(void)\{ int T; \} int T;\n", "S30-r1 1:43: redefinition of 'T' as different kind of symbol", "error: t.c:1:43: redefinition of 'T' as different kind of symbol"),
+    ("enum \{ A \}; void f(void)\{ int A; \} int A;\n", "S30-r2 1:40: redefinition of 'A' as different kind of symbol", "error: t.c:1:40: redefinition of 'A' as different kind of symbol"),
+    ("enum \{ A \}; void f(int A); int A;\n", "S30-r3 1:32: redefinition of 'A' as different kind of symbol", "error: t.c:1:32: redefinition of 'A' as different kind of symbol"),
+    ("enum \{ A, A \};\n", "S30-r4 1:11: redefinition of enumerator 'A'", "error: t.c:1:11: redefinition of enumerator 'A'"),
+    ("int A; enum \{ A \};\n", "S30-r5 1:15: redefinition of 'A'", "error: t.c:1:15: redefinition of 'A'"),
+    ("_Atomic(int) x; _Atomic(_Atomic(int) *) y;\n", "S30-r6 accepted", ""),
+    ("void f(static const @);\n", "S30-r7 1:8: invalid storage class specifier in function declarator", "error: t.c:1:8: expected 'register' as a parameter's storage class, got 'static'"),
+    ("void f(const @);\n", "S30-r8 1:14: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:14: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("void f(void)\{ const @; \}\n", "S30-r9 1:21: expected identifier or '('", "error: t.c:1:21: expected identifier or '('"),
+    ("void f(const (void));\n", "S30-r10 1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("void f(const [3]);\n", "S30-r11 1:14: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:14: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("void f(const x y);\n", "S30-r12 1:14: unknown type name 'x'", "error: t.c:1:14: unknown type name 'x'"),
+    ("void f(const *);\n", "S30-r13 1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("void f(__attribute__((unused)) @);\n", "S30-r14 1:8: expected parameter declarator", "error: t.c:1:8: expected parameter declarator"),
+    ("int f(a) _Noreturn int a; \{ return a; \}\n", "S30-r15 1:10: '_Noreturn' keyword must precede function declarator", "error: t.c:1:10: expected 'register' as a parameter's storage class, got '_Noreturn'"),
+    ("int f(a) static extern int a; \{ return a; \}\n", "S30-r16 1:17: cannot combine with previous 'static' declaration specifier", "error: t.c:1:17: expected a storage class that combines with those before it, got 'extern'"),
+    ("void f(static int x);\n", "S30-r17 1:8: invalid storage class specifier in function declarator", "error: t.c:1:8: expected 'register' as a parameter's storage class, got 'static'"),
+    ("void f(int a, static @);\n", "S30-r18 1:15: invalid storage class specifier in function declarator", "error: t.c:1:15: expected 'register' as a parameter's storage class, got 'static'"),
+    ("typedef int T; void f(void)\{ typedef int U; \{ typedef long T; \} T x; \}\n", "S30-r19 accepted", ""),
+    ("void f(void)\{ enum \{ A \}; \{ int A; \} enum \{ B = A \}; \}\n", "S30-r20 accepted", ""),
+    ("typedef int T; int T(a) T a; \{ return a; \}\n", "S30-r21 1:20: redefinition of 'T' as different kind of symbol", "error: t.c:1:20: redefinition of 'T' as different kind of symbol"),
+    ("typedef int T; int T(a) int a; \{ return a; \}\n", "S30-r22 1:20: redefinition of 'T' as different kind of symbol", "error: t.c:1:20: redefinition of 'T' as different kind of symbol"),
+    ("enum \{ T \}; int T(a) int a; \{ return a; \}\n", "S30-r23 1:17: redefinition of 'T' as different kind of symbol", "error: t.c:1:17: redefinition of 'T' as different kind of symbol"),
+    ("struct T \{ int x; \}; int T(a) struct T a; \{ return a.x; \}\n", "S30-r24 accepted", ""),
+    ("typedef int T; int T(T) int T; \{ return 0; \}\n", "S30-r25 1:20: redefinition of 'T' as different kind of symbol", "error: t.c:1:20: redefinition of 'T' as different kind of symbol"),
+    ("enum \{ A, ) \};\n", "S30-e1 1:11: expected identifier", "error: t.c:1:11: expected an enumerator, got ')'"),
+    ("void w(foo y);\n", "S30-i1 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo);\n", "S30-i2 1:8: a parameter list without types is only allowed in a function definition", "error: t.c:1:8: a parameter list without types is only allowed in a function definition"),
+    ("void w(a, foo y);\n", "S30-i3 1:15: expected ')'", "error: t.c:1:15: expected ')'"),
+    ("void w(foo *y);\n", "S30-i4 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo y) \{\}\n", "S30-i5 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("int f(a, foo y) int a; \{ return a; \}\n", "S30-i6 1:14: expected ')'", "error: t.c:1:14: expected ')'"),
+    ("void w(foo const y);\n", "S30-i7 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo y, int z);\n", "S30-i8 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo y[2]);\n", "S30-i9 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo (y));\n", "S30-i10 1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo, bar y);\n", "S30-i11 1:17: expected ')'", "error: t.c:1:17: expected ')'"),
+    ("void g(void) \{ void w(foo y); \}\n", "S30-i12 1:23: unknown type name 'foo'", "error: t.c:1:23: expected a parameter declaration, got 'foo'"),
+    ("void w(foo @);\n", "S30-i13 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo y\n", "S30-i14 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo\n", "S30-i15 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("int f(a\n", "S30-i16 1:7: unknown type name 'a'", "error: t.c:1:7: expected a parameter declaration, got 'a'"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -773,7 +892,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)`, `]`, builtin's `,` or expression, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, a block item of attributes alone before an ordinary name and its look-alikes elsewhere, a parameter list whose first name no `,` or `)` follows (an unknown type name, not an identifier list), names redeclared after an inner scope closed, enumerator redefinitions, `_Atomic(` types, parameters' refused words, untyped parameters and block items, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)`, `]`, builtin's `,` or expression, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
@@ -1215,6 +1334,81 @@ def test_lr_unit_prefix_equals_rd(t : T?) {
     to_log(LOG_INFO, "PREFIX-COUNT {length(rows) - differ}/{length(rows)} equal\n")
 }
 
+// units with a `;` right before a closer, clang's place in the label and its text where the repo's convention
+// stands for it: the closers clang's balanced-delimiter recovery reads as `unexpected ';' before` and those it does not
+let private SEMI_CLOSER_ROWS = fixed_array(
+    ("void f(void) \{ __asm__(\"\" ;); \}", "S30-s1 clang 1:27: expected ')'", "1:27: expected ')'"),
+    ("void f(int x) \{ __asm__(\"\" : : \"r\"(x) ;); \}", "S30-s2 clang 1:39: expected ')'", "1:39: expected ')'"),
+    ("void f(void) \{ __asm__ volatile (\"\" : : : \"memory\" ;); \}", "S30-s3 clang 1:52: expected ')'", "1:52: expected ')'"),
+    ("void f(int n, ...) \{ __builtin_va_list ap; int x = __builtin_va_arg(ap, int;); \}", "S30-s4 clang 1:76: expected ')'", "1:76: expected ')'"),
+    ("void f(int x) \{ __asm__(\"\" : \"=r\"(x;)); \}", "S30-s5 clang 1:36: unexpected ';' before ')'", "1:36: unexpected ';' before ')'"),
+    ("int x = __builtin_types_compatible_p(int, int;);", "S30-s6 clang 1:46: unexpected ';' before ')'", "1:46: unexpected ';' before ')'"),
+    ("void f(void) \{ int a[2] = \{1;\}; \}", "S30-s7 clang 1:29: unexpected ';' before '\}'", "1:29: unexpected ';' before '\}'"),
+    ("int a[2] = \{1;\};", "S30-s8 clang 1:14: unexpected ';' before '\}'", "1:14: unexpected ';' before '\}'"),
+    ("struct P \{ int a; \} p = \{ .a = 1; \};", "S30-s9 clang 1:33: unexpected ';' before '\}'", "1:33: unexpected ';' before '\}'"),
+    ("int *p = (int[])\{1;\};", "S30-s10 clang 1:19: unexpected ';' before '\}'", "1:19: unexpected ';' before '\}'"),
+    ("int a[2][2] = \{\{1;\}\};", "S30-s11 clang 1:18: unexpected ';' before '\}'", "1:18: unexpected ';' before '\}'"),
+    ("int a[2] = \{1, 2;\};", "S30-s12 clang 1:17: unexpected ';' before '\}'", "1:17: unexpected ';' before '\}'"),
+    ("enum \{ A; \};", "S30-s13 clang 1:9: expected '= constant-expression' or end of enumerator definition", "1:9: expected '= constant-expression' or end of enumerator definition"),
+    ("__asm__(\"\" ;);", "S30-s14 clang 1:12: unexpected ';' before ')'", "1:12: unexpected ';' before ')'"),
+    ("int x; __asm__(\"\" ;); int y;", "S30-s15 clang 1:19: unexpected ';' before ')'", "1:19: unexpected ';' before ')'"))
+
+[test(description = "a `;` right before a closer: before a call's, subscript's, operand's, initializer list's or file-scope asm's closer it is clang's `unexpected ';' before`, before an asm statement's `)`, `__builtin_va_arg`'s `)` or an enum body's `}` it is the token the closer was expected at; both parsers read each unit and its prefix alike")]
+def test_lr_semi_closer_rows(t : T?) {
+    for (row in SEMI_CLOSER_ROWS) {
+        let rd = reading_of(row._0, false)
+        t |> equal(reading_of(row._0, true), rd, row._1)
+        t |> success(starts_with(rd, "error: t.c:{row._2}\n"), "{row._1}: {slice(rd, 0, 200)}")
+    }
+}
+
+// a parameter list or declarator around a statement expression whose block holds an error: the block's and its
+// statements' scopes close before the list's, which keeps its bindings, on the error's way out and in the prefix re-read;
+// and a parameter list's error in a function named like a typedef - no name bound past the error
+let private SCOPE_UNWIND_ROWS = fixed_array(
+    "void g(void) \{\n  void h(int a[(\{ int q; q + ; \})]);\n\}",
+    "void g(void) \{ void h(int a[(\{ int q; if (q) \{ int r; r + ; \} 0; \})]); \}",
+    "void g(void) \{ void h(int (*p)(int b[(\{ int q; q + ; \})]), int c); \}",
+    "void g(void) \{ void h(int a[(\{ int q; while (q) q + ; 0; \})], int T); \}",
+    "void g(void) \{ void h(int a[(\{ int q; for (int i = 0; i < q; i +) ; 0; \})]); \}",
+    "void g(void) \{ typedef int X[(\{ int X; 1 + ; \})]; \}",
+    "void g(void) \{ int a = (\{ int T; T + ; \}); \}",
+    "typedef int T; void g(void) \{ void h(int T, int a[(\{ T + ; \})]); \}",
+    "typedef int f; int f(a, a) int a; \{ return 0; \}", "typedef int f; int f(int a, int a) \{ return 0; \}")
+
+[test(description = "a statement expression's block holding an error inside a parameter list's array size or a declarator's: both parsers close the block's and its statements' scopes before the parameter list's - which keeps its bindings in prototype_bindings - on the error's way out and in the prefix re-read, the readings equal")]
+def test_lr_scope_unwind_rows(t : T?) {
+    for (text in SCOPE_UNWIND_ROWS) {
+        t |> equal(reading_of(text, true), reading_of(text, false), text)
+    }
+}
+
+// old-style definitions whose declaration list holds an error or ends at the end of input: both parsers read the
+// unit and its prefix re-read alike - a refused word pending, an array declarator the prefix's end closes, a typedef
+// name at a declaration's start - the RD error at clang's place (clang's text in the label)
+let private KR_PREFIX_ROWS = fixed_array(
+    ("int f(a, b) int b; _Noreturn int a[; \{\}", "S30-k1 clang 1:36: expected expression", "1:36: expected expression"),
+    ("int f(a, b) int b; _Noreturn int a; \{ return a; \}", "S30-k2 clang 1:20: '_Noreturn' can only appear on functions", "1:20: expected 'register' as a parameter's storage class, got '_Noreturn'"),
+    ("int f(a, b) int b; _Noreturn", "S30-k3 clang 1:29: expected identifier or '('", "1:29: expected a declarator, got end of input"),
+    ("int f(a, b) int b; int", "S30-k4 clang 1:23: expected identifier or '('", "1:23: expected a declarator, got end of input"),
+    ("int f(a, b) int b; const", "S30-k5 clang 1:25: expected identifier or '('", "1:25: expected a declarator, got end of input"),
+    ("int f(a, b) int b; int *", "S30-k6 clang 1:25: expected identifier or '('", "1:25: expected a declarator, got end of input"),
+    ("int f(a, b) int b; unsigned long", "S30-k9 clang 1:33: expected identifier or '('", "1:33: expected a declarator, got end of input"),
+    ("int f(a, b) int b; int *const", "S30-k10 clang 1:30: expected identifier or '('", "1:30: expected a declarator, got end of input"),
+    ("int f(a, b) int b; const int *", "S30-k11 clang 1:31: expected identifier or '('", "1:31: expected a declarator, got end of input"),
+    ("typedef int T; int f(a, b) int b; T", "S30-k12 clang 1:36: expected identifier or '('", "1:36: expected a declarator, got end of input"),
+    ("typedef int T; int f(a) T", "S30-k13 clang 1:26: expected identifier or '('", "1:26: expected a declarator, got end of input"),
+    ("typedef int T; int f(a, b) int b, T", "S30-k14 clang 1:35: parameter named 'T' is missing", "1:35: expected a name of the identifier list, got 'T'"))
+
+[test(description = "old-style definitions whose declaration list holds an error or ends at the end of input: both parsers' readings of each unit, its prefix re-read included, are equal, and the RD error stands at clang's place")]
+def test_lr_old_style_prefix_rows(t : T?) {
+    for (row in KR_PREFIX_ROWS) {
+        let rd = reading_of(row._0, false)
+        t |> equal(reading_of(row._0, true), rd, row._1)
+        t |> success(starts_with(rd, "error: t.c:{row._2}\n"), "{row._1}: {slice(rd, 0, 200)}")
+    }
+}
+
 // units the end of input cuts right after a seam token - `(`, `{`, `[`, `,`, `=`, `:`, `?`, a type keyword, a
 // typedef name, a label, `case`, `default`, an attribute, `typeof(`, `_Alignas(`, `;` - in a for statement
 // with a statement expression, a record and an enum, an old-style definition, an asm goto, pointer attributes
@@ -1556,8 +1750,8 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // what the LR grammar reads from the unit inputs - tree, table, side tables, error text and place - one
 // digest per input set
 let private READING_DIGESTS <- {
-    "text" => 0x66518ec799378e31ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
-    "definition" => 0xf4125b89418c3948ul, "file" => 0x22036d03eeb7d4b3ul, "fixtures" => 0xed92d1a36882197ul,
+    "text" => 0xf0c6f6a9922bd409ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
+    "definition" => 0xf79fd43ac23d4bdeul, "file" => 0x22036d03eeb7d4b3ul, "fixtures" => 0xed92d1a36882197ul,
     "program" => 0x97678e468ad26a29ul, "prefix" => 0x5ef8402b85f1acfaul, "seam" => 0x44a2f9be751171b7ul,
     "statements" => 0xaca8b300087d221eul, "expressions" => 0x55b51b5298997f77ul, "type names" => 0xc5be1c3dd1e704a8ul
 }

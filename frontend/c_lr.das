@@ -209,7 +209,6 @@ struct CLrBracket {
     at : int
     count : int
     specs : bool
-    either : bool
     attrs : bool
     ext : bool      //!< a block bracket that is a statement expression's body: its `}` restores the declaration state outside it
     scoped : bool   //!< a parameter list whose prototype scope the grammar's `popen` opened
@@ -221,7 +220,9 @@ struct CLrBracket {
     outer_index : int   //!< in a record body, the declaration's `decl_index` and `idlist_at` outside it, restored at its `}`
     outer_idlist : int
     passed : bool   //!< among a declaration's or parameter's specifiers, a pragma annotation passed by
+    // TEMPORARY - removed in stage 5 (the nest: semantic error state - the pending name moves out of the nest first)
     name : int = -1 //!< in a parameter list, the name token the grammar read for the parameter being read, until its action binds it
+    // TEMPORARY - removed in stage 5 (the nest: semantic error state - the refused word moves out of the nest first)
     word : int = -1 //!< in a parameter list, the parameter's refused specifier word clang names first (`c_parameter_word_with`), -1 for none
     for_init : bool //!< a declaration bracket reading a `for` statement's first clause
     fp : CFpOptions //!< a block bracket's floating-point options outside it, `fp_state` and `fp_eval` with them, restored at its `}`
@@ -300,7 +301,7 @@ struct CLrLexer {
     body_at : int       //!< the first token of the substatement begun last
     decl_floor : int    //!< the first token of the declaration being read
     // TEMPORARY - removed in stage 5 (the nest: the specifier list bridge, deleted with the spec_token / specs_end fold)
-    list_first : int    //!< 1 + the first token of the specifier list the grammar's list actions built last, 0 for none
+    list_first : int    //!< 1 + the first token of the specifier list the grammar's list actions built last, 0 for none - reset per entry
     // TEMPORARY - removed in stage 5 (the nest: the specifier list bridge, deleted with the spec_token / specs_end fold)
     list_sets : int     //!< that list's sets (`c_lr_spec_word`)
     pass_end : int      //!< the token after the pragma annotations passed at a statement's place last
@@ -308,8 +309,6 @@ struct CLrLexer {
     pass_label : bool   //!< those annotations followed a label
     fp_due : int        //!< a block's `{` whose first item is not scanned yet, -1 otherwise
     kr_f : int          //!< the function declarator of the old-style definition whose declaration list is being read, -1 otherwise
-    kr_clash : string   //!< the redefinition error an old-style definition's declarator raises once its parameters are typed, "" for none
-    kr_clash_d : int    //!< that declarator
     // TEMPORARY - removed in stage 5 (the nest: an old-style bracket's place before its declarator reduces)
     kr_at : int         //!< the first token of an old-style definition's declaration list, scanned before its declarator's reduction; -1 otherwise
     kr_word : int       //!< the refused specifier word of the old-style declaration being read that clang names first (`c_parameter_word_with`), -1 for none
@@ -776,15 +775,15 @@ def private rule_semi_words(lx : CLrLexer; rule : string) : string {
     return "after '_Static_assert'" if (starts_with(rule, "static_assert "))
     return "after expression" if (!starts_with(rule, "statement "))
     for (named in STATEMENT_SEMIS) {
-        return named._1 if (starts_with(rule, named._0))
+        return named._1 if (starts_with("{rule} ", named._0))
     }
     return "after expression"
 }
 
 // the first symbols of a statement rule whose `;` clang names, and its words
-let private STATEMENT_SEMIS = fixed_array(("statement ::= GOTO", "after goto statement"), ("statement ::= CONTINUE", "after continue statement"),
-                                          ("statement ::= BREAK", "after break statement"), ("statement ::= RETURN", "after return statement"),
-                                          ("statement ::= DO", "after do/while statement"), ("statement ::= asm_body", "after asm statement"))
+let private STATEMENT_SEMIS = fixed_array(("statement ::= GOTO ", "after goto statement"), ("statement ::= CONTINUE ", "after continue statement"),
+                                          ("statement ::= BREAK ", "after break statement"), ("statement ::= RETURN ", "after return statement"),
+                                          ("statement ::= DO ", "after do/while statement"), ("statement ::= asm_body ", "after asm statement"))
 
 //! the first token from `t` past the `#pragma pack` annotations there
 def c_lr_pack_end(cp : CParser; t : int) : int {
@@ -1166,6 +1165,7 @@ def private refused_word(k : int) : string {
 
 //! the terminal of a token of kind `k` that ends a list before any specifier or attribute: `__extension__`
 //! and `_Static_assert` in a declaration, `...` in a parameter list; -2 for none
+// TEMPORARY - removed in stage 5 (the nest: the bracket a list's lead token is read under)
 def private lead_token(var lx : CLrLexer; k : int) : int {
     let last = length(lx.nest) - 1
     return -2 if (lx.nest[last].passed)
@@ -1212,6 +1212,7 @@ def private spec_token(var lx : CLrLexer; t, k : int) : int {
 //! every specifier before it reduced: for a tag the bracket marked typed and set reading its tag specifier
 //! (`tag_token`); false past the RD parser's error at it when it does not combine with those before it.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
+// TEMPORARY - removed in stage 5 (the nest: the bracket's `typed`, `tag` and `tag_kw` marks)
 def c_lr_typed_spec(var lx : CLrLexer; t : int) : bool {
     let last = length(lx.nest) - 1
     let k = kind_at(lx, t)
@@ -1275,6 +1276,16 @@ def private missing_param_at(lx : CLrLexer; t : int) : bool {
     return top.kind == CLrNest.PARAMS && top.attrs && !top.specs && past_attributes(lx, c_lr_pack_end(lx.cp, top.at)) == t
 }
 
+// the declaration bracket `last`, whose specifiers are attributes alone, is a block item's that starts with them, and
+// identifier `t` is bound as an ordinary name: the RD parser's `attributed_name`
+[cold_path]
+def private attributed_name(lx : CLrLexer; last, t : int) : bool {
+    let b = lx.nest[last]
+    let sym = lx.cp.unit.toks[t].sym
+    return (b.kind == CLrNest.DECL && !b.file && !b.member && !b.old_style && !b.for_init && kind_at(lx, b.at) == int(CTok.ATTRIBUTE)
+        && sym >= 0 && sym < length(lx.cp.scopes.binding) && lx.cp.scopes.binding[sym] == CBinding.ORDINARY)
+}
+
 //! the specifiers of the top bracket ended at token `t` of kind `k`: -3 with its declarator part begun, or -1
 //! past the RD parser's error there - whether a type specifier stands before `t` is read only where an error
 //! depends on it
@@ -1284,6 +1295,9 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
         let lead = lead_token(lx, k)
         return lead if (lead != -2)
         return k == int(CTok.UNKNOWN) || k == int(CTok.EOF) ? k : k + UNKNOWN_KIND
+    } elif (!lx.nest[last].specs && k == int(CTok.IDENTIFIER) && decl && attributed_name(lx, last, t)) {
+        stop_at(lx, t, "expected identifier or '('", false)
+        return -1
     } elif (k == int(CTok.IDENTIFIER) && lx.nest[last].member && !continues_member(kind_at(lx, t + 1)) && !list_typed(lx, last, t)) {
         stop_at(lx, t, "unknown type name '{c_spelling(lx.cp.unit, t)}'", false)
         return -1
@@ -1310,10 +1324,11 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
 //! token is scanned: an old-style identifier list's bracket in a named declarator, else a parameter list's, with
 //! a prototype scope and one nesting level at the token after it unless it is `)`.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
-// TEMPORARY - removed in stage 5 (the nest: the PARAMS and IDLIST brackets)
+// TEMPORARY - removed in stage 5 (the nest: the PARAMS and IDLIST brackets; `idlist_at`, which `c_lr_kr_start`,
+// `old_style_due`, `c_lr_on_error` and `c_lr_error_token` read, moves out of the nest first)
 def c_lr_list_open(var lx : CLrLexer; t : int; either : bool) {
     let next = lx.cp.unit.toks[min(t + 1, lx.cp.last)]
-    if (!either && next.kind == int(CTok.IDENTIFIER) && !c_is_typedef(lx.cp, next.sym)) {
+    if (!either && next.kind == int(CTok.IDENTIFIER) && !c_is_typedef(lx.cp, next.sym) && names_list(kind_at(lx, t + 2), lx.cp.prefix)) {
         if (lx.idlist_at < 0) {
             lx.idlist_at = t + 1
         }
@@ -1340,11 +1355,12 @@ def c_lr_declarator_level(var lx : CLrLexer; t : int) : bool => enter_at(lx, t)
 //! group's or a parameter list's by the grammar's deciding action (`c_lr_group_mark`, `c_lr_params_scope`); when an
 //! attribute follows, the `(`'s level entered here (`attributed_level`), before the attribute is scanned; false with
 //! the refusal past the bound.
-// TEMPORARY - removed in stage 5 (the nest: the PAREN_DUE bracket)
+// TEMPORARY - removed in stage 5 (the nest: the PAREN_DUE bracket; the `(`'s nesting level it enters, `attributed_level`,
+// moves out of the nest first)
 def c_lr_paren_open(var lx : CLrLexer; t : int) : bool {
     let last = length(lx.nest) - 1
     let leveled = kind_at(lx, t + 1) == int(CTok.ATTRIBUTE)
-    lx.nest |> push(CLrBracket(kind = CLrNest.PAREN_DUE, part = CLrItem.START, at = t, either = true, unnamed = lx.nest[last].unnamed, leveled = leveled))
+    lx.nest |> push(CLrBracket(kind = CLrNest.PAREN_DUE, part = CLrItem.START, at = t, unnamed = lx.nest[last].unnamed, leveled = leveled))
     return !leveled || attributed_level(lx, t)
 }
 
@@ -1355,7 +1371,7 @@ def c_lr_group_mark(var lx : CLrLexer) : bool {
     let last = length(lx.nest) - 1
     // TEMPORARY - removed in stage 5 (the nest: the DECL_PAREN bracket)
     let due = lx.nest[last]
-    lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, at = due.at, either = true, unnamed = due.unnamed)
+    lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, at = due.at, unnamed = due.unnamed)
     return due.leveled || enter_at(lx, due.at)
 }
 
@@ -1390,7 +1406,8 @@ def c_lr_params_scope(var lx : CLrLexer) : bool {
 //! no family after the `(` takes, the `(`'s bracket left undecided: a bad byte after the `(`'s level - a group's,
 //! as the RD parser enters it; else the token's own kind, which no state after the `(` and its attributes takes (a
 //! word the RD parser refuses worded by `c_lr_on_error`); -1 past the RD parser's error
-// TEMPORARY - removed in stage 5 (the nest: the PAREN_DUE dispatch)
+// TEMPORARY - removed in stage 5 (the nest: the PAREN_DUE dispatch; the level it enters, `enter_at`, moves out of the
+// nest first)
 def private due_refused(var lx : CLrLexer; k : int) : int {
     let due = lx.nest[length(lx.nest) - 1]
     if (k == int(CTok.UNKNOWN)) {
@@ -1670,13 +1687,14 @@ def private keep_scope_bindings(var cp : CParser) {
     let mark = cp.scopes.marks[length(cp.scopes.marks) - 1]
     for (at in range(mark, length(cp.scopes.undo))) {
         let sym = cp.scopes.undo[at].sym
-        cp.prototype_bindings |> push(int2(sym, int(cp.scopes.binding[sym]))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
+        cp.prototype_bindings |> push(int2(sym, cp.scopes.enumerator[sym] ? C_PROTOTYPE_ENUMERATOR : int(cp.scopes.binding[sym]))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
     }
 }
 
 //! The name token `t` of a parameter's declarator, read by the grammar's name action, kept on the
 //! innermost parameter list until the parameter's action binds it: a failed declaration binds it on its
 //! way out, as the RD parser's `parameters` has bound it by then (`c_lr_close_scopes`).
+// TEMPORARY - removed in stage 5 (the nest: a parameter's pending name on the PARAMS bracket, `CLrBracket.name`)
 def c_lr_param_named(var lx : CLrLexer; t : int) : int {
     var at = length(lx.nest) - 1
     while (at > 0 && lx.nest[at].kind != CLrNest.PARAMS) {
@@ -1690,6 +1708,7 @@ def c_lr_param_named(var lx : CLrLexer; t : int) : int {
 
 //! The parameter whose declarator is `d` bound by its action: the parameter list reading it holds no
 //! name left to bind on an error.
+// TEMPORARY - removed in stage 5 (the nest: a parameter's pending name on the PARAMS bracket, `CLrBracket.name`)
 def c_lr_param_bound(var lx : CLrLexer; d : int) {
     var at = d
     while (at >= 0 && lx.cp.ast.nodes[at].kind != CNode.D_NAME) {
@@ -1795,7 +1814,6 @@ def private block_brace(var lx : CLrLexer; t, k, prev : int; top : CLrNest; due 
         c_scope_close(lx.cp)
         lx.item_due = lx.cp.body_at >= 0 && !empty(lx.cp.items)
         if (closed.fn) {
-            c_scope_close(lx.cp)
             lx.cp.body_at = -1
         }
         lx.cp.depth--
@@ -2483,7 +2501,7 @@ def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one cha
             due_token(lx, t, old_style_taken(lx, t, k) ? -2 : old_style_refused(lx, t, k), stopped)
             return !stopped
         } elif (lx.kr_f >= 0 && empty(lx.nest) && k == int(CTok.ATTRIBUTE)) {
-            old_style_push(lx, t)
+            old_style_bracket(lx, t)
         } elif (lx.kr_f >= 0 && empty(lx.nest)) {
             lx.kr_at = t
         } elif (lx.kr_f < 0 && lx.idlist_at >= 0 && old_style_due(lx, t, k)) {
@@ -2726,6 +2744,7 @@ def private pass_packs(var lx : CLrLexer) {
 // the `}` of the record body a member's bracket stands in, the last member's `;` missing as clang
 // takes it with a warning - the body's bracket popped too; after a `;` an operand may start, as a
 // `for` header's condition starts after its declaration
+// TEMPORARY - removed in stage 5 (the nest: the declaration bracket's end)
 def private declaration_ended(var lx : CLrLexer; k : int) : bool {
     return false if (k != int(CTok.SEMI) && k != int(CTok.RBRACE))
     let last = length(lx.nest) - 1
@@ -2775,6 +2794,7 @@ def private opener_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : i
 //! any other token starts a member declaration, a declaration bracket of its own (`member`), which
 //! decl_scan reads the token in (`OPENER_AGAIN`).
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-tags")]
+// TEMPORARY - removed in stage 5 (the nest: a member's declaration bracket)
 def private members_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : int {
     let last = length(lx.nest) - 1
     if (k == int(CTok.RBRACE)) {
@@ -2803,6 +2823,7 @@ def private members_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : 
 //! the grammar's `c_lr_body_open`), the attributes after the body; false when the
 //! specifier ends before `t`, true with `stopped` at the RD parser's error.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-tags")]
+// TEMPORARY - removed in stage 5 (the nest: a tag specifier's bracket marks and body bracket)
 def private tag_token(var lx : CLrLexer; t, k : int; var stopped : bool&) : bool {
     let last = length(lx.nest) - 1
     let tag = lx.nest[last].tag
@@ -3022,6 +3043,15 @@ def c_lr_binary(var cp : CParser; a : int; t : CLrToken; b : int) : int {
 //! Token `r` is a prefix's end the grammar reads as a closer.
 def c_lr_at_prefix_end(cp : CParser; r : CLrToken) : bool => cp.prefix && cp.unit.toks[r.index].kind == int(CTok.EOF)
 
+// the token before `t`, past the qualifiers right before it, is a declarator's `*`
+def private pointer_before(lx : CLrLexer; t : int) : bool {
+    var at = t - 1
+    while (at > 0 && (kind_at(lx, at) == int(CTok.CONST) || kind_at(lx, at) == int(CTok.VOLATILE) || kind_at(lx, at) == int(CTok.RESTRICT))) {
+        at--
+    }
+    return at >= 0 && kind_at(lx, at) == int(CTok.STAR)
+}
+
 // the RD parser's words for an identifier wanted at token `idx` where the expected set `names` holds
 // no operand and no `)`: what it wanted and clang's text at a bad byte (`#c-lr-errors`)
 def private identifier_words(lx : CLrLexer; r : BisonRefusal; names : table<string; bool>; idx : int) : tuple<what : string; clang : string> {
@@ -3059,13 +3089,14 @@ def private kernel_names(states : array<int>; d : int; symbols : array<string>) 
 }
 
 // the words where a member's named declarator must start - clang's at a bad byte: the top state waits for a
-// declarator and a state of the stack waits for a member's declarator list (a declaration's list never sits above
-// one on the same stack: a statement expression's block is a parse of its own); empty elsewhere, where the expected
-// set words it (`#c-lr-errors`)
+// declarator and the nearest state of the stack that waits for a declarator list waits for a member's, not for a
+// declaration's (`init_decl(s)`, `decl_head`) - as in a statement expression inside a member; empty elsewhere, where
+// the expected set words it (`#c-lr-errors`)
 def private declarator_start_words(r : BisonRefusal) : tuple<what : string; clang : string> {
     return (what = "", clang = "") if (!kernel_names(r.read_states, 0, [ "ndecl", "mdecl" ]))
     for (d in range(length(r.read_states))) {
         return (what = "a declarator", clang = "expected member name or ';' after declaration specifiers") if (kernel_names(r.read_states, d, [ "mdecl", "mdecls" ]))
+        break if (kernel_names(r.read_states, d, [ "init_decl", "init_decls", "decl_head" ]))
     }
     return (what = "", clang = "")
 }
@@ -3088,11 +3119,17 @@ def private in_type_name_group(r : BisonRefusal) : bool {
     return false
 }
 
-// token `t` is a `;` right before the `)` or `]` that `what` names: clang's "unexpected ';' before" it
+// token `t` is a `;` right before the `)`, `]` or initializer list's `}` that `what` names: clang's "unexpected ';'
+// before" it - not before an asm statement's `)` or `__builtin_va_arg`'s, as the RD parser's `take_plain` takes them
 def private semi_before(lx : CLrLexer; t : int; what : string) : bool {
     return false if (kind_at(lx, t) != int(CTok.SEMI))
     let next = kind_at(lx, t + 1)
-    return (what == "')'" && next == int(CTok.RPAREN)) || (what == "']'" && next == int(CTok.RBRACKET))
+    let last = length(lx.nest) - 1
+    if (what == "')'" && next == int(CTok.RPAREN)) {
+        let va_arg = last >= 0 && (lx.nest[last].kind == CLrNest.VA_ARG || (last > 0 && lx.nest[last].kind == CLrNest.TYPE && lx.nest[last - 1].kind == CLrNest.VA_ARG))
+        return !va_arg && length(lx.nest) != lx.asm_level
+    }
+    return (what == "']'" && next == int(CTok.RBRACKET)) || (what == "'\}'" && next == int(CTok.RBRACE) && last >= 0 && lx.nest[last].kind == CLrNest.INIT)
 }
 
 // the kernel items of a type name's group before its declarator (`direct ::= eopen [attrs] gmark abstract RPAREN`)
@@ -3199,10 +3236,8 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     if (tk.kind == int(CTok.ELLIPSIS) && idx > 0 && p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN)) {
         return BisonAnswer(text = "ISO C requires a named parameter before '...'", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     } elif (r.term == r.eof && p.lexer.cp.prefix && p.lexer.kr_f >= 0) {
-        let before = idx > 0 ? p.lexer.cp.unit.toks[idx - 1].kind : int(CTok.EOF)
-        let pointer = (before == int(CTok.STAR) || before == int(CTok.CONST) || before == int(CTok.VOLATILE)
-            || before == int(CTok.RESTRICT))
-        what = pointer ? "a declarator" : "a declaration"
+        let declarator = pointer_before(p.lexer, idx) || p.lexer.kr_word >= 0
+        what = declarator ? "a declarator" : "a declaration"
     } elif (r.term == r.eof && key_exists(names, "RBRACE") && top_nest(p.lexer) == CLrNest.BLOCK) {
         what = "'\}'"
     } elif (!empty(start.what) && tk.kind == int(CTok.EOF) && start.what == "a member declaration") {
@@ -3242,6 +3277,8 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     } elif (key_exists(names, "INT") && !key_exists(names, "RPAREN") && !key_exists(names, "COMMA") && !key_exists(names, "SEMI")) {
         what = "a type name"
         clang = "expected a type"
+    } elif (top_nest(p.lexer) == CLrNest.IDLIST && key_exists(names, "RPAREN") && tk.kind != int(CTok.EOF)) {
+        what = "')'"
     } elif (p.lexer.idlist_at >= 0) {
         let at = p.lexer.cp.unit.toks[p.lexer.idlist_at]
         return BisonAnswer(text = PARAM_LIST_WITHOUT_TYPES, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
@@ -3317,6 +3354,51 @@ def c_lr_failure(var cp : CParser; t : int; text : string) {
     cp.failed_at = held ? -1 : t
     cp.err = held ? cp.unit.err : text
     cp.cut = int2(empty(cp.items) ? cp.decl_start : cp.items[length(cp.items) - 1], t)
+}
+
+//! Compound statement `n` ended at its closer `r` (`c_lr_closed`); when `r` is a prefix's end, the block it stands
+//! for closed first unless it is a function body - its open statements and brackets popped with their scopes, then
+//! its own scope - so a parameter list or declarator reduced after it keeps and binds in the scopes the RD parser's
+//! `compound` has returned to (`#c-lr-prefix`).
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
+def c_lr_block_closed(var lx : CLrLexer; n : int; r : CLrToken) : int {
+    if (c_lr_at_prefix_end(lx.cp, r)) {
+        prefix_block_closed(lx)
+        lx.cp.ast.nodes[n].last = r.index - 1
+    } else {
+        lx.cp.ast.nodes[n].last = r.index
+    }
+    return n
+}
+
+// the innermost block, not a function body, whose `}` a prefix's end stands for, closed with what is open above it
+[cold_path]
+def private prefix_block_closed(var lx : CLrLexer) {
+    var at = length(lx.nest) - 1
+    while (at >= 0 && lx.nest[at].kind != CLrNest.BLOCK) {
+        at--
+    }
+    return if (at < 0 || lx.nest[at].fn)
+    while (!empty(lx.frames) && lx.frames[length(lx.frames) - 1].level > at) {
+        for (_ in range(frame_scopes(lx.frames[length(lx.frames) - 1]))) {
+            c_scope_close(lx.cp)
+        }
+        lx.frames |> pop()
+    }
+    let b = lx.nest[at]
+    lx.nest |> resize(at)
+    lx.cp.fp = b.fp
+    lx.cp.fp_state = b.fp_state
+    lx.cp.fp_eval_set = b.fp_eval
+    if (lx.cp.body_at >= 0 && !empty(lx.cp.items)) {
+        lx.cp.items |> pop()
+    }
+    if (b.ext) {
+        lx.decl_index = b.outer_index
+        lx.idlist_at = b.outer_idlist
+        lx.decl_floor = b.at
+    }
+    c_scope_close(lx.cp)
 }
 
 //! The blocks and scopes a prefix's end left open closed as the closers its end stood for close
@@ -3395,14 +3477,34 @@ def c_lr_error_token(lx : CLrLexer; err : string) : int {
     return min(lx.tok.index, lx.cp.last)
 }
 
+// the scopes an open selection or iteration statement holds: its own, and its substatement's once begun
+def private frame_scopes(f : CLrFrame) : int => f.secondary && (f.state == CLrFrameState.BODY || f.state == CLrFrameState.ELSE_BODY) ? 2 : 1
+
 //! The prototype scopes a failed declaration left open above `marks` closed innermost first, each
 //! scope's bindings kept in `prototype_bindings` as the RD parser's `parameters` keeps and closes them
-//! on its way out of an error.
+//! on its way out of an error - the statement scopes of a statement expression inside a parameter list
+//! closed before that list's, unkept, as the RD parser's `compound` and `secondary` close them first.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
+    var above = 0
+    var closed = 0
+    var frame = length(lx.frames) - 1
     for (back in range(length(lx.nest))) {
-        let b = lx.nest[length(lx.nest) - 1 - back]
+        let at = length(lx.nest) - 1 - back
+        let b = lx.nest[at]
+        if (b.kind == CLrNest.BLOCK) {
+            above++
+        }
         continue if (b.kind != CLrNest.PARAMS || !b.scoped || length(lx.cp.scopes.marks) <= marks)
+        while (frame >= 0 && lx.frames[frame].level > at) {
+            above += frame_scopes(lx.frames[frame])
+            frame--
+        }
+        for (_ in range(above)) {
+            c_scope_close(lx.cp)
+        }
+        closed += above
+        above = 0
         if (b.name >= 0) {
             c_declare(lx.cp, lx.cp.unit.toks[b.name].sym, CBinding.ORDINARY)
         }
@@ -3413,12 +3515,12 @@ def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
     if (lx.kr_f >= 0 || (lx.kr_at >= 0 && !at_name)) {
         lx.cp.body_at = lx.cp.last
     }
-    var statement_scopes = lx.kr_f >= 0 ? 1 : 0
+    var statement_scopes = (lx.kr_f >= 0 ? 1 : 0) - closed
     for (b in lx.nest) {
-        statement_scopes += b.kind != CLrNest.BLOCK ? 0 : b.fn ? 2 : 1
+        statement_scopes += b.kind != CLrNest.BLOCK ? 0 : 1
     }
     for (f in lx.frames) {
-        statement_scopes += f.secondary && (f.state == CLrFrameState.BODY || f.state == CLrFrameState.ELSE_BODY) ? 2 : 1
+        statement_scopes += frame_scopes(f)
     }
     while (length(lx.cp.scopes.marks) > marks + statement_scopes) {
         keep_scope_bindings(lx.cp)
@@ -3432,7 +3534,6 @@ def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
     }
     lx.cp.items |> clear()
     lx.item_due = false
-    lx.kr_clash = ""
     for (b in lx.nest) {
         if (b.kind == CLrNest.BLOCK) {
             lx.cp.fp = b.fp
@@ -3443,8 +3544,10 @@ def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
     }
 }
 
-//! the RD parser's error `text` at token `t`, the parse's own error then set by the action
+//! the RD parser's error `text` at token `t`, the parse's own error then set by the action - unless one is set
+//! already, as the RD parser keeps its first error
 def c_lr_fail(var cp : CParser; t : int; text : string) {
+    return if (cp.failed)
     c_lr_failure(cp, t, "{c_where(cp.unit, t)}: {text}")
 }
 
@@ -3454,6 +3557,25 @@ def c_lr_static_at(cp : CParser; first, last : int) : int {
         return t if (cp.unit.toks[t].kind == int(CTok.STATIC))
     }
     return first
+}
+
+//! The flag of an array declarator whose `]` is `r`: 8 when `r` is a prefix's end, which stands for the `]` - then
+//! the declarator's ARRAY bracket, which no scanned `]` pops, popped here, so the declaration's action after it reads
+//! the declaration's bracket (`#c-lr-prefix`); else 0.
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
+def c_lr_array_end(var lx : CLrLexer; r : CLrToken) : int {
+    return 0 if (!c_lr_at_prefix_end(lx.cp, r))
+    prefix_array_closed(lx)
+    return 8
+}
+
+// the ARRAY bracket on top popped, as the scan of its `]` pops it
+// TEMPORARY - removed in stage 5 (the nest: the ARRAY bracket)
+[cold_path]
+def private prefix_array_closed(var lx : CLrLexer) {
+    if (!empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.ARRAY) {
+        lx.nest |> pop()
+    }
 }
 
 //! the array declarator `a` (`[` token, flags, qualifiers, size) over `inner`, at token `at`
@@ -3493,6 +3615,7 @@ def c_lr_group(var lx : CLrLexer; at, d, attrs : int) : int {
 //! `parameters` does at the `)`.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_function(var lx : CLrLexer; at, op, inner, params : int) : int {
+    // TEMPORARY - removed in stage 5 (the nest: the PARAMS bracket's pop, as `c_lr_group`'s DECL_PAREN pop)
     if (!empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.PARAMS) {
         lx.nest |> pop()
     }
@@ -3537,7 +3660,11 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
         c_lr_fail(lx.cp, lx.tok.index, FN_BODY)
         return -1
     } elif (lx.tok.kind == int(CLrTok.BAD_BODY)) {
+        if (!lx.cp.failed) {
+            if (!lx.cp.failed) {
         c_lr_failure(lx.cp, lx.tok.index, c_lr_semi_error(lx, lx.tok.index, "{c_where(lx.cp.unit, lx.tok.index)}: expected ';'"))
+    }
+        }
         return -1
     } elif (untyped) {
         return c_lr_implicit_int(lx, d)
@@ -3548,17 +3675,24 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
         c_lr_fail(lx.cp, lx.cp.ast.nodes[lx.cp.ast.nodes[ids].b].tok, PARAM_LIST_WITHOUT_TYPES)
         return -1
     } elif (body && !(shape && top.file)) {
+        if (!lx.cp.failed) {
+            if (!lx.cp.failed) {
         c_lr_failure(lx.cp, lx.tok.index, c_lr_semi_error(lx, lx.tok.index, "{c_where(lx.cp.unit, lx.tok.index)}: expected ';'"))
+    }
+        }
         return -1
     }
-    if (!c_lr_redeclared(lx, d, c_lr_binding(lx))) {
-        return -1
+    if (ids >= 0 && (body || old_style)) {
+        c_old_style_bind(lx.cp, c_declarator_name(lx.cp.ast, d))
+    } else {
+        return -1 if (!c_lr_redeclared(lx, d, c_lr_binding(lx)))
+        c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
     }
-    c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
     let n = c_lr_node(lx.cp, CNode.INIT_DECL, c_lr_start(lx.cp, d), 0, d, -1, asm_name)
     lx.cp.ast.nodes[n].d = attrs
     if (body) {
         c_scope_open(lx.cp)
+        // TEMPORARY - removed in stage 5 (the nest: the DECL bracket's pop at a body)
         lx.nest |> pop()
         return definition_open(lx, f) ? n : -1
     }
@@ -3645,34 +3779,19 @@ def c_lr_idlist_redeclared(var lx : CLrLexer; head, t : int) : bool {
 // false with redefinition error `text` at declarator `d`'s name unless `text` is empty
 def private redefined(var lx : CLrLexer; d : int; text : string) : bool {
     return true if (empty(text))
-    return redefinition_held(lx, d, text)
-}
-
-// redefinition error `text` at declarator `d`'s name: held in `kr_clash` (true) when `d` is the first declarator of an
-// external declaration that its identifier list makes an old-style definition, as clang raises it once the
-// declaration list is read (the RD parser's `definition`); else raised - the missing `;` of a tag's definition before
-// the name instead (`c_tag_definition_unended`) - and the constructs before it cut at the held token
-[cold_path]
-def private redefinition_held(var lx : CLrLexer; d : int; text : string) : bool {
-    let ids = c_lr_identifier_list(lx.cp, d)
-    let kr = lx.kr_at >= 0 && lx.kr_at == lx.tok.index && lx.kr_f < 0
-    let file = kr || (!empty(lx.nest) && top_nest(lx) == CLrNest.DECL && lx.nest[length(lx.nest) - 1].file)
-    if (file && lx.decl_index == 0 && ids >= 0 && ids == c_name_function(lx.cp.ast, d) && empty(lx.kr_clash)) {
-        lx.kr_clash = text
-        lx.kr_clash_d = d
-        return true
-    }
     redefinition_raised(lx, d, text)
     return false
 }
 
 // redefinition error `text` raised at declarator `d`'s name - the missing `;` of a tag's definition before it instead
-// (`c_tag_definition_unended`) - and the constructs before it cut at the held token
+// (`c_tag_definition_unended`), an error set already kept - and the constructs before it cut at the held token
 [cold_path]
 def private redefinition_raised(var lx : CLrLexer; d : int; text : string) {
     let at = c_declarator_name_tok(lx.cp.ast, d)
     let unended = c_tag_definition_unended(lx.cp, at)
-    c_lr_failure(lx.cp, at, empty(unended) ? "{c_where(lx.cp.unit, at)}: {text}" : unended)
+    if (!lx.cp.failed) {
+        c_lr_failure(lx.cp, at, empty(unended) ? "{c_where(lx.cp.unit, at)}: {text}" : unended)
+    }
     c_lr_cut_at_held(lx)
 }
 
@@ -3717,14 +3836,32 @@ def private untyped_typed_order(lx : CLrLexer) : bool {
     return false
 }
 
-//! The member declarator whose start is `h` (`mhead`: start, declarator, width) checked in a member
-//! declaration whose specifiers hold no type specifier (`untyped_mhead`): -1 with clang's implicit-int error
-//! at its name when it is the declaration's first, whose name the grammar recorded (`c_lr_untyped_name`).
-def c_lr_untyped_member(var lx : CLrLexer; d : int) : bool {
-    return true if (d < 0 || !c_lr_untyped_decl(lx) || lx.untyped_name < 0)
-    let at = c_declarator_name_tok(lx.cp.ast, d)
+//! The error of an untyped declaration whose function body the grammar read - `decl_head` refuses such a declarator
+//! first (`old_style_declarator`, `c_lr_implicit_int`), so only a refusal it missed reaches here: the error already
+//! raised, else clang's implicit-int error at the name the grammar recorded (`c_lr_untyped_name`).
+[cold_path]
+def c_lr_untyped_definition(var lx : CLrLexer) : string {
+    if (!lx.cp.failed && lx.untyped_name >= 0) {
+        c_lr_implicit_int(lx, lx.untyped_name)
+    }
+    return lx.cp.err
+}
+
+//! The member declarator `h` (`mhead`: start, declarator, width) checked in a member declaration whose
+//! specifiers hold no type specifier (`untyped_mhead`): false with clang's implicit-int error at its name when it
+//! is the declaration's first, whose name the grammar recorded (`c_lr_untyped_name`), or at the `:` of an unnamed
+//! bit-field, which no named declarator comes before.
+def c_lr_untyped_member(var lx : CLrLexer; h : int3) : bool {
+    return true if (!c_lr_untyped_decl(lx))
+    if (h.y < 0) {
+        c_lr_fail(lx.cp, h.x, IMPLICIT_INT)
+        c_lr_cut_at_held(lx)
+        return false
+    }
+    return true if (lx.untyped_name < 0)
+    let at = c_declarator_name_tok(lx.cp.ast, h.y)
     return true if (at != lx.cp.ast.nodes[lx.untyped_name].tok)
-    c_lr_implicit_int(lx, d)
+    c_lr_implicit_int(lx, h.y)
     return false
 }
 
@@ -3773,6 +3910,7 @@ def c_lr_untyped_decl(lx : CLrLexer) : bool => !empty(lx.decl_specs) && (lx.decl
 
 //! The name node of the first declarator of the innermost untyped declaration, recorded by the grammar's
 //! `ndirect` name actions for `c_lr_on_error`; -1 before it.
+// TEMPORARY - removed in stage 5 (the nest: the DECL bracket's name and `kr_name`)
 def c_lr_untyped_name(var lx : CLrLexer; t : int) : int {
     var at = length(lx.nest) - 1
     while (at > 0 && lx.nest[at].kind != CLrNest.DECL) {
@@ -3835,7 +3973,8 @@ def private old_style_refused(var lx : CLrLexer; t, k : int) : int {
 def private old_style_pending(lx : CLrLexer) : bool =>
     lx.kr_at >= 0 && lx.kr_at == held_token(lx) && (lx.kr_f < 0 ? !empty(lx.nest) && !lx.nest[length(lx.nest) - 1].old_style : empty(lx.nest))
 
-// the old-style declaration's bracket pushed for its first token `t`, a specifier read
+// the old-style declaration's bracket pushed for its first token `t`, a specifier read - or an attribute where the list
+// wants its next declaration, pushed before the attribute is read (any other token's is `c_lr_kr_mark`'s)
 // TEMPORARY - removed in stage 5 (the nest: the old-style declaration brackets)
 def private old_style_bracket(var lx : CLrLexer; t : int) {
     lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, old_style = true, specs = true))
@@ -3924,18 +4063,6 @@ def private old_style_due(lx : CLrLexer; t, k : int) : bool {
         && k != int(CTok.ATTRIBUTE) && k != int(CTok.LPAREN) && k != int(CTok.LBRACKET) && k != int(CTok.UNKNOWN) && k != int(CTok.RPAREN))
 }
 
-//! an attribute at token `t`, where an old-style definition's declaration list wants its next declaration: an
-//! old-style declaration's bracket pushed for it before it is read (any other token's is `c_lr_kr_mark`'s; a `{` is
-//! the grammar's `kr_open`; at the end of input, refused, `c_lr_on_error` reads it through `old_style_pending`)
-// TEMPORARY - removed in stage 5 (the nest: the old-style declaration brackets)
-def private old_style_push(var lx : CLrLexer; t : int) {
-    lx.nest |> push(CLrBracket(kind = CLrNest.DECL, part = CLrItem.START, at = t, old_style = true))
-    lx.kr_name = -1
-    lx.decl_index = 0
-    lx.idlist_at = -1
-    lx.decl_floor = t
-}
-
 // the RD parser's error at a token `t` that ends an old-style definition's declaration list (`old_style_bad_due`),
 // refused by the grammar: the body's absence at `t` where the list would start; else the first name of the identifier
 // list no declaration typed, else the body's absence at `t` - its token and text
@@ -3963,6 +4090,18 @@ def private old_style_bad_due(lx : CLrLexer) : bool {
 
 // every name of function declarator `f`'s identifier list typed by its declaration list; false with the RD
 // parser's error at the body's `{`, the held token
+// false with clang's redefinition error of an old-style definition's name at it once its declaration list is read
+// (`c_old_style_redefinition`), the constructs before it cut at the `{`, as the RD parser's `definition` raises it
+[cold_path]
+def private old_style_redeclared(var lx : CLrLexer; f : int) : bool {
+    let text = c_old_style_redefinition(lx.cp, c_declarator_name(lx.cp.ast, f))
+    return true if (empty(text))
+    lx.cp.body_at = lx.cp.last
+    c_lr_fail(lx.cp, c_declarator_name_tok(lx.cp.ast, f), text)
+    c_lr_cut_at_held(lx)
+    return false
+}
+
 def private listed_typed(var lx : CLrLexer; f : int) : bool {
     var listed = lx.cp.ast.nodes[f].b
     var untyped = -1
@@ -3991,7 +4130,9 @@ def c_lr_old_decl(var lx : CLrLexer; b : int3) : bool {
 //! identifier list - a type name there is no declaration list's.
 def c_lr_kr_start(var lx : CLrLexer) : bool {
     return true if (lx.kr_f >= 0 || lx.idlist_at >= 0)
-    c_lr_failure(lx.cp, lx.tok.index, c_lr_semi_error(lx, lx.tok.index, "{c_where(lx.cp.unit, lx.tok.index)}: expected ';'"))
+    if (!lx.cp.failed) {
+        c_lr_failure(lx.cp, lx.tok.index, c_lr_semi_error(lx, lx.tok.index, "{c_where(lx.cp.unit, lx.tok.index)}: expected ';'"))
+    }
     return false
 }
 
@@ -4001,7 +4142,7 @@ def c_lr_kr_start(var lx : CLrLexer) : bool {
 [arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
 def c_lr_kr_open(var lx : CLrLexer) : bool {
     let f = lx.kr_f
-    return false if (!listed_typed(lx, f) || (!empty(lx.kr_clash) && kr_clash_raised(lx)))
+    return false if (!listed_typed(lx, f) || !old_style_redeclared(lx, f))
     lx.kr_f = -1
     lx.kr_at = -1
     return definition_open(lx, f)
@@ -4015,7 +4156,8 @@ def private old_style_name_at_end(lx : CLrLexer; t : int) : string {
     let top = lx.nest[length(lx.nest) - 1]
     let before = lx.cp.unit.toks[t - 2].kind
     return "" if (top.kind != CLrNest.DECL || !top.old_style || before == int(CTok.ASSIGN)
-        || before == int(CTok.LPAREN) || before == int(CTok.LBRACKET) || before == int(CTok.PERIOD) || before == int(CTok.ARROW))
+        || before == int(CTok.LPAREN) || before == int(CTok.LBRACKET) || before == int(CTok.PERIOD) || before == int(CTok.ARROW)
+        || ((before == int(CTok.SEMI) || before == int(CTok.RPAREN)) && c_lr_word(lx, t - 1) == int(CLrTok.TYPEDEF_NAME)))
     let name = lx.cp.unit.toks[t - 1].sym
     var param = lx.cp.ast.nodes[lx.kr_f].b
     while (param >= 0 && lx.cp.ast.nodes[param].a != name) {
@@ -4026,10 +4168,6 @@ def private old_style_name_at_end(lx : CLrLexer; t : int) : string {
     return "expected {what}, got '{c_spelling(lx.cp.unit, t - 1)}'"
 }
 
-// a named parameter whose declarator the grammar read but did not reduce before it refused the lookahead:
-// the RD parser's error at the name, raised before it looks at that token - clang's implicit int when its
-// specifiers hold no type specifier, else the redefinition when the prototype scope binds the name already;
-// "" otherwise
 // clang's redefinition error of the name of the declarator the top declaration bracket read last, as the RD
 // parser's `init_declarator` raises it before it reads the token after the declarator; "" for none
 def private declarator_redefinition(lx : CLrLexer) : string {
@@ -4039,6 +4177,10 @@ def private declarator_redefinition(lx : CLrLexer) : string {
     return c_redefines_kind(lx.cp, lx.cp.unit.toks[name].sym, c_lr_binding(lx)) ? c_kind_redefinition(c_spelling(lx.cp.unit, name)) : ""
 }
 
+// a named parameter whose declarator the grammar read but did not reduce before it refused the lookahead:
+// the RD parser's error at the name, raised before it looks at that token - clang's implicit int when its
+// specifiers hold no type specifier, else the redefinition when the prototype scope binds the name already;
+// "" otherwise
 def private param_declarator_error(lx : CLrLexer) : string {
     let last = length(lx.nest) - 1
     return "" if (last < 0 || lx.nest[last].kind != CLrNest.PARAMS || lx.nest[last].name < 0)
@@ -4113,30 +4255,21 @@ def c_lr_name_token(cp : CParser; d : int) : int {
 }
 
 
-// the held redefinition error raised (`kr_clash`): true once it failed
-[cold_path]
-def private kr_clash_raised(var lx : CLrLexer) : bool {
-    redefinition_raised(lx, lx.kr_clash_d, lx.kr_clash)
-    lx.kr_clash = ""
-    return true
-}
-
 //! The body of the function definition whose function declarator is `f` opened at its `{`, the
 //! lookahead of its declarator's reduction - before the body's first token is scanned: the
 //! parameter scope, every name the prototype scope bound bound again in it (`c_parameters_declare`),
-//! the declaration's bracket replaced by the body's block bracket and the block's own scope, as the
-//! RD parser's `definition` and `compound` open them; false with the RD parser's error for an
+//! the declaration's bracket replaced by the body's block bracket, whose scope is the parameter scope
+//! (C11 6.2.1p4), as the RD parser's `definition` and `compound` open them; false with the RD parser's error for an
 //! identifier list's name no declaration typed (`#c-lr-definitions`).
 [arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
 def private definition_open(var lx : CLrLexer; f : int) : bool {
     let brace = lx.tok.index
-    return false if ((lx.cp.ast.nodes[f].op == 2 && (!listed_typed(lx, f) || (!empty(lx.kr_clash) && kr_clash_raised(lx)))) || !unbound_stars(lx.cp, f))
+    return false if ((lx.cp.ast.nodes[f].op == 2 && (!listed_typed(lx, f) || !old_style_redeclared(lx, f))) || !unbound_stars(lx.cp, f))
     c_parameters_declare(lx.cp, f)
     lx.cp.body_at = brace
     return false if (!enter_at(lx, brace))
     lx.nest |> push(CLrBracket(kind = CLrNest.BLOCK, fn = true, fp = lx.cp.fp, fp_state = lx.cp.fp_state, fp_eval = lx.cp.fp_eval_set))
     lx.fp_due = brace
-    c_scope_open(lx.cp)
     lx.block_at = brace
     lx.operand = true
     lx.cp.items |> push(brace + 1)
@@ -4213,14 +4346,18 @@ def c_lr_file_scope_asm(var cp : CParser) {
     }
 }
 
-// the RD parser's `take` of punctuator `k` in a file-scope asm, `clang` its text at a bad byte
+// the RD parser's `take` of punctuator `k` in a file-scope asm, `clang` its text at a bad byte; a `;` right before
+// the `)` is clang's error at the `;`, a prefix's end stands for `k`
 def private file_asm_take(var cp : CParser; k : CTok; clang : string) {
-    return if (cp.failed || cp_accept(cp, k))
-    if (k == CTok.RPAREN) {
-        cp_stop(cp, c_missing_rparen(cp, cp.pos))
-        return
-    } elif (k == CTok.LPAREN || (cp_kind(cp) == int(CTok.UNKNOWN) && !empty(clang))) {
+    return if (cp.failed || cp_accept(cp, k) || (cp.prefix && cp_kind(cp) == int(CTok.EOF)))
+    if (k == CTok.LPAREN || (cp_kind(cp) == int(CTok.UNKNOWN) && !empty(clang))) {
         cp_stop(cp, clang)
+        return
+    } elif (k == CTok.RPAREN && cp_kind(cp) == int(CTok.SEMI) && cp.unit.toks[min(cp.pos + 1, cp.last)].kind == int(CTok.RPAREN)) {
+        cp_stop(cp, "unexpected ';' before ')'")
+        return
+    } elif (k == CTok.RPAREN) {
+        cp_stop(cp, c_missing_rparen(cp, cp.pos))
         return
     }
     cp_fail(cp, "'{c_kind_name(int(k))}'")

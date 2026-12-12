@@ -50,7 +50,7 @@ struct CParser {
     err : string
     refusal : string    //!< the first refusal of a construct read whole, raised at the unit's end unless an error comes first
     int128_names : int2 //!< `__int128_t` and `__uint128_t`, typedef names of a refused type
-    prototype_bindings : array<int2>    //!< each prototype scope's bindings at its close, (symbol, binding), a run per function declarator
+    prototype_bindings : array<int2>    //!< each prototype scope's bindings at its close, (symbol, binding - `C_PROTOTYPE_ENUMERATOR` for an enumerator's), a run per function declarator
     attribute_values : table<int; int>  //!< per argument of an `aligned` or `vector_size` attribute, its first token: the expression clang's parser reads there
     hint_values : table<int; int>       //!< per loop option whose count clang's parser reads as an expression (`PpLoopOption.expr_first`), the expression's node
     hint_conflicts : table<int; tuple<annot : int; col : int; text : string>> //!< per loop whose hints' options disagree, its `for`, `while` or `do` token: their check's error, raised once the loop is read
@@ -95,6 +95,10 @@ def c_fp_at(p : CParser; tok : int) : CFpOptions => p.fp_states[p.fp_at?[tok] ??
 //! opens one); past it the input is refused. 256 levels of the costliest form fit a 256 KiB stack
 //! with a third to spare, the stack a caller of the parser gives it.
 let C_MAX_DEPTH = 256
+
+//! A `prototype_bindings` entry's binding for an enumerator a parameter's type declared: an ordinary
+//! name a definition's body binds again as an enumerator (`c_parameters_declare`).
+let C_PROTOTYPE_ENUMERATOR = int(CBinding.TYPEDEF) + 1
 
 //! Open a scope: the bindings made from now on end at its close.
 def c_scope_open(var p : CParser) {
@@ -150,6 +154,40 @@ def c_redefinition(var p : CParser; sym : int; binding : CBinding; enumerator : 
         return p.scopes.enumerator[sym] ? "redefinition of enumerator '{name}'" : "redefinition of '{name}'"
     }
     return c_redefines_kind(p, sym, binding) ? c_kind_redefinition(c_symbol_text(p.unit, sym)) : ""
+}
+
+//! An old-style definition's name `sym` bound as an ordinary identifier in the innermost scope before its parameter
+//! scope opens - unless the scope binds it already as another kind, whose binding its declaration list then reads as
+//! clang reads it, the redefinition raised after the list (`c_old_style_redefinition`).
+[arch(at="ARCHITECTURE_PARSER.md#c-definitions"), cold_path]
+def c_old_style_bind(var p : CParser; sym : int) {
+    if (!c_redefines_kind(p, sym, CBinding.ORDINARY)) {
+        c_declare(p, sym, CBinding.ORDINARY)
+    }
+}
+
+//! clang's redefinition error of an old-style definition's name `sym`, raised once its declaration list is read
+//! (clang reads the list first): the name's binding in the scope around the parameter scope - its value before the
+//! list rebound it in the parameter scope, from that scope's undo log - another kind than an ordinary identifier's,
+//! or an enumerator's; "" for none.
+[arch(at="ARCHITECTURE_PARSER.md#c-definitions"), cold_path]
+def c_old_style_redefinition(var p : CParser; sym : int) : string {
+    return "" if (sym < 0 || sym >= length(p.scopes.binding))
+    let outer = length(p.scopes.marks) - 1
+    var binding = p.scopes.binding[sym]
+    var level = p.scopes.level[sym]
+    var enumerator = p.scopes.enumerator[sym]
+    for (at in range(p.scopes.marks[outer], length(p.scopes.undo))) {
+        let entry = p.scopes.undo[at]
+        if (entry.sym == sym) {
+            binding = entry.was
+            level = entry.level
+            enumerator = entry.enumerator
+            break
+        }
+    }
+    let here = binding != CBinding.NONE && level == outer
+    return here && (enumerator || binding != CBinding.ORDINARY) ? c_kind_redefinition(c_symbol_text(p.unit, sym)) : ""
 }
 
 //! the innermost scope binds symbol `sym` already, as an enumerator or as another kind than `binding`
@@ -696,10 +734,11 @@ def private accept(var p : CParser; k : CTok) : bool {
 }
 
 //! the punctuator `k` at the cursor taken; `clang` is clang's text at a bad byte where it is not
-//! `expected '<k>'`, or the words of the construct a `;` ends (`take_ending`)
+//! `expected '<k>'`, or the words of the construct a `;` ends (`take_ending`); a `;` right before the `)`, `]` or `}`
+//! it wants is clang's error at the `;`
 def private take(var p : CParser; k : CTok; clang : string = "") {
     return if (closes_at_end(p, k))
-    if (kind(p) == int(CTok.SEMI) && (k == CTok.RPAREN || k == CTok.RBRACKET) && kind_at(p, 1) == int(k)) {
+    if (kind(p) == int(CTok.SEMI) && (k == CTok.RPAREN || k == CTok.RBRACKET || k == CTok.RBRACE) && kind_at(p, 1) == int(k)) {
         stop(p, "unexpected ';' before '{c_kind_name(int(k))}'")
     } elif (!accept(p, k)) {
         take_failed(p, k, clang)
@@ -749,6 +788,15 @@ def private take_failed(var p : CParser; k : CTok; clang : string) {
         stop(p, c_missing_rparen(p, p.pos))
     } else {
         fail(p, "'{c_kind_name(int(k))}'", clang)
+    }
+}
+
+//! the punctuator `k` at the cursor taken where clang reads a `;` right before it as any other token: an asm
+//! statement's `)`, `__builtin_va_arg`'s, a record or enum body's `}`
+def private take_plain(var p : CParser; k : CTok) {
+    return if (closes_at_end(p, k))
+    if (!accept(p, k)) {
+        take_failed(p, k, "")
     }
 }
 
@@ -1166,7 +1214,7 @@ def private member_declarations(var p : CParser) : int {
             break if (identifier_list_refused(p, d))
             let width = accept(p, CTok.COLON) ? c_constant_expression(p) : -1
             c_append(p.ast, attrs, attributes(p))
-            break if (d >= 0 && implicit_int(p, d, typed, false, first))
+            break if (!typed && untyped_member(p, d, member_at))
             c_append(p.ast, members, node(p, CNode.MEMBER_DECLARATOR, member_at, 0, d, width, attrs.head))
             first = false
             more = accept(p, CTok.COMMA) && !closes_at_end(p, CTok.SEMI)
@@ -1200,7 +1248,7 @@ def private tag_specifier(var p : CParser) : int {
         return -1 if (!enter(p))
         p.pos++
         body = k == int(CTok.ENUM) ? enumerators(p) : member_declarations(p)
-        take(p, CTok.RBRACE)
+        take_plain(p, CTok.RBRACE)
         leave(p)
         has_body = 1
         c_append(p.ast, attrs, attributes(p))
@@ -1363,8 +1411,6 @@ def private specifiers(var p : CParser; place : CSpecifiers; var typed : bool&) 
         if (is_storage && place == CSpecifiers.OLD_STYLE && k != int(CTok.REGISTER)) {
             storage = old_style_word(p, storage, list.head < 0)
             break if (storage < 0)
-        } elif (is_storage && place == CSpecifiers.PARAMETER && storage == 0 && k == int(CTok.REGISTER)) {
-            storage = 1 << (k - int(CTok.TYPEDEF))
         } elif (is_storage && place != CSpecifiers.TYPE_NAME && k <= int(CTok.THREAD_LOCAL)) {
             storage = with_storage(storage, k)
             if (storage < 0) {
@@ -1486,10 +1532,10 @@ def c_declarator_name(ast : CAst; d : int) : int {
 def private redeclared(var p : CParser; d : int; binding : CBinding) : bool =>
     redefined(p, d, c_redefinition(p, c_declarator_name(p.ast, d), binding, false))
 
-// false with redefinition error `text` at declarator `d`'s name unless `text` is empty; true once the parse
-// has failed
+// false with redefinition error `text` at declarator `d`'s name unless `text` is empty; false once the parse
+// has failed, so a declaration binds no name past an error, as the LR reading binds none
 def private redefined(var p : CParser; d : int; text : string) : bool {
-    return true if (p.failed || empty(text))
+    return !p.failed if (p.failed || empty(text))
     let at = c_declarator_name_tok(p.ast, d)
     let unended = c_tag_definition_unended(p, at)
     failure(p, at, empty(unended) ? "{c_where(p.unit, at)}: {text}" : unended)
@@ -1572,10 +1618,15 @@ def private keep_prototype_scope(var p : CParser; f : int) {
     p.ast.nodes[f].c = length(p.prototype_bindings)
     for (at in range(mark, length(p.scopes.undo))) {
         let sym = p.scopes.undo[at].sym
-        p.prototype_bindings |> push(int2(sym, int(p.scopes.binding[sym]))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
+        p.prototype_bindings |> push(int2(sym, p.scopes.enumerator[sym] ? C_PROTOTYPE_ENUMERATOR : int(p.scopes.binding[sym]))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
     }
     p.ast.nodes[f].d = length(p.prototype_bindings) - p.ast.nodes[f].c
 }
+
+//! A token of kind `k` after the first identifier of a named declarator's list keeps it an identifier list, as clang
+//! reads it: a `,`, the `)`, or a prefix's end (`prefix`), which stands for the `)`; before any other token the
+//! identifier is a parameter's unknown type name.
+def names_list(k : int; prefix : bool) : bool => k == int(CTok.COMMA) || k == int(CTok.RPAREN) || (prefix && k == int(CTok.EOF))
 
 //! a function declarator's parameters, in a prototype scope of their own, into node `f`; in a
 //! named declarator an identifier no typedef binds opens an old-style identifier list; the attributes
@@ -1585,7 +1636,7 @@ def private keep_prototype_scope(var p : CParser; f : int) {
 def private parameters(var p : CParser; f : int; mode : CDeclarator) {
     var list = CList()
     var variadic = 0
-    if ((mode == CDeclarator.NAMED || mode == CDeclarator.MEMBER) && kind(p) == int(CTok.IDENTIFIER) && !c_is_typedef(p, sym(p))) {
+    if ((mode == CDeclarator.NAMED || mode == CDeclarator.MEMBER) && kind(p) == int(CTok.IDENTIFIER) && !c_is_typedef(p, sym(p)) && names_list(kind_at(p, 1), p.prefix)) {
         identifier_list(p, f)
         return
     }
@@ -2022,7 +2073,7 @@ def private primary(var p : CParser) : int {
         let e = c_assignment(p)
         take(p, CTok.COMMA, "expected ','")
         let t = c_type_name(p)
-        take(p, CTok.RPAREN)
+        take_plain(p, CTok.RPAREN)
         return node(p, CNode.VA_ARG, at, 0, e, t)
     } elif (k == int(CTok.OFFSETOF)) {
         p.pos++
@@ -2465,13 +2516,15 @@ def continues_declarator(k : int) : bool {
 }
 
 // the token after a declaration's specifier list starting at token `at` at `place`: an old-style declaration
-// that declares nothing or holds a refused word is refused (`old_style_start_refused`); with no type specifier (`typed` false) the token is read as clang reads it: false past clang's error at a bad byte or at an identifier it takes as an unknown type name
+// that declares nothing or holds a refused word is refused (`old_style_start_refused`); with no type specifier
+// (`typed` false) the token is read as clang reads it: false past clang's error at a bad byte, at a block item's
+// name its attributes alone come before (`attributed_name`), or at an identifier it takes as an unknown type name
 def private untyped_start(var p : CParser; at : int; typed : bool; place : CPlace) : bool {
     if (place == CPlace.OLD_STYLE && (kind(p) == int(CTok.SEMI) || p.param_word > 0) && old_style_start_refused(p, at, typed)) {
         return false
     } elif (typed) {
         return true
-    } elif (kind(p) == int(CTok.UNKNOWN)) {
+    } elif (kind(p) == int(CTok.UNKNOWN) || (place == CPlace.BLOCK && kind(p) == int(CTok.IDENTIFIER) && attributed_name(p, at))) {
         stop(p, "expected identifier or '('")
         return false
     } elif (kind(p) == int(CTok.IDENTIFIER) && !continues_declarator(kind_at(p, 1))) {
@@ -2479,6 +2532,15 @@ def private untyped_start(var p : CParser; at : int; typed : bool; place : CPlac
         return false
     }
     return true
+}
+
+// a block item's specifier list from token `at` to the cursor is attributes alone, no `__extension__` before it, and
+// the identifier at the cursor is bound as an ordinary name: clang reads the item as a statement the attributes
+// cannot start and refuses the name
+[cold_path]
+def private attributed_name(p : CParser; at : int) : bool {
+    return (at > 0 && p.unit.toks[at - 1].kind != int(CTok.EXTENSION) && past_attributes(p, at) == p.pos
+        && sym(p) < length(p.scopes.binding) && p.scopes.binding[sym(p)] == CBinding.ORDINARY)
 }
 
 // true past clang's error after an old-style declaration's specifiers from token `at`, with no type specifier
@@ -2517,8 +2579,17 @@ def private implicit_int(var p : CParser; d : int; typed, file, first : bool) : 
     return true
 }
 
-// true past clang's implicit-int error for a parameter whose specifiers hold no type specifier, read with its
-// declarator `d` and attributes: at its name, or where an abstract declarator would hold one
+// true past clang's implicit-int error at member declarator `d`, whose declaration's specifiers hold no type
+// specifier, read with its width and attributes: at its name, at the `:` from token `colon` of an unnamed bit-field
+[cold_path]
+def private untyped_member(var p : CParser; d, colon : int) : bool {
+    return implicit_int(p, d, false, false, false) if (d >= 0)
+    return false if (p.failed)
+    failure(p, colon, "{c_where(p.unit, colon)}: {IMPLICIT_INT}")
+    p.pos = p.last
+    return true
+}
+
 // clang's error for a parameter from token `at` whose specifiers `specs` hold no type specifier and whose
 // declarator is empty: at `at` when the specifiers are attributes only, else implicit int at the cursor
 def private missing_parameter(var p : CParser; at, specs : int) {
@@ -2539,6 +2610,8 @@ def private refuse_parameter_word(var p : CParser; t : int) {
     p.pos = p.last
 }
 
+// true past clang's implicit-int error for a parameter whose specifiers hold no type specifier, read with its
+// declarator `d` and attributes: at its name, or where an abstract declarator would hold one
 def private untyped_parameter(var p : CParser; d : int) : bool {
     return false if (p.failed)
     let at = c_declarator_place(p.ast, d, p.pos)
@@ -2649,14 +2722,18 @@ def c_parameters_declare(var p : CParser; f : int) {
     let n = p.ast.nodes[f]
     for (at in range(max(n.c, 0), max(n.c, 0) + max(n.d, 0))) {
         let entry = p.prototype_bindings[at]
-        let binding = entry.y == int(CBinding.TYPEDEF) ? CBinding.TYPEDEF : entry.y == int(CBinding.ORDINARY) ? CBinding.ORDINARY : CBinding.NONE
-        c_declare(p, entry.x, binding)
+        if (entry.y == C_PROTOTYPE_ENUMERATOR) {
+            c_declare_enumerator(p, entry.x)
+        } else {
+            c_declare(p, entry.x, entry.y == int(CBinding.TYPEDEF) ? CBinding.TYPEDEF : entry.y == int(CBinding.ORDINARY) ? CBinding.ORDINARY : CBinding.NONE)
+        }
     }
 }
 
 //! a function definition after its first declarator, whose init-declarator is `id` and function
 //! declarator `f`: the name bound in the scope around it, then a scope for the parameters, which an
-//! old-style declaration list types, every name of the identifier list once; then the body. A bad
+//! old-style declaration list types, every name of the identifier list once; then the body, whose
+//! outermost block is that scope - its mark lent to `compound`, which opens and closes it. A bad
 //! byte or `__extension__`, which no declaration specifier list starts with, ends the list where
 //! clang wants the body - as its first token before the name is bound
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions")]
@@ -2671,21 +2748,24 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
         p.body_at = p.pos
         return -1
     }
-    var param = p.ast.nodes[f].op == 2 ? -1 : p.ast.nodes[f].b
+    let old_style = p.ast.nodes[f].op == 2
+    let fname = c_declarator_name(p.ast, p.ast.nodes[id].a)
+    if (old_style) {
+        c_old_style_bind(p, fname)
+    } elif (!redeclared(p, p.ast.nodes[id].a, CBinding.ORDINARY)) {
+        p.pos = p.last
+        return -1
+    } else {
+        c_declare(p, fname, CBinding.ORDINARY)
+    }
+    var param = old_style ? -1 : p.ast.nodes[f].b
     while (param >= 0) {
         array_context(p, p.ast.nodes[param].b, true, false, true)
         param = p.ast.nodes[param].next
     }
-    var clash = ""
-    if (p.ast.nodes[f].op == 2) {
-        clash = c_redefinition(p, c_declarator_name(p.ast, p.ast.nodes[id].a), CBinding.ORDINARY, false)
-    } elif (!redeclared(p, p.ast.nodes[id].a, CBinding.ORDINARY)) {
-        return -1
-    }
-    c_declare(p, c_declarator_name(p.ast, p.ast.nodes[id].a), CBinding.ORDINARY)
     c_scope_open(p)
     var old = CList()
-    if (p.ast.nodes[f].op == 2) {
+    if (old_style) {
         while (!p.failed && kind(p) != int(CTok.LBRACE) && kind(p) != int(CTok.UNKNOWN) && kind(p) != int(CTok.EXTENSION)) {
             c_append(p.ast, old, declaration(p, CPlace.OLD_STYLE, f))
         }
@@ -2704,14 +2784,20 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
         if (!p.failed && ended) {
             stop(p, FN_BODY)
         }
-        redefined(p, p.ast.nodes[id].a, clash)
+        if (!p.failed) {
+            let clash = c_old_style_redefinition(p, fname)
+            redefined(p, p.ast.nodes[id].a, clash)
+        }
         if (p.failed) {
             p.pos = p.last
         }
     }
     c_parameters_declare(p, f)
     p.body_at = p.pos
+    let mark = p.scopes.marks[length(p.scopes.marks) - 1]
+    p.scopes.marks |> pop()
     let text = p.failed ? -1 : compound(p)
+    p.scopes.marks |> push(mark)
     c_scope_close(p)
     let n = node(p, CNode.FUNC_DEF, at, extension, specs, id, old.head)
     p.ast.nodes[n].d = text
@@ -3154,20 +3240,26 @@ def private declaration_starts(p : CParser) : bool {
     }
     let k = p.unit.toks[t].kind
     if (k == int(CTok.ATTRIBUTE)) {
-        while (t < p.last && p.unit.toks[t].kind == int(CTok.ATTRIBUTE)) {
-            t++
-            var depth = 0
-            while (t < p.last) {
-                let a = p.unit.toks[t].kind
-                t++
-                depth += a == int(CTok.LPAREN) ? 1 : a == int(CTok.RPAREN) ? -1 : 0
-                break if (depth == 0)
-            }
-        }
-        return p.unit.toks[t].kind != int(CTok.SEMI) || p.unit.toks[p.pos].kind == int(CTok.EXTENSION)
+        return p.unit.toks[past_attributes(p, t)].kind != int(CTok.SEMI) || p.unit.toks[p.pos].kind == int(CTok.EXTENSION)
     }
     return ((k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)) || k == int(CTok.STATIC_ASSERT)
         || (type_starts_at(p, t) && !(k == int(CTok.IDENTIFIER) && p.unit.toks[min(t + 1, p.last)].kind == int(CTok.COLON))))
+}
+
+// the token past the `__attribute__((...))`s from token `t`
+def private past_attributes(p : CParser; t : int) : int {
+    var at = t
+    while (at < p.last && p.unit.toks[at].kind == int(CTok.ATTRIBUTE)) {
+        at++
+        var depth = 0
+        while (at < p.last) {
+            let a = p.unit.toks[at].kind
+            at++
+            depth += a == int(CTok.LPAREN) ? 1 : a == int(CTok.RPAREN) ? -1 : 0
+            break if (depth == 0)
+        }
+    }
+    return at
 }
 
 //! a compound statement at its `{` (C11 6.8.2): a scope and a nesting level, declarations and
@@ -3488,7 +3580,7 @@ def private asm_statement(var p : CParser) : int {
     if (goto_at >= 0 && sections > 0 && !p.failed) {
         asm_labels(p, sections)
     }
-    take(p, CTok.RPAREN)
+    take_plain(p, CTok.RPAREN)
     p.ast.nodes[n].last = p.failed ? p.ast.nodes[n].last : p.pos - 1
     take_semi(p, "after asm statement")
     if (goto_at >= 0) {

@@ -5,6 +5,7 @@ require strings
 require daslib/enum_trait
 require daslib/fio
 require daslib/strings_boost
+require daslib/apply
 require bison/bison_parser
 require ../c_grammar.das
 require ../c_dump.das
@@ -55,7 +56,7 @@ def test_c_lr_counts(t : T?) {
     let got <- read_unit(FIXTURE, true)
     t |> equal(got.tree, plain.tree)
     let want <- {
-        "turns" => 12610l, "defred_reads" => 2987l, "defaulted_reads" => 5434l, "lexer_calls" => 2528l,
+        "turns" => 7838l, "defred_reads" => 81l, "defaulted_reads" => 5434l, "lexer_calls" => 2528l,
         "action_reads" => 9704l, "shifts" => 2446l, "reductions" => 10001l, "free_units" => 4806l,
         "action_calls" => 5195l, "goto_reads" => 10001l, "dispatch_tests" => 0l, "state_writes" => 12447l,
         "token_writes" => 2446l, "token_reads" => 1814l, "value_reads" => 4888l, "value_writes" => 5195l,
@@ -110,6 +111,91 @@ def test_node_builders_make_no_call(t : T?) {
             t |> success(!named, "{path}: {trim(line)}")
         }
     }
+}
+
+// the field names of a value's struct, in declaration order
+def private field_names(value) : array<string> {
+    var names : array<string>
+    apply(value) $(name, field) {
+        names |> push(name)
+    }
+    return <- names
+}
+
+// each of `names` is set by builder line `line` of file `path`
+def private fields_set(t : T?; path, line : string; names : array<string>) {
+    for (name in names) {
+        t |> success(find(line, " {name} = ") >= 0, "{path}: field `{name}` not set in {trim(line)}")
+    }
+}
+
+[test(description = "every uninitialized-form builder of a CNodeRec or a CList in the parsers' sources names each field the struct has (DB-078): a field added to the struct and left out of a builder - whose value would be whatever the memory held - fails here, naming the line")]
+def test_node_builders_set_every_field(t : T?) {
+    var inscope node_fields <- field_names(CNodeRec())
+    var inscope list_fields <- field_names(CList())
+    t |> success(!empty(node_fields) && !empty(list_fields), "the structs' fields read: {node_fields} {list_fields}")
+    var builders = 0
+    for (path in NODE_BUILDERS) {
+        for (line in split(fread(path), "\n")) {
+            let node = find(line, "CNodeRec(uninitialized") >= 0
+            let list = find(line, "CList(uninitialized") >= 0
+            continue if (!node && !list)
+            builders++
+            if (node) {
+                fields_set(t, path, line, node_fields)
+            } else {
+                fields_set(t, path, line, list_fields)
+            }
+        }
+    }
+    t |> equal(builders, 6, "the uninitialized-form builder lines of c_ast.das, c_parser.das, c_lr.das and c_grammar.das")
+}
+
+// the string literals between double quotes on line `line`
+def private quoted(line : string) : array<string> {
+    var out : array<string>
+    let parts <- split(line, "\"")
+    for (i in range(length(parts))) {
+        if (i % 2 == 1) {
+            out |> push(parts[i])
+        }
+    }
+    return <- out
+}
+
+[test(description = "every grammar item string c_lr.das matches - whole, or as a prefix ending in a space - is an item of the grammar's state table, and every symbol it looks for after a kernel item's dot (`kernel_names`) stands after one: renaming a production or a symbol fails here, where the adapter would otherwise word an error otherwise with no compile error (review A-F7)")]
+def test_lr_item_literals(t : T?) {
+    var items : table<string; bool>
+    for (s in range(c_lr_state_count())) {
+        var inscope kernel <- invoke(c_lr_state_kernel, s)
+        for (item in kernel) {
+            items |> insert(item, true)
+        }
+    }
+    t |> success(!empty(items), "the state table is read")
+    var checked = 0
+    for (line in split(fread("frontend/c_lr.das"), "\n")) {
+        var inscope strings <- quoted(line)
+        for (q in strings) {
+            if (find(q, " ::= ") >= 0) {
+                checked++
+                let prefix = ends_with(q, " ")
+                var found = false
+                for (item in keys(items)) {
+                    found = found || (prefix ? starts_with(item, q) : item == q)
+                }
+                t |> success(found, "c_lr.das matches the item `{q}`, which no state holds")
+            } elif (find(line, "kernel_names(") >= 0 && find(q, " ") < 0 && !empty(q)) {
+                checked++
+                var found = false
+                for (item in keys(items)) {
+                    found = found || find(item, " . {q}") >= 0
+                }
+                t |> success(found, "c_lr.das looks for `{q}` after a kernel item's dot, which no item holds there")
+            }
+        }
+    }
+    t |> success(checked >= 10, "literals checked: {checked}")
 }
 
 [test(description = "decl_scan is on no call cycle: members_token answers OPENER_AGAIN after it pushes a member's declaration bracket and decl_scan reads the token again in its own loop, so the inliner considers decl_scan's callees")]

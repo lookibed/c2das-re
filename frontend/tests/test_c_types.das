@@ -640,6 +640,37 @@ def private rejected_as_clang(t : T?; rows : array<tuple<string; string>>) {
     }
 }
 
+// the first error of unit `text` (named `t.c`) as Dumper C raises it, read by `parser`: the parser's, or the builder's
+// of the constructs complete before it (`c_ir_unit_error`)
+def private first_error(text : string; parser : CParserKind) : string {
+    var p : CParser
+    c_parser_open_text(p, text, "t.c")
+    let u = c_unit_by(p, parser)
+    var r = new CIr
+    c_ir_open(*r, target_lp64_linux(), "")
+    var err = ""
+    try {
+        err = c_ir_unit_error(*r, p, u, parser)
+    } recover {
+        err = "panic"
+    }
+    delete_tu(r.tu)
+    unsafe {
+        delete r
+    }
+    return err
+}
+
+[test(description = "a parse error right after an attributed null statement: the builder of the constructs before it places that statement at the end that stands for its `;`, reading no token past the end, with either parser - the parser's error stands (clang's statement-attribute errors there are an open item)")]
+def test_prefix_attributed_null_statement(t : T?) {
+    for (parser in fixed_array(CParserKind.RD, CParserKind.LR)) {
+        for (text in fixed_array("int x; void f(void)\{ if (1) __attribute__((unused)) x = 1; \}", "int x; void f(int a)\{ switch (a) \{ case 1: __attribute__((fallthrough)) x = 1; \} \}")) {
+            let err = first_error(text, parser)
+            t |> success(starts_with(err, "parser: t.c:1:"), "{parser} {text}: {err}")
+        }
+    }
+}
+
 [test(description = "an attribute on a declaration kind clang errors on - fallthrough on any declaration or outside a switch, weak with internal linkage, weakref in a block, no_sanitize, section and tls_model where clang's subjects exclude them - is clang's error at its name, before a refusal")]
 def test_attribute_errors_kinds(t : T?) {
     rejected_as_clang(t, [

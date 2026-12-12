@@ -44,9 +44,10 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   after a complete declarator is refused, `c_lr_on_error` raises it first, at the name the `ndirect` name action
   recorded (`c_lr_untyped_name`) - except after a file-scope function declarator, which keeps a typed one's
   order (`untyped_typed_order`). An identifier right after the list that no declarator continues
-  (`continues_declarator`) is clang's `unknown type name` at it (`specs_end`). A member declaration reads the
-  same way: `untyped_mhead` (the same precedence), the error in the `mdecl` actions at its first member's name
-  (`c_lr_untyped_member`), and a width's `:` continues a member's name (`continues_member`).
+  (`continues_declarator`) is clang's `unknown type name` at it (`specs_end`); in a block item whose specifiers are
+  attributes alone, a name bound as an ordinary identifier is `expected identifier or '('` at it (`attributed_name`). A member declaration reads the
+  same way: `untyped_mhead` (the same precedence), the error in the `mdecl` actions at its first member's name,
+  or at the `:` of an unnamed bit-field before any (`c_lr_untyped_member`), and a width's `:` continues a member's name (`continues_member`).
   A parameter's: `untyped_phead` / `untyped_phead_na`, whose `param` rules raise it in `c_lr_untyped_param`
   after binding the name - at the name, or where an abstract declarator would hold one (`c_declarator_place`); with
   attributes alone and no declarator, `expected parameter declarator` at the parameter's first token instead
@@ -120,8 +121,11 @@ action (`c_lr_init_declarator`) binds it as a typedef name under `typedef` - the
 declaration's specifier list, pushes on `CLrLexer.decl_specs` from the list's storage set and the
 declaration's reduce pops - else as an ordinary identifier, and a parameter's action binds its name
 in the prototype scope. Each runs before the
-next identifier is scanned: the token held when they reduce is a `,`, `;`, `=`, `)` or `{`, never an
-identifier, so no held token needs the `reclassify` hook. The function declarator's action keeps
+next identifier is scanned: the token held when they reduce is a `,`, `;`, `=`, `)` or `{` - or, at an
+old-style definition's `decl_head`, the declaration list's first token, which may be a typedef name or a
+specifier keyword. That binding is the function's own name, made only when the scope binds the name as no
+other kind (`c_old_style_bind`; the redefinition is raised after the list, `c_old_style_redefinition`), so a
+typedef name held there keeps its class and no held token needs the `reclassify` hook. The function declarator's action keeps
 the prototype scope's bindings in `prototype_bindings` and closes the scope as `parameters` does
 (`c_lr_close_params`, `D_FUNCTION`'s `c` and `d`); its state after `)` is consistent, so the
 default reduction closes the scope before the token after `)` is scanned. The `decl_head` action
@@ -141,7 +145,8 @@ still binds the name of the parameter it was reading and keeps each open prototy
 bindings as it unwinds - observable in `prototype_bindings`; the name actions of `pdirect` and `qdirect`
 (`c_lr_param_named`) hold that name on the parameter list's bracket (`CLrBracket.name`, cleared by the
 parameter's action, `c_lr_param_bound`) and the entry closes the
-open scopes innermost first the same way (`c_lr_close_scopes`).
+open scopes innermost first the same way (`c_lr_close_scopes`) - a statement expression's block and statements inside
+a parameter list before the list's own scope, unkept.
 
 `typeof` and `_Alignas` among the specifiers are their own terminals; the adapter hands the `(` after
 one on as itself, on the keyword before it alone: past the specifiers the declarator path hands the same `(` on. The unit productions `tof_kw ::= TYPEOF`, `record_kw ::= STRUCT | UNION` and

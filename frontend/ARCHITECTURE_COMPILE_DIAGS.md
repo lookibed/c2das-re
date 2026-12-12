@@ -203,5 +203,5 @@ the missing-token place (`c_missing_place`) read.
 An old-style definition whose identifier list names a parameter no declaration typed is clang's
 `parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int` at that
 name - the last such name, as clang reports them last first - and the definition's own redefinition
-error comes after it: both parsers hold it until the declaration list is read (`definition`;
-`kr_clash_held`, `kr_clash_raised`).
+error comes after it: both parsers raise it once the declaration list is read (`definition`,
+`c_old_style_redefinition`; `old_style_redeclared` after `listed_typed`).

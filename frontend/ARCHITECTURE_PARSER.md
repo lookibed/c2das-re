@@ -121,8 +121,8 @@ each integer set with GNU's `_Complex` too; `float` with `_Complex`; `long`, `do
 `typeof` alone. A specifier already in the set, or one that takes the set outside them all, is an
 error at its token, `expected a type specifier that combines with those before it` (`(int int)`,
 `(short double)`, `(T int)`, `(int struct S)`, `(_Complex _Bool)`). `_Complex` alone stays, as
-clang takes it for `_Complex double`. With no type specifier a list reads on as clang's: `static x ++` is `unknown
-type name`, else implicit `int` is an error at the name once the declarator is complete, where an abstract one would
+clang takes it for `_Complex double`. With no type specifier a list reads on as clang's: a block item of attributes alone before a name bound as an ordinary
+identifier is `expected identifier or '('` at it (`attributed_name`), `static x ++` is `unknown type name`, else implicit `int` is an error at the name once the declarator is complete (an unnamed bit-field's at its `:`), where an abstract one would
 hold it (`c_declarator_place`; `expected a type` past the list in `_Atomic(`, `_Alignas(` and the builtins), a
 file-scope function keeps a typed one's order, and `const;` declares nothing. No combination check is left for types.
 
@@ -168,12 +168,13 @@ The parser stops at the first error: `failed` is set, `err` holds `file:line:col
 and the cursor moves to the EOF token, so every loop ends; every loop consumes a token or stops. A missing `;`, label
 `:`, `(`, `)`, `]`, builtin's `,` or expression is clang's error (`ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`);
 other malformed input reads `expected <what>, got '<token>'` (`got end of input` at the end), a `;` right before the
-`)` or `]` it expects clang's `unexpected ';' before ')'`. A construct the parser does not take reads
-`<construct> is not parsed`: a label address `&&label`, a computed goto `goto *`, `asm goto`, a nested function
-definition, `_Generic`, `__int128`, `_Imaginary`, `__auto_type`, `__real__`, `__imag__` and `__label__`. `asm goto` is
-read whole first and its refusal held in `refusal` (`refuse_later`) until the unit's end, so an error clang raises
-later comes first, the read's too (`ARCHITECTURE_COMPILE_DIAGS.md#c-first-error`); a held refusal stands before any
-later one.
+`)`, `]` or initializer list's `}` it expects clang's `unexpected ';' before ')'` - not before an asm statement's or
+`__builtin_va_arg`'s `)` or a record or enum body's `}`, where clang reads the `;` as any token (`take_plain`). A
+construct the parser does not take reads `<construct> is not parsed`: a label address `&&label`, a computed goto
+`goto *`, `asm goto`, a nested function definition, `_Generic`, `__int128`, `_Imaginary`, `__auto_type`, `__real__`,
+`__imag__` and `__label__`. `asm goto` is read whole first and its refusal held in `refusal` (`refuse_later`) until the
+unit's end, so an error clang raises later comes first, the read's too (`ARCHITECTURE_COMPILE_DIAGS.md#c-first-error`);
+a held refusal stands before any later one.
 
 Recursion is bounded so that deep input ends in a located refusal, never in a stack overflow,
 which ends the daslang context. A level is opened by each assignment expression, constant
@@ -185,8 +186,8 @@ cycle of the parser's calls passes one of them. The 257th level is refused as `n
 
 The bound comes from the stack. Under the interpreter a level costs the frames between two
 openings, measured by the deepest input of each form that fits a 1 MiB stack: 80 bytes for a cast,
-an assignment, a `?:` arm or a `*`; 112 for a brace; 160 for a prefix operator; 320 for a parameter
-list or a `typeof`; 529 for a call; 593 for a parenthesis or a subscript; and 658, the most, for a
+an assignment, a `?:` arm or a `*`; 112 for a brace; 160 for a prefix operator; 269 for an `_Atomic(`
+type name; 320 for a `typeof`; 424 for a parameter list; 529 for a call; 593 for a parenthesis or a subscript; and 658, the most, for a
 `__builtin_offsetof` designator's index. The declarator forms cost less: 80 bytes for a pointer or a
 parenthesised declarator, 112 for a parameter list with a pointer declarator in it, 417 for a
 parameter list alone, 353 for a `typeof` in a declaration, 278 for a `sizeof` of an array type in
@@ -277,7 +278,7 @@ pointer to a function, or an asm label, which clang rejects on a definition; und
 `function definition declared 'typedef'`. Attributes after the declarator stay, as clang takes them. A definition's
 own parameters take no `[*]` at any level, as clang requires a bound there; a prototype inside one may.
 
-The function's name is bound as an ordinary identifier around the definition. Then a scope opens for the parameters. After an identifier list, the old-style
+The function's name is bound as an ordinary identifier around the definition, its redefinition refused before a parameter's `[*]`, or after an old-style declaration list as clang reads the list first - the name left unbound for the list then (`c_old_style_bind`, `c_old_style_redefinition`). Then a scope opens for the parameters. After an identifier list, the old-style
 declaration list follows: each declaration takes `register` alone as its storage class, no initializer and no asm label (`;` wanted at either after the name's checks,
 the label unread), an array in it a qualifier or `static` as a parameter's but no `[*]`; it declares at least one name (`declaration does not declare a parameter`, a tag or enum body alone included), and names of the identifier
 list, each once (`expected a name of the identifier list`, `expected a parameter declared once`); a typedef name in it is a type as anywhere. Its specifiers combine
@@ -289,12 +290,12 @@ refused once the attributes right after it are read. A name the list leaves unty
 
 A prototype's scope is kept as it closes: the function declarator's node holds the run of
 bindings the scope made (`c` and `d` into `prototype_bindings`), the parameters and every
-enumerator a parameter's type declared. `c_parameters_declare` makes them again in the innermost
+enumerator a parameter's type declared, as one. `c_parameters_declare` makes them again in the innermost
 scope, so a body reads `typedef char T; int f(enum { T = 1 } x) { return sizeof(T); }` with `T` the
 enumerator, as clang does. An identifier list opens no prototype scope: its names are bound by the declaration
 list, in the definition's scope.
 
-The body is a compound statement (`ARCHITECTURE_STATEMENTS.md` section 23) read in the scope the
-definition opens, which `c_parameters_declare` fills with the definition's own prototype scope: a
-parameter or an enumerator of a parameter's type shadows a typedef name in the body, and the name
-is a type again after it.
+The body is a compound statement (`ARCHITECTURE_STATEMENTS.md` section 23) whose outermost block is
+the scope the definition opens (C11 6.2.1p4), filled by `c_parameters_declare` with the definition's
+own prototype scope: a parameter or an enumerator of a parameter's type shadows a typedef name in the
+body and the name is a type again after it, but the body's own declaration of it is a redefinition.

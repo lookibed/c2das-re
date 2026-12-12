@@ -161,8 +161,8 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("for_step", "expr RPAREN") <| $(e : int; t : CLrToken) => e
     rule("for_step", "END_CUT") <| $(t : CLrToken) => -1
     rule("statement", "compound")
-    rule("compound", "LBRACE RBRACE") <| $(l : CLrToken; r : CLrToken) => c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.COMPOUND, l.index, 0, -1), r)
-    rule("compound", "LBRACE block_items RBRACE") <| $(l : CLrToken; items : int2; r : CLrToken) => c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.COMPOUND, l.index, 0, items.x), r)
+    rule("compound", "LBRACE RBRACE") <| $(l : CLrToken; r : CLrToken) => c_lr_block_closed(p.lexer, c_lr_node(p.lexer.cp, CNode.COMPOUND, l.index, 0, -1), r)
+    rule("compound", "LBRACE block_items RBRACE") <| $(l : CLrToken; items : int2; r : CLrToken) => c_lr_block_closed(p.lexer, c_lr_node(p.lexer.cp, CNode.COMPOUND, l.index, 0, items.x), r)
     rule("block_items", "statement") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
     rule("block_items", "block_items statement") <| $(l : int2; n : int) => c_lr_append(p.lexer.cp, l, n)
     rule("statement", "SWITCH LPAREN expr RPAREN statement") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int) => c_lr_node(p.lexer.cp, CNode.SWITCH, k.index, 0, e, s)
@@ -836,14 +836,14 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("mdecl", "mhead") <| $(h : int3) : int {
         let n = c_lr_member(p.lexer.cp, h.x, h.y, h.z, int2(-1, -1))
-        if (n < 0 || !c_lr_untyped_member(p.lexer, h.y)) {
+        if (n < 0 || !c_lr_untyped_member(p.lexer, h)) {
             bison_refuse(p, p.lexer.cp.err)
         }
         return n
     }
     rule("mdecl", "mhead attrs") <| $(h : int3; a : int2) : int {
         let n = c_lr_member(p.lexer.cp, h.x, h.y, h.z, a)
-        if (n < 0 || !c_lr_untyped_member(p.lexer, h.y)) {
+        if (n < 0 || !c_lr_untyped_member(p.lexer, h)) {
             bison_refuse(p, p.lexer.cp.err)
         }
         return n
@@ -1007,16 +1007,16 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
             c_lr_fail(p.lexer.cp, c_lr_static_at(p.lexer.cp, h.x, r.index), "'static' may not be used without an array size")
             bison_refuse(p, p.lexer.cp.err)
         }
-        return int4(h.x, h.y | (c_lr_at_prefix_end(p.lexer.cp, r) ? 8 : 0), h.z, -1)
+        return int4(h.x, h.y | c_lr_array_end(p.lexer, r), h.z, -1)
     }
     rule("array", "array_head STAR RBRACKET") <| $(h : int4; s : CLrToken; r : CLrToken) : int4 {
         if ((h.y & 1) != 0) {
             c_lr_fail(p.lexer.cp, c_lr_static_at(p.lexer.cp, h.x, s.index), "'static' may not be used with an unspecified variable length array size")
             bison_refuse(p, p.lexer.cp.err)
         }
-        return int4(h.x, 2 | (c_lr_at_prefix_end(p.lexer.cp, r) ? 8 : 0), h.z, -1)
+        return int4(h.x, 2 | c_lr_array_end(p.lexer, r), h.z, -1)
     }
-    rule("array", "array_head assign RBRACKET") <| $(h : int4; e : int; r : CLrToken) => int4(h.x, h.y | (c_lr_at_prefix_end(p.lexer.cp, r) ? 8 : 0), h.z, e)
+    rule("array", "array_head assign RBRACKET") <| $(h : int4; e : int; r : CLrToken) => int4(h.x, h.y | c_lr_array_end(p.lexer, r), h.z, e)
     rule("array_head", "LBRACKET") <| $(t : CLrToken) : int4 {
         c_lr_array_open(p.lexer)
         return int4(t.index, 0, -1, -1)
@@ -1089,10 +1089,12 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("declaration", "untyped_head decl_head compound") <| $(s : int4; n : int; body : int) : int {
         p.lexer.decl_specs |> pop()
+        bison_refuse(p, c_lr_untyped_definition(p.lexer))
         return -1
     }
     rule("declaration", "untyped_head decl_head old_decls kr_open compound") <| $(s : int4; n : int; l : int2; k : int; body : int) : int {
         p.lexer.decl_specs |> pop()
+        bison_refuse(p, c_lr_untyped_definition(p.lexer))
         return -1
     }
     rule("decl_body", "dspecs init_decls SEMI") <| $(s : int4; l : int2; t : CLrToken) : int3 {
@@ -1590,6 +1592,7 @@ def private lr_entry(var p : CLrParser; lead : int; file_place : bool = false) :
     p.lexer.untyped_name = -1
     p.lexer.decl_index = 0
     p.lexer.idlist_at = -1
+    p.lexer.list_first = 0
     p.lexer.ptr_attr = false
     p.lexer.ptr_qual = -1
     p.lexer.at_end = false
@@ -1751,6 +1754,9 @@ def private lr_type_name_at(var cp : CParser) : int {
     cp <- inner.lexer.cp  // nolint:PERF030 - cp was moved into inner above and holds nothing
     return n
 }
+
+//! The count of the grammar's LR states: the rows of its `state_items` table, each read by `c_lr_state_kernel`.
+def c_lr_state_count() : int => length(c_lr_items)
 
 //! `c_lr_state_kernel`: state `s`'s kernel items in words, from the grammar's `state_items` table
 def private lr_state_kernel(s : int) : array<string> => <- clone_to_move(c_lr_items[s])
