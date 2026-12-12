@@ -3224,7 +3224,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         return BisonAnswer(text = "unexpected type name '{c_spelling(p.lexer.cp.unit, idx)}': expected identifier", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     } elif (kernel_names(r.read_states, 0, [ "gmark" ])) {
         let text = (tk.kind == int(CTok.RPAREN) ? "argument required after attribute"
-            : tk.kind == int(CTok.UNKNOWN) ? "expected ')'" : semi_before(p.lexer, idx, "')'") ? "unexpected ';' before ')'" : c_missing_rparen(p.lexer.cp, idx))
+            : semi_before(p.lexer, idx, "')'") ? "unexpected ';' before ')'" : c_missing_rparen(p.lexer.cp, idx))
         return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     }
     if (tk.kind == int(CTok.ELLIPSIS) && idx > 0 && p.lexer.cp.unit.toks[idx - 1].kind == int(CTok.LPAREN)) {
