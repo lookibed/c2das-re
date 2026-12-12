@@ -487,7 +487,27 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int x; void f(void)\{ __attribute__((unused)) const x = 1; \}\n", "S30-a22 1:52: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:52: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
     ("int x; __attribute__((unused)) x y;\n", "S30-a23 1:32: unknown type name 'x'", "error: t.c:1:32: unknown type name 'x'"),
     ("int x; void g(__attribute__((unused)) x y);\n", "S30-a24 1:39: unknown type name 'x'", "error: t.c:1:39: unknown type name 'x'"),
-    ("int x; struct S \{ __attribute__((packed)) x y; \};\n", "S30-a25 1:43: unknown type name 'x'", "error: t.c:1:43: unknown type name 'x'"))
+    ("int x; struct S \{ __attribute__((packed)) x y; \};\n", "S30-a25 1:43: unknown type name 'x'", "error: t.c:1:43: unknown type name 'x'"),
+    ("typedef int T; void f(void)\{ int T; \} int T;\n", "S30-r1 1:43: redefinition of 'T' as different kind of symbol", "error: t.c:1:43: redefinition of 'T' as different kind of symbol"),
+    ("enum \{ A \}; void f(void)\{ int A; \} int A;\n", "S30-r2 1:40: redefinition of 'A' as different kind of symbol", "error: t.c:1:40: redefinition of 'A' as different kind of symbol"),
+    ("enum \{ A \}; void f(int A); int A;\n", "S30-r3 1:32: redefinition of 'A' as different kind of symbol", "error: t.c:1:32: redefinition of 'A' as different kind of symbol"),
+    ("enum \{ A, A \};\n", "S30-r4 1:11: redefinition of enumerator 'A'", "error: t.c:1:11: redefinition of enumerator 'A'"),
+    ("int A; enum \{ A \};\n", "S30-r5 1:15: redefinition of 'A'", "error: t.c:1:15: redefinition of 'A'"),
+    ("_Atomic(int) x; _Atomic(_Atomic(int) *) y;\n", "S30-r6 accepted", ""),
+    ("void f(static const @);\n", "S30-r7 1:8: invalid storage class specifier in function declarator", "error: t.c:1:8: expected 'register' as a parameter's storage class, got 'static'"),
+    ("void f(const @);\n", "S30-r8 1:14: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:14: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("void f(void)\{ const @; \}\n", "S30-r9 1:21: expected identifier or '('", "error: t.c:1:21: expected identifier or '('"),
+    ("void f(const (void));\n", "S30-r10 1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("void f(const [3]);\n", "S30-r11 1:14: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:14: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("void f(const x y);\n", "S30-r12 1:14: unknown type name 'x'", "error: t.c:1:14: unknown type name 'x'"),
+    ("void f(const *);\n", "S30-r13 1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("void f(__attribute__((unused)) @);\n", "S30-r14 1:8: expected parameter declarator", "error: t.c:1:8: expected parameter declarator"),
+    ("int f(a) _Noreturn int a; \{ return a; \}\n", "S30-r15 1:10: '_Noreturn' keyword must precede function declarator", "error: t.c:1:10: expected 'register' as a parameter's storage class, got '_Noreturn'"),
+    ("int f(a) static extern int a; \{ return a; \}\n", "S30-r16 1:17: cannot combine with previous 'static' declaration specifier", "error: t.c:1:17: expected a storage class that combines with those before it, got 'extern'"),
+    ("void f(static int x);\n", "S30-r17 1:8: invalid storage class specifier in function declarator", "error: t.c:1:8: expected 'register' as a parameter's storage class, got 'static'"),
+    ("void f(int a, static @);\n", "S30-r18 1:15: invalid storage class specifier in function declarator", "error: t.c:1:15: expected 'register' as a parameter's storage class, got 'static'"),
+    ("typedef int T; void f(void)\{ typedef int U; \{ typedef long T; \} T x; \}\n", "S30-r19 accepted", ""),
+    ("void f(void)\{ enum \{ A \}; \{ int A; \} enum \{ B = A \}; \}\n", "S30-r20 accepted", ""))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -496,7 +516,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, a block item of attributes alone before an ordinary name and its look-alikes elsewhere, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, a block item of attributes alone before an ordinary name and its look-alikes elsewhere, names redeclared after an inner scope closed, enumerator redefinitions, `_Atomic(` types, parameters' refused words, untyped parameters and block items, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
