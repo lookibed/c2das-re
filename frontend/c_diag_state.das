@@ -53,7 +53,7 @@ def private action_state(action : string) : CDiagState {
 //! saw.
 [arch(at="ARCHITECTURE_CLANG_ERRORS.md#c-diag-state")]
 def c_warning_state(unit : CUnit; group : string; tok : int; initial : CDiagState) : CDiagState {
-    return CDiagState.ignored if (unit.toks[tok].system)
+    return CDiagState.ignored if (unit.toks[tok].system_header)
     var state = initial
     var pushed : array<CDiagState>
     for (e in unit.pp.pragmas) {

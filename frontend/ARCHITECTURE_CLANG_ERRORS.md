@@ -29,7 +29,7 @@ error and is typed as clang groups it.
 warning (which the project's `-w` hides) or ignored - from the two states the preprocessor keeps,
 and `c_clang_warning_error` raises a warning clang maps to an error by default only where that
 state is error. At a token whose expansion place is a system header's line
-(`CToken.system`, `pp_system_line` as the token's inclusion read it; `ARCHITECTURE_PP_SYSTEM.md`)
+(`CToken.system_header`, `pp_system_line` as the token's inclusion read it; `ARCHITECTURE_PP_SYSTEM.md`)
 every group is ignored, a group mapped to an error included: clang hides `-Wparentheses` and
 `-Wint-conversion` there, under a pragma `error` too. Elsewhere the group starts at its default and
 the diagnostic pragmas of the ledger (`ARCHITECTURE_PP_PRAGMAS.md#pp-pragma-diagnostic`, only those
