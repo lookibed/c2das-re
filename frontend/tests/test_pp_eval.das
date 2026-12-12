@@ -412,6 +412,18 @@ def test_has_embed_lookup(t : T?) {
     t |> equal(stream(pp), "found")
 }
 
+[test(description = "a quoted __has_embed name in both the includer's folder and the working directory is the includer's folder's file, as clang 22's embed lookup takes it (a non-empty file there answers 1, the empty one in the working directory would answer 2)")]
+def test_has_embed_includer_first(t : T?) {
+    var mem = new PpMemoryProvider()
+    mem->add("main.c", "#include <h.h>\n")
+    mem->add("inc/h.h", "#if __has_embed(\"both.bin\") == 1\nincluder\n#elif __has_embed(\"both.bin\") == 2\nworking\n#endif\n")
+    mem->add("inc/both.bin", "A")
+    mem->add("both.bin", "")
+    var pp : Preprocessor
+    pp_expand_start(pp, mem, "main.c", array<string>(), array<string>("inc"), 1000000000l)
+    t |> equal(stream(pp), "includer")
+}
+
 [test(description = "a feature query in the text is answered as in an #if line, pinned against clang 22's -E under the dumper's flags: the dialect table's value, __has_c_attribute's with clang's L")]
 def test_queries_in_text(t : T?) {
     let r = run_text(("a __has_attribute(unused) __has_c_attribute(nodiscard) __has_builtin(__builtin_expect) __has_feature(c_alignas) __has_extension(c_alignas)\n" +

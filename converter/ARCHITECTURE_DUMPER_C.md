@@ -43,13 +43,21 @@ root, as clang run from the root prints it, a header named by the longest folder
 it, as Dumper A names a file. `include_files` is refused by name: the preprocessor reads no forced
 include.
 
-`dumper_c_tu_files` also gives the files the preprocessor opened for the unit, once each, in the
-order it first opened them, each by its full path (the provider's `identity`, the
-`get_full_file_name` of the path it opened): the main file first, every header it read beside the
-file, in an include folder or among the own headers under `frontend/include/`, nested ones too;
-not a header an `#include` in a skipped `#if` branch names, and not the predefined text. A
-failed run gives the files opened up to the failure; a run refused before the preprocessor opens
-the main file gives none. `dumper_c_tu` is the same run without the list.
+`dumper_c_tu_files` also gives two lists, the preprocessor's (`frontend/ARCHITECTURE_PP.md`
+section 7). `files` holds every file whose bytes or existence the unit read, once each, in the
+order first touched, each by its full path (the provider's `identity`, the `get_full_file_name`
+of the path it opened): the main file first, every header it read beside the file, in an include
+folder or among the own headers under `frontend/include/`, nested ones too, every `#embed`
+resource, and every file `__has_include`, `__has_include_next`, `__has_embed` or
+`#pragma GCC dependency` found, as clang's `-M` lists them; not a header an `#include` in a
+skipped `#if` branch names, and not the predefined text. `absent` holds every path a lookup tried
+and found nothing at, once each, by full path: a query's absent target, and each earlier
+candidate of a file the search found (the includer's folder for a `"..."` name, the include
+folders before the one that holds it); clang's `-M` lists none of them, and none is in `files`.
+A consumer that keeps a unit's output depends on both: a file of `files` changed or gone, or a
+file created at a path of `absent`, changes what the unit reads. A failed run gives what was
+touched up to the failure; a run refused before the preprocessor opens the main file gives
+none. `dumper_c_tu` is the same run without the lists.
 
 ## 3. In process and the child {#in-process}
 
