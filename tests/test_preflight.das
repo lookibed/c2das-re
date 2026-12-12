@@ -172,8 +172,38 @@ def test_lane_verdicts(t : T?) {
             t |> success(before(out, "SLOW-AFTER-SLEEP", "[tests] {slow} "), "--jobs {jobs}: the line follows the suite's output: {out}")
         }
     }
-    t |> run("converter/tests' default limit is 4800 s, the env override replacing it") @(t : T?) {
-        t |> success(fread("scripts/preflight.sh") |> contains("PREFLIGHT_SUITE_TIMEOUTS-compare/tests=3600 converter/tests=4800 ports/tests=2400}"), "the default suite_timeouts of scripts/preflight.sh")
+    t |> run("the default limits are converter/tests 4800 s and ports/tests 3300 s, the env override replacing them") @(t : T?) {
+        t |> success(fread("scripts/preflight.sh") |> contains("PREFLIGHT_SUITE_TIMEOUTS-compare/tests=3600 converter/tests=4800 ports/tests=3300}"), "the default suite_timeouts of scripts/preflight.sh")
+    }
+    rmdir_rec(dir)
+}
+
+[test]
+def test_timeout_overrides(t : T?) {
+    var dir_error : string
+    let dir = create_temp_directory("c2das_preflight_overrides", dir_error)
+    t |> equal(dir_error, "")
+    stand_ins(dir)
+    let fast = path_join(dir, "fast")
+    t |> run("an override that is no positive count is refused before any suite runs, the entry named") @(t : T?) {
+        for (value in ["0", "-1", "abc", "", "00"]) {
+            let entry = "{fast}={value}"
+            var out : string
+            t |> equal(budgeted_lane(fast, "2", entry, "", out), 1, "'{entry}': {out}")
+            t |> success(out |> contains("[FAIL] tests - PREFLIGHT_SUITE_TIMEOUTS entry '{entry}': the limit is not a positive count of seconds\n"), "'{entry}': {out}")
+            t |> success(!(out |> contains("[tests] ")), "'{entry}': no suite ran: {out}")
+        }
+        var out : string
+        t |> equal(budgeted_lane(fast, "2", fast, "", out), 1, out)
+        t |> success(out |> contains("[FAIL] tests - PREFLIGHT_SUITE_TIMEOUTS entry '{fast}': the limit is not a positive count of seconds\n"), out)
+    }
+    t |> run("an override naming no suite of the lane is refused; a default suite's name is one") @(t : T?) {
+        let unknown = path_join(dir, "no/such/suite")
+        var out : string
+        t |> equal(budgeted_lane(fast, "2", "{unknown}=5", "", out), 1, out)
+        t |> success(out |> contains("[FAIL] tests - PREFLIGHT_SUITE_TIMEOUTS entry '{unknown}=5': no suite of the lane is named {unknown}\n"), out)
+        t |> equal(budgeted_lane(fast, "2", "{fast}=60 converter/tests=4800", "", out), 0, out)
+        t |> success(wall_line(out, fast) |> ends_with(" s of 60 s"), out)
     }
     rmdir_rec(dir)
 }
@@ -209,6 +239,13 @@ def test_fetch_skips(t : T?) {
             t |> success(!(out |> contains("a suite is red")), "--jobs {jobs}: {out}")
             t |> equal(lane("{noscript};{fast}", "{jobs}", "", out), 1, "--jobs {jobs}: {out}")
             t |> success(out |> contains("[FAIL] tests - a test skipped for a missing fetch, {noscript}: no fetch/dasX: scripts/fetch_dasx.sh\n"), "--jobs {jobs}: {out}")
+        }
+    }
+    t |> run("a missing-fetch skip in an isolated suite fails the lane, in parallel (isolated mode) and with --jobs 1") @(t : T?) {
+        var out : string
+        for (jobs in ["2", "1"]) {
+            t |> equal(lane("{nofetch};{fast}", jobs, nofetch, out), 1, "--jobs {jobs}: {out}")
+            t |> success(out |> contains("[FAIL] tests - a test skipped for a missing fetch, {nofetch}: no stand/fetch/x: run stand/fetch.sh\n"), "--jobs {jobs}: {out}")
         }
     }
     t |> run("a skip by design, naming no fetch script, passes the lane") @(t : T?) {
@@ -254,6 +291,17 @@ def test_per_file_lane(t : T?) {
             t |> success(!(out |> contains("PER-1-DONE")) && !(out |> contains("PER-2-DONE")), "--jobs {jobs}: {out}")
             t |> success(out |> contains("[tests] {per} timeout: ran past its limit of 2 s per file\n"), "--jobs {jobs}: {out}")
             t |> success(out |> contains("[FAIL] tests - timeout: {per} ran past its limit of 2 s"), "--jobs {jobs}: {out}")
+        }
+    }
+    t |> run("a per-file suite with a red file and a timed-out file is named under both, in parallel and with --jobs 1") @(t : T?) {
+        let perboth = path_join(dir, "perboth")
+        mkdir_rec(perboth)
+        fwrite(path_join(perboth, "test_a_red.das"), fread(path_join(dir, "perred/test_a_red.das")))
+        fwrite(path_join(perboth, "test_b_slow.das"), fread(path_join(dir, "slow/test_slow.das")))
+        var out : string
+        for (jobs in ["2", "1"]) {
+            t |> equal(budgeted_lane("{perboth};{fast}", jobs, "{perboth}=1", perboth, out), 1, "--jobs {jobs}: {out}")
+            t |> success(out |> contains("[FAIL] tests - timeout: {perboth} ran past its limit of 1 s per file; a suite is red: {perboth}\n"), "--jobs {jobs}: {out}")
         }
     }
     t |> run("a red file reddens a per-file suite and the files after it still run, in parallel and with --jobs 1") @(t : T?) {

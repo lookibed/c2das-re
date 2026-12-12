@@ -176,35 +176,61 @@ iso_threads=2
 # the per_file_suites run one dastest per test file, one after another, so each file has the suite's
 # whole-run budget to itself; PREFLIGHT_PER_FILE_SUITES replaces the list (a space between suites)
 read -ra per_file_suites <<< "${PREFLIGHT_PER_FILE_SUITES-lua/tests}"
-# a suite's whole-run budget in seconds where dastest's default (1200) is too short on a loaded box:
-# compare/tests converts real projects in test_projects.das (13 minutes alone under load) and shares a
-# work folder, so it cannot run isolated; ports/tests runs whole stand-in publishes in test_publish.das
-# (15 minutes alone, past 1200 s under the full lane). A limit is about twice the suite's wall time
-# under load: converter/tests (about 1100 test files on two isolated workers) took 1810 s beside one
-# other job, 1310 s alone on a quiet box, and ran past 2400 s under the full lane, so 4800 s is twice
-# that loaded wall. The lane prints every suite's wall time beside its limit, so the margin shows in
-# each run. PREFLIGHT_SUITE_TIMEOUTS replaces the list, `suite=seconds`
-read -ra suite_timeouts <<< "${PREFLIGHT_SUITE_TIMEOUTS-compare/tests=3600 converter/tests=4800 ports/tests=2400}"
+# a suite's whole-run budget in seconds where dastest's default (1200) is too short on a loaded box.
+# A limit is about twice the suite's wall time under load, the wall read from the
+# `[tests] <suite> <wall> s of <limit> s` line every run of the lane prints. compare/tests converts real
+# projects in test_projects.das (13 minutes alone under load) and shares a work folder, so it cannot run
+# isolated. converter/tests (36 test files, about 1100 tests, on two isolated workers) ran past the old
+# 2400 s limit in two full runs; its only measured walls are 1810 s beside one other job (a whole-folder
+# run at 974f8e35, 2026-12-12) and about 1310 s alone, so 4800 s is twice that old limit, and its margin
+# is read from the `[tests] converter/tests ... s of 4800 s` line of each full run. ports/tests runs whole
+# stand-in publishes in test_publish.das and took 1560 to 1650 s under the full lane, so 3300 s. perf/tests
+# and metrics/tests took about 600 s of dastest's 1200 under the full lane, exactly twice: the next to
+# watch. PREFLIGHT_SUITE_TIMEOUTS replaces the list, `suite=seconds`, each a suite of the lane and a
+# positive count (check_suite_timeouts)
+read -ra suite_timeouts <<< "${PREFLIGHT_SUITE_TIMEOUTS-compare/tests=3600 converter/tests=4800 ports/tests=3300}"
 suite_timeout() {
     local e
     for e in "${suite_timeouts[@]}"; do [ "${e%%=*}" = "$1" ] && { echo "${e#*=}"; return; }; done
+}
+# refuses, before any gate runs, a suite_timeouts entry that is no `suite=seconds` with a positive count
+# (dastest reads 0 or a negative number as no limit at all) or that names no suite of the lane
+# (suite_order, or the suites PREFLIGHT_TEST_GROUPS names)
+check_suite_timeouts() {
+    local e d name value known groups="${PREFLIGHT_TEST_GROUPS:-}"
+    for e in "${suite_timeouts[@]}"; do
+        name="${e%%=*}"; value="${e#*=}"
+        case "$e" in *=*) ;; *) value="" ;; esac
+        case "$value" in
+            ""|*[!0-9]*|0*) fail tests "PREFLIGHT_SUITE_TIMEOUTS entry '$e': the limit is not a positive count of seconds"; return 1 ;;
+        esac
+        known=0
+        for d in "${suite_order[@]}" ${groups//;/ }; do [ "$d" = "$name" ] && known=1; done
+        [ $known = 1 ] || { fail tests "PREFLIGHT_SUITE_TIMEOUTS entry '$e': no suite of the lane is named $name"; return 1; }
+    done
 }
 # dastest's own whole-run --timeout, the limit of a suite suite_timeouts does not list
 dastest_timeout=1200
 suite_limit() { local t; t=$(suite_timeout "$1"); echo "${t:-$dastest_timeout}"; }
 is_per_file() { local s; for s in "${per_file_suites[@]}"; do [ "$s" = "$1" ] && return 0; done; return 1; }
+is_isolated() { local s; for s in "${isolated_suites[@]}"; do [ "$s" = "$1" ] && return 0; done; return 1; }
 # the test files dastest collects under a suite: every .das outside a name starting `_`; a .das_test
 # filter is not read
 suite_test_files() { find "$1" -name '_*' -prune -o -type f -name '*.das' -print | sort; }
 # dastest's exit code for a suite that ran past its --timeout
 timeout_rc=124
 # one suite's dastest run; `serial` (the --jobs 1 lane) runs an isolated suite single-threaded. dastest
-# runs at DAS_LOG_LEVEL=info, where a test's skip reason prints: the lane reads those lines. A per-file
-# suite exits timeout_rc when a file ran past the limit, else 1 when a file is red
+# runs at DAS_LOG_LEVEL=info, where a test's skip reason prints: the lane reads those lines. An isolated
+# suite runs without --failures-only: under it dastest prints a worker's log only for a failing file
+# (dastest.das, the isolated result loop, `if (!log::failuresOnly || !isoPassed)`), and a skip passes, so
+# its reason would never reach the lane. A per-file suite prints `[tests] <suite> red file: <file>` for
+# each red file and exits timeout_rc when a file ran past the limit, else 1 when a file is red
 run_suite() {
-    local opts=(--failures-only) s t f files rc=0 frc
-    if [ "${2:-}" != serial ]; then
-        for s in "${isolated_suites[@]}"; do [ "$s" = "$1" ] && opts+=(--isolated-mode --isolated-mode-threads "$iso_threads"); done
+    local opts=() s t f files rc=0 frc
+    if [ "${2:-}" != serial ] && is_isolated "$1"; then
+        opts+=(--isolated-mode --isolated-mode-threads "$iso_threads")
+    else
+        opts+=(--failures-only)
     fi
     t=$(suite_timeout "$1"); [ -n "$t" ] && opts+=(--timeout "$t")
     if is_per_file "$1"; then
@@ -213,7 +239,12 @@ run_suite() {
         [ -n "$files" ] || { echo "preflight: per-file suite $1 holds no test file"; return 1; }
         while IFS= read -r f; do
             DAS_LOG_LEVEL=info das "$DASLANG_ROOT/dastest/dastest.das" -- --test "$f" "${opts[@]}"; frc=$?
-            if [ $frc = $timeout_rc ]; then rc=$timeout_rc; elif [ $frc != 0 ] && [ $rc = 0 ]; then rc=1; fi
+            if [ $frc = $timeout_rc ]; then
+                rc=$timeout_rc
+            elif [ $frc != 0 ]; then
+                echo "[tests] $1 red file: $f"
+                [ $rc = 0 ] && rc=1
+            fi
         done <<< "$files"
         return $rc
     fi
@@ -234,11 +265,14 @@ timed_suite() {
 # fetches every input the lane reads. A skip by design (an opt-in toolchain, no C2DAS_INTERP, no node)
 # names no fetch script and passes
 fetch_skip_lines() { grep -E 'skipped: .*fetch[[:alnum:]_]*\.sh' "$1"; }
-# records suite $1's verdict from its exit code $2 and its output file $3 into the lane's lists
+# records suite $1's verdict from its exit code $2 and its output file $3 into the lane's lists: a
+# timeout, and red when it exited otherwise nonzero or a per-file suite's file is red beside a timeout
 judge_suite() {
-    local line
+    local line per=""
+    is_per_file "$1" && per=" per file"
     if [ "$2" = $timeout_rc ]; then
-        tests_timeouts+=("$1 ran past its limit of $(suite_limit "$1") s")
+        tests_timeouts+=("$1 ran past its limit of $(suite_limit "$1") s$per")
+        grep -qF "[tests] $1 red file: " "$3" && tests_reds+=("$1")
     elif [ "$2" != 0 ]; then
         tests_reds+=("$1")
     fi
@@ -323,6 +357,9 @@ gate_tests() {
 }
 fast=(env native untracked format lint shortcut compile ast-verify md-ascii review-md pp-oracle criteria)
 red=0
+if { [ $full = 1 ] || [ ${#only[@]} -gt 0 ]; } && wants tests; then
+    check_suite_timeouts || { echo "preflight: red"; exit 1; }
+fi
 for g in "${fast[@]}"; do
     wants "$g" || continue
     "gate_${g//-/_}" || { red=1; break; }
