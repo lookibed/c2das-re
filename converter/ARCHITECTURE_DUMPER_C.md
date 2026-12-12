@@ -79,6 +79,7 @@ other value a usage error (exit 2), and the suites' runner passes its own `--dum
 Dumper C's closure, `dumper_c.das` and every file it requires through the sibling files and the
 dasFlex, dasBison, c_runtime and daslib folders (daslib/fio not read), requires neither `cbind`,
 `dumper_a` nor `dasbind`, requires no module under another root, and names no process function of
-`REVIEW.das`'s `SPAWNERS` and no `extern` annotation in its code; `REVIEW.das` reads it so. A
+`import_closure_gate.das`'s `SPAWNERS` and no `extern` annotation in its code;
+`import_closure_gate.das` reads it so. A
 process started by a means outside those names, or by a native module required by a bare name,
 is not what the gate reads.
