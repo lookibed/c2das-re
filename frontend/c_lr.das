@@ -2965,13 +2965,14 @@ def private kernel_names(states : array<int>; d : int; symbols : array<string>) 
 }
 
 // the words where a member's named declarator must start - clang's at a bad byte: the top state waits for a
-// declarator and a state of the stack waits for a member's declarator list (a declaration's list never sits above
-// one on the same stack: a statement expression's block is a parse of its own); empty elsewhere, where the expected
-// set words it (`#c-lr-errors`)
+// declarator and the nearest state of the stack that waits for a declarator list waits for a member's, not for a
+// declaration's (`init_decl(s)`, `decl_head`) - as in a statement expression inside a member; empty elsewhere, where
+// the expected set words it (`#c-lr-errors`)
 def private declarator_start_words(r : BisonRefusal) : tuple<what : string; clang : string> {
     return (what = "", clang = "") if (!kernel_names(r.read_states, 0, [ "ndecl", "mdecl" ]))
     for (d in range(length(r.read_states))) {
         return (what = "a declarator", clang = "expected member name or ';' after declaration specifiers") if (kernel_names(r.read_states, d, [ "mdecl", "mdecls" ]))
+        break if (kernel_names(r.read_states, d, [ "init_decl", "init_decls", "decl_head" ]))
     }
     return (what = "", clang = "")
 }

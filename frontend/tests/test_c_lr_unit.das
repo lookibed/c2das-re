@@ -438,7 +438,18 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("struct S \{ const : 3 \};\n", "S30-m8 1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
     ("struct S \{ _Atomic : 3; \};\n", "S30-m9 1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
     ("void f(void) \{ struct S \{ const : 3; \} s; \}\n", "S30-m10 1:33: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:33: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
-    ("struct S \{ int : 3; int y; \};\n", "S30-m11 accepted", ""))
+    ("struct S \{ int : 3; int y; \};\n", "S30-m11 accepted", ""),
+    ("void f(void) \{\n  struct S \{ int a[(\{ int *@; 1; \})]; \};\n\}\n", "S30-d1 2:28: expected identifier or '('", "error: t.c:2:28: expected identifier or '('"),
+    ("void f(void) \{ struct S \{ int a[(\{ int *@; 1; \})]; \}; \}\n", "S30-d2 1:41: expected identifier or '('", "error: t.c:1:41: expected identifier or '('"),
+    ("struct S \{ int *@; \};\n", "S30-d3 1:17: expected member name or ';' after declaration specifiers", "error: t.c:1:17: expected member name or ';' after declaration specifiers"),
+    ("struct S \{ struct T \{ int *@; \} t; \};\n", "S30-d4 1:28: expected member name or ';' after declaration specifiers", "error: t.c:1:28: expected member name or ';' after declaration specifiers"),
+    ("void f(void) \{ struct S \{ int a[(\{ int x, *@; 1; \})]; \}; \}\n", "S30-d5 1:44: expected identifier or '('", "error: t.c:1:44: expected identifier or '('"),
+    ("void f(void) \{ struct S \{ int a[(\{ struct U \{ int *@; \} u; 1; \})]; \}; \}\n", "S30-d6 1:52: expected member name or ';' after declaration specifiers", "error: t.c:1:52: expected member name or ';' after declaration specifiers"),
+    ("struct S \{ int (*@); \};\n", "S30-d7 1:18: expected member name or ';' after declaration specifiers", "error: t.c:1:18: expected member name or ';' after declaration specifiers"),
+    ("void f(void) \{ int a[(\{ int *@; 1; \})]; \}\n", "S30-d8 1:30: expected identifier or '('", "error: t.c:1:30: expected identifier or '('"),
+    ("struct S \{ int x, *@; \};\n", "S30-d9 1:20: expected member name or ';' after declaration specifiers", "error: t.c:1:20: expected member name or ';' after declaration specifiers"),
+    ("void f(void) \{ struct S \{ int a[(\{ int (*@); 1; \})]; \}; \}\n", "S30-d10 1:42: expected identifier or '('", "error: t.c:1:42: expected identifier or '('"),
+    ("void f(void) \{ struct S \{ int a[(\{ typedef int *@; 1; \})]; \}; \}\n", "S30-d11 1:49: expected identifier or '('", "error: t.c:1:49: expected identifier or '('"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -447,7 +458,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
