@@ -1180,10 +1180,10 @@ def c_declarator_name(ast : CAst; d : int) : int {
 def private redeclared(var p : CParser; d : int; binding : CBinding) : bool =>
     redefined(p, d, c_redefinition(p, c_declarator_name(p.ast, d), binding, false))
 
-// false with redefinition error `text` at declarator `d`'s name unless `text` is empty; true once the parse
-// has failed
+// false with redefinition error `text` at declarator `d`'s name unless `text` is empty; false once the parse
+// has failed, so a declaration binds no name past an error, as the LR reading binds none
 def private redefined(var p : CParser; d : int; text : string) : bool {
-    return true if (p.failed || empty(text))
+    return !p.failed if (p.failed || empty(text))
     let at = c_declarator_name_tok(p.ast, d)
     failure(p, at, "{c_where(p.unit, at)}: {text}")
     return false
