@@ -3505,7 +3505,7 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
         c_lr_fail(lx.cp, lx.tok.index, "expected ';', got '\{'")
         return -1
     }
-    if (!c_lr_redeclared(lx, d, c_lr_binding(lx))) {
+    if (!(ids >= 0 && (body || old_style)) && !c_lr_redeclared(lx, d, c_lr_binding(lx))) {
         return -1
     }
     c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
@@ -3896,6 +3896,18 @@ def private old_style_bad_due(lx : CLrLexer) : bool {
 
 // every name of function declarator `f`'s identifier list typed by its declaration list; false with the RD
 // parser's error at the body's `{`, the held token
+// false with clang's redefinition error of an old-style definition's name at it once its declaration list is read
+// (`c_old_style_redefinition`), the constructs before it cut at the `{`, as the RD parser's `definition` raises it
+[cold_path]
+def private old_style_redeclared(var lx : CLrLexer; f : int) : bool {
+    let text = c_old_style_redefinition(lx.cp)
+    return true if (empty(text))
+    lx.cp.body_at = lx.cp.last
+    c_lr_fail(lx.cp, c_declarator_name_tok(lx.cp.ast, f), text)
+    c_lr_cut_at_held(lx)
+    return false
+}
+
 def private listed_typed(var lx : CLrLexer; f : int) : bool {
     var listed = lx.cp.ast.nodes[f].b
     while (listed >= 0 && lx.cp.ast.nodes[listed].b >= 0) {
@@ -3931,7 +3943,7 @@ def c_lr_kr_start(var lx : CLrLexer) : bool {
 [arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
 def c_lr_kr_open(var lx : CLrLexer) : bool {
     let f = lx.kr_f
-    return false if (!listed_typed(lx, f))
+    return false if (!listed_typed(lx, f) || !old_style_redeclared(lx, f))
     lx.kr_f = -1
     lx.kr_at = -1
     return definition_open(lx, f)
@@ -4052,7 +4064,7 @@ def c_lr_name_token(cp : CParser; d : int) : int {
 [arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-definitions")]
 def private definition_open(var lx : CLrLexer; f : int) : bool {
     let brace = lx.tok.index
-    return false if ((lx.cp.ast.nodes[f].op == 2 && !listed_typed(lx, f)) || !unbound_stars(lx.cp, f))
+    return false if ((lx.cp.ast.nodes[f].op == 2 && (!listed_typed(lx, f) || !old_style_redeclared(lx, f))) || !unbound_stars(lx.cp, f))
     c_parameters_declare(lx.cp, f)
     lx.cp.body_at = brace
     return false if (!enter_at(lx, brace))

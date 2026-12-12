@@ -37,7 +37,8 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   whose only identifier list is its own, no asm label, no `typedef`: the name is bound in the
   scope around it, then, still inside the action and so before the token after `{` is scanned,
   `definition_open` makes the RD parser's `definition` and `compound` moves - `[*]` in a parameter
-  refused (`unbound_stars`), the parameter scope opened, every name the declarator's own prototype
+  refused (`unbound_stars`) - after the name's redefinition check, which an identifier list's definition makes here, once
+  its declaration list is read (`old_style_redeclared`) - the parameter scope opened, every name the declarator's own prototype
   scope bound bound again in it (`c_parameters_declare` over `prototype_bindings`, the run of the
   function declarator `c_name_function` names - for `int (*f(int T))(int U)` the list with `T`),
   `body_at` set, the declaration's bracket replaced by the body's `BLOCK` bracket (`fn`) and its

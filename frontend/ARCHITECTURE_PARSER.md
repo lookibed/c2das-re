@@ -276,7 +276,7 @@ a, f(void) {}`, a pointer to a function, or an asm label, which clang rejects on
 Attributes after the declarator stay, as clang takes them. A definition's own parameters take no
 `[*]` at any level, as clang requires a bound there; a prototype inside one may.
 
-The function's name is bound as an ordinary identifier around the definition. Then a scope opens for the parameters. After an identifier list, the old-style
+The function's name is bound as an ordinary identifier around the definition, its redefinition refused before a parameter's `[*]`, or after an old-style declaration list as clang reads the list first (`c_old_style_redefinition`). Then a scope opens for the parameters. After an identifier list, the old-style
 declaration list follows: each declaration takes `register` alone as its storage class, no initializer and no asm label (`;` wanted at either after the name's checks,
 the label unread), an array in it a qualifier or `static` as a parameter's but no `[*]`; it declares at least one name (`declaration does not declare a parameter`, a tag or enum body alone included), and names of the identifier
 list, each once (`expected a name of the identifier list`, `expected a parameter declared once`); a typedef name in it is a type as anywhere. Its specifiers combine

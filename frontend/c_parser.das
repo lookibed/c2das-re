@@ -156,6 +156,18 @@ def c_redefinition(var p : CParser; sym : int; binding : CBinding; enumerator : 
     return c_redefines_kind(p, sym, binding) ? c_kind_redefinition(c_symbol_text(p.unit, sym)) : ""
 }
 
+//! clang's redefinition error of the name an old-style definition binds, raised once its declaration list is read,
+//! as clang reads the list first: by the binding the name's `c_declare` replaced, logged right below the mark of the
+//! parameter scope opened after it; "" for none.
+[arch(at="ARCHITECTURE_PARSER.md#c-definitions"), cold_path]
+def c_old_style_redefinition(var p : CParser) : string {
+    let mark = p.scopes.marks[length(p.scopes.marks) - 1]
+    return "" if (mark == 0)
+    let was = p.scopes.undo[mark - 1]
+    let here = was.was != CBinding.NONE && was.level == length(p.scopes.marks) - 1
+    return here && (was.enumerator || was.was != CBinding.ORDINARY) ? c_kind_redefinition(c_symbol_text(p.unit, was.sym)) : ""
+}
+
 //! the innermost scope binds symbol `sym` already, as an enumerator or as another kind than `binding`
 def c_redefines_kind(p : CParser; sym : int; binding : CBinding) : bool =>
     bound_here(p, sym) && (p.scopes.enumerator[sym] || p.scopes.binding[sym] != binding)
@@ -2344,18 +2356,20 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
         p.body_at = p.pos
         return -1
     }
-    var param = p.ast.nodes[f].op == 2 ? -1 : p.ast.nodes[f].b
+    let old_style = p.ast.nodes[f].op == 2
+    if (!old_style && !redeclared(p, p.ast.nodes[id].a, CBinding.ORDINARY)) {
+        p.pos = p.last
+        return -1
+    }
+    var param = old_style ? -1 : p.ast.nodes[f].b
     while (param >= 0) {
         array_context(p, p.ast.nodes[param].b, true, false, true)
         param = p.ast.nodes[param].next
     }
-    if (!redeclared(p, p.ast.nodes[id].a, CBinding.ORDINARY)) {
-        return -1
-    }
     c_declare(p, c_declarator_name(p.ast, p.ast.nodes[id].a), CBinding.ORDINARY)
     c_scope_open(p)
     var old = CList()
-    if (p.ast.nodes[f].op == 2) {
+    if (old_style) {
         while (!p.failed && kind(p) != int(CTok.LBRACE) && kind(p) != int(CTok.UNKNOWN) && kind(p) != int(CTok.EXTENSION)) {
             c_append(p.ast, old, declaration(p, CPlace.OLD_STYLE, f))
         }
@@ -2373,6 +2387,10 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
         }
         if (!p.failed && ended) {
             stop(p, FN_BODY)
+        }
+        if (!p.failed) {
+            let clash = c_old_style_redefinition(p)
+            redefined(p, p.ast.nodes[id].a, clash)
         }
         if (p.failed) {
             p.pos = p.last

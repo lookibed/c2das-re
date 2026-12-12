@@ -449,7 +449,20 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("void f(void) \{ int a[(\{ int *@; 1; \})]; \}\n", "S30-d8 1:30: expected identifier or '('", "error: t.c:1:30: expected identifier or '('"),
     ("struct S \{ int x, *@; \};\n", "S30-d9 1:20: expected member name or ';' after declaration specifiers", "error: t.c:1:20: expected member name or ';' after declaration specifiers"),
     ("void f(void) \{ struct S \{ int a[(\{ int (*@); 1; \})]; \}; \}\n", "S30-d10 1:42: expected identifier or '('", "error: t.c:1:42: expected identifier or '('"),
-    ("void f(void) \{ struct S \{ int a[(\{ typedef int *@; 1; \})]; \}; \}\n", "S30-d11 1:49: expected identifier or '('", "error: t.c:1:49: expected identifier or '('"))
+    ("void f(void) \{ struct S \{ int a[(\{ typedef int *@; 1; \})]; \}; \}\n", "S30-d11 1:49: expected identifier or '('", "error: t.c:1:49: expected identifier or '('"),
+    ("typedef int f;\nint f(int a[*]) \{ return 0; \}\n", "S30-o1 2:5: redefinition of 'f' as different kind of symbol", "error: t.c:2:5: redefinition of 'f' as different kind of symbol"),
+    ("typedef int f; int f(int a[*]) \{ return 0; \}\n", "S30-o2 1:20: redefinition of 'f' as different kind of symbol", "error: t.c:1:20: redefinition of 'f' as different kind of symbol"),
+    ("typedef int f; int f(int a[*], int b) \{ return 0; \}\n", "S30-o3 1:20: redefinition of 'f' as different kind of symbol", "error: t.c:1:20: redefinition of 'f' as different kind of symbol"),
+    ("typedef int f; int f(int (*g)(int a[*])) \{ return 0; \}\n", "S30-o4 1:20: redefinition of 'f' as different kind of symbol", "error: t.c:1:20: redefinition of 'f' as different kind of symbol"),
+    ("typedef int f; int f(a) int a; \{ return a; \}\n", "S30-o5 1:20: redefinition of 'f' as different kind of symbol", "error: t.c:1:20: redefinition of 'f' as different kind of symbol"),
+    ("enum \{ f \}; int f(void) \{ return 0; \}\n", "S30-o6 1:17: redefinition of 'f' as different kind of symbol", "error: t.c:1:17: redefinition of 'f' as different kind of symbol"),
+    ("enum \{ f \}; int f(a) int a; \{ return a; \}\n", "S30-o7 1:17: redefinition of 'f' as different kind of symbol", "error: t.c:1:17: redefinition of 'f' as different kind of symbol"),
+    ("typedef int f; int f(a) int b; \{ return 0; \}\n", "S30-o8 1:29: parameter named 'b' is missing", "error: t.c:1:29: expected a name of the identifier list, got 'b'"),
+    ("typedef int f; int f(a) int a; @\n", "S30-o9 1:32: expected function body after function declarator", "error: t.c:1:32: expected function body after function declarator"),
+    ("typedef int f; int f(a) int a; __extension__ \{ return a; \}\n", "S30-o10 1:32: expected function body after function declarator", "error: t.c:1:32: expected function body after function declarator"),
+    ("typedef int f; int f(a) int a[*]; \{ return 0; \}\n", "S30-o11 1:30: star modifier used outside of function prototype", "error: t.c:1:30: star modifier used outside of function prototype"),
+    ("typedef int f; int f(a) int a, a; \{ return 0; \}\n", "S30-o12 1:32: redefinition of parameter 'a'", "error: t.c:1:32: expected a parameter declared once, got 'a'"),
+    ("typedef int f; int f(a) int a; int a; \{ return 0; \}\n", "S30-o13 1:36: redefinition of parameter 'a'", "error: t.c:1:36: expected a parameter declared once, got 'a'"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -458,7 +471,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
