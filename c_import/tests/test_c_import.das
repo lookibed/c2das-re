@@ -9,9 +9,11 @@ require daslib/ast
 require daslib/rtti
 require ../c_import.das
 require ../../converter/tiers.das
+require ../../converter/emit.das
 require import_sample
 require import_defines
 require import_pair
+require import_math
 
 //! `c_import/c_import.das`, the `%c_import~ ... %%` reader macro: C files beside a module converted
 //! at its compile time and spliced into it, their functions and types callable from das, with no
@@ -84,16 +86,47 @@ def test_body(t : T?) {
     t |> equal(error, "the body holds more than one `|`: the files, then `|` and the definitions")
 }
 
-[test(description = "a require the converted text names that c_import does not load is reported; the loaded ones are not")]
-def test_unloaded_requires(t : T?) {
-    let missing <- c_import_unloaded("require crt\nrequire c_runtime/printf\nrequire c_runtime/c_jit_build\n")
-    t |> equal(join(missing, ","), "c_runtime/c_jit_build")
+// every module the emitter writes a `require` for in a single-layout module without a sidecar:
+// `crt`, each piece of its `C_RUNTIME_CALLS`, and each name its `requires |> insert("...")` sites
+// spell, `c_runtime/c_jit_build` left out (only a sidecar's `jit_whole_program` writes it, and an
+// import passes no sidecar)
+def private emitter_requires : array<string> {
+    var inscope names : table<string>
+    names |> insert("crt")
+    for (call in values(C_RUNTIME_CALLS)) {
+        names |> insert(call.piece)
+    }
+    let marker = "requires |> insert(\""
+    let source = replace(replace(fread("converter/emit.das"), "\{DO_WHILE\}", DO_WHILE), "\{C_SWITCH\}", C_SWITCH)
+    for (line in split(source, "\n")) {
+        let at = find(line, marker)
+        if (at >= 0) {
+            let start = at + length(marker)
+            names |> insert(slice(line, start, find(line, "\"", start)))
+        }
+    }
+    names |> erase("c_runtime/c_jit_build")
+    var sorted <- [for (name in keys(names)); name]
+    sort(sorted)
+    return <- sorted
 }
 
-[test(description = "C_IMPORT_REQUIRES names exactly the crt and c_runtime modules c_import.das requires")]
+[test(description = "every module the emitter writes a `require` for is one c_import loads")]
+def test_emitter_requires(t : T?) {
+    let missing <- [for (name in emitter_requires()); name; where !has_value(C_IMPORT_REQUIRES, name)]
+    t |> equal(join(missing, ","), "")
+}
+
+[test(description = "C_IMPORT_REQUIRES names exactly the math, crt and c_runtime modules c_import.das requires")]
 def test_requires_list(t : T?) {
-    let required <- [for (line in split(fread("c_import/c_import.das"), "\n")); slice(line, length("require ")); where line == "require crt" || starts_with(line, "require c_runtime/")]
+    let required <- [for (line in split(fread("c_import/c_import.das"), "\n")); slice(line, length("require ")); where line == "require math" || line == "require crt" || starts_with(line, "require c_runtime/")]
     t |> equal(join(required, ","), join(C_IMPORT_REQUIRES, ","))
+}
+
+[test(description = "a C file calling <math.h> functions imports, and they return what the C library returns")]
+def test_math(t : T?) {
+    t |> equal(root_two(), 1.4142135623730951lf)
+    t |> equal(floor_neg(), -3.0lf)
 }
 
 [test(description = "each refusal of the macro fails the module's compile with its text, the C file's line where the frontend gives one")]
@@ -107,6 +140,15 @@ def test_refusals(t : T?) {
     t |> success(find(undefined, "c_import: dumper: ") >= 0 && find(undefined, "SCALE is defined by the import") >= 0, undefined)
     let twice = module_errors("refuse_twice", "%c_import~ sample.c %%\n%c_import~ second.c %%\n")
     t |> success(find(twice, "c_import: one import per module: c_import/tests/refuse_twice.das imports at line 4 already; name every C file in that one body, which links them as one program") >= 0, twice)
+    let linked = import_errors("refuse_link", "sample.c sample.c")
+    t |> success(find(linked, "c_import: link: ") >= 0 && find(linked, "share the stem `sample`") >= 0, linked)
+    let emitted = import_errors("refuse_emitter", "emitter_refused.c")
+    t |> success(find(emitted, "c_import: emitter: ") >= 0 && find(emitted, "not_defined_here") >= 0, emitted)
+}
+
+[test(description = "a C file named by an absolute path imports")]
+def test_absolute_path(t : T?) {
+    t |> equal(import_errors("absolute_path", get_full_file_name("c_import/tests/pair_b.c")), "")
 }
 
 [test(description = "a c-testsuite file imported into a program with its own `main` prints the expected output and exits 0 on the interpreter, the JIT and the exe tiers", timeout = 1200)]
@@ -125,4 +167,17 @@ def test_testsuite_tiers(t : T?) {
             t |> success(find(output, expected) >= 0, output)
         }
     }
+}
+
+[test(description = "c-testsuite 00205, whose conversion needs more than the default stack of the macro's context, imports and prints its expected output", timeout = 1200)]
+def test_deep_conversion(t : T?) {
+    let c_file = "suites/c_testsuite/fetch/c-testsuite/tests/single-exec/00205.c"
+    if (!fexist(c_file)) {
+        t |> failure("{c_file} is missing: run suites/c_testsuite/fetch.sh")
+        return
+    }
+    var output : string
+    let rc = run_tier("c_import/tests/s00205_program.das", "interp", path_join(test_temp_dir(), "s00205"), output, TIER_MODULES, 600.0)
+    t |> equal(rc, 0, output)
+    t |> success(find(output, fread(c_file + ".expected")) >= 0, output)
 }

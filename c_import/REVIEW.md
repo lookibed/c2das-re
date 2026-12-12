@@ -5,4 +5,4 @@ doc: `ARCHITECTURE.md`. Planned work: `docs/implementation_order.md`.
 
 **A diff that changes `c_import.das` or adds a `require` to it keeps every file of its require
 closure inside `converter/REVIEW.md`'s import closure rule: the macro runs in the compiler's
-process, clang-free.** `converter/REVIEW.das` reads the closure from its `IMPORT_ENTRIES`.
+process, clang-free.** `REVIEW.das` reads the closure from `converter/import_closure_gate.das`'s `IMPORT_ENTRIES`.

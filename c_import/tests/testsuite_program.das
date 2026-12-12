@@ -1,4 +1,5 @@
 options gen2
+options stack = 8388608
 options strict_aliasing = false
 
 require import_testsuite

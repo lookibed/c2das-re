@@ -4,7 +4,7 @@ require strings
 require daslib/fio
 require daslib/strings_boost
 require dastest/review_gate
-require ../REVIEW.das
+require ../import_closure_gate.das
 
 //! `converter/REVIEW.das`, the import's closure gate: a stand-in closure that requires the clang
 //! binding or Dumper A, by name or path, or names a process-starting function, is reported with

@@ -1,6 +1,9 @@
 options gen2
 options indenting = 4
-options _nolint = "STYLE030" // the crt and c_runtime requires load the modules the splice names (`ARCHITECTURE.md` section 6)
+options _nolint = "STYLE030" // the crt, c_runtime and math requires load the modules the splice names (`ARCHITECTURE.md` section 6)
+// the macro context runs the frontend's recursive descent, as `converter/main.das` does; the
+// default stack overflows on c-testsuite 00205 (`ARCHITECTURE.md` section 4)
+options stack = 1048576
 
 module c_import private
 
@@ -16,6 +19,7 @@ require ../converter/link.das
 require ../converter/emit.das
 require ../converter/sidecar.das
 require ../converter/cir_emit.das
+require math
 require crt
 require c_runtime/c_args
 require c_runtime/c_bitfields
@@ -45,8 +49,8 @@ require c_runtime/variadic
 //! The modules the spliced text may require, each required above: daslang reads a file's `require`
 //! lines before its reader macros run, so a module only the splice names never loads, and a spliced
 //! `require` of a module loaded here resolves. `c_import/tests/test_c_import.das` holds the list to
-//! the `require` lines of this file.
-let public C_IMPORT_REQUIRES <- ["crt", "c_runtime/c_args", "c_runtime/c_bitfields", "c_runtime/c_bounds", "c_runtime/c_builtins", "c_runtime/c_do_while", "c_runtime/c_exit", "c_runtime/c_function", "c_runtime/c_macro", "c_runtime/c_signal", "c_runtime/c_sort", "c_runtime/c_switch", "c_runtime/c_union", "c_runtime/c_volatile", "c_runtime/cstr", "c_runtime/cstr_array", "c_runtime/enum_from_int", "c_runtime/int_of", "c_runtime/printf", "c_runtime/scanf", "c_runtime/setjmp", "c_runtime/variadic"]
+//! the `require` lines of this file and to every module the emitter writes a `require` for.
+let public C_IMPORT_REQUIRES <- ["math", "crt", "c_runtime/c_args", "c_runtime/c_bitfields", "c_runtime/c_bounds", "c_runtime/c_builtins", "c_runtime/c_do_while", "c_runtime/c_exit", "c_runtime/c_function", "c_runtime/c_macro", "c_runtime/c_signal", "c_runtime/c_sort", "c_runtime/c_switch", "c_runtime/c_union", "c_runtime/c_volatile", "c_runtime/cstr", "c_runtime/cstr_array", "c_runtime/enum_from_int", "c_runtime/int_of", "c_runtime/printf", "c_runtime/scanf", "c_runtime/setjmp", "c_runtime/variadic"]
 
 //! What the body of one import names: its C files, beside the module holding it, and the
 //! definitions its preprocessor starts with, each `NAME` or `NAME=value`.
@@ -136,21 +140,6 @@ def public c_import_strip(text : string) : string {
     return join(kept, "\n")
 }
 
-//! The modules the module text `text` requires that `C_IMPORT_REQUIRES` does not name.
-[arch(at="ARCHITECTURE.md#requires")]
-def public c_import_unloaded(text : string) : array<string> {
-    var missing : array<string>
-    for (line in split(text, "\n")) {
-        if (starts_with(line, "require ")) {
-            let name = strip(slice(line, length("require ")))
-            if (!has_value(C_IMPORT_REQUIRES, name)) {
-                missing |> push(name)
-            }
-        }
-    }
-    return <- missing
-}
-
 // per file of a module holding an import, the line of its import (`ARCHITECTURE.md` section 2)
 var private imported_at : table<string; int>
 
@@ -202,11 +191,6 @@ class CImportReader : AstReaderMacro {
         let text = c_import_text(paths, body.defines, error)
         if (!empty(error)) {
             macro_error(prog, info, "c_import: {error}")
-            return ""
-        }
-        let missing <- c_import_unloaded(text)
-        if (!empty(missing)) {
-            macro_error(prog, info, "c_import: the converted text requires {join(missing, ", ")}, which c_import does not load")
             return ""
         }
         return "\n" + c_import_strip(text) + "\n"

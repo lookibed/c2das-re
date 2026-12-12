@@ -4,6 +4,7 @@ require daslib/fio
 require strings
 require daslib/strings_boost
 require dastest/review_gate
+require ../converter/import_closure_gate.das
 
 // The mechanical half of c_runtime/REVIEW.md (contract: REVIEW_COMMON.md at the repo root).
 // Run from the repo root: daslang c_runtime/REVIEW.das - exit 0 clean, 1 with findings.
@@ -24,5 +25,7 @@ def private gate_piece_tests {
 def main : int {
     gate_descriptor_census("c_runtime/.das_module", ["c_runtime/c_runtime"], {"c_runtime"})
     gate_piece_tests()
+    // the c_runtime pieces are in the import closure (`converter/REVIEW.md`): a diff touching only them runs it
+    check_import_closures()
     return gate_verdict("c_runtime")
 }
