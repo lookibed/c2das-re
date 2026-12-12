@@ -165,16 +165,17 @@ which both sides then build. The splice opens with `#define UNSAFE_FLOAT`, which
 `fabsf` calls from the runtime's float wrappers; the wrappers are dead under csmith's default
 `--no-float`, and `fabsf` has no c_runtime mapping.
 
-The reference is the gcc `VERSIONS.md` pins, run as the `CC` environment variable (`gcc` when it
-is unset or empty, `reference_compiler` in `csmith/verdict.das`), which the run checks against
-`$CC -dumpfullversion` before it starts, at `-O0 -fwrapv -w -funsigned-char`: the dialect's wrapping
-overflow and unsigned `char` (`converter/ARCHITECTURE_DUMPER.md`). The converter's own fixtures
-build their natives with the pinned clang at its default level and no `-fwrapv`, which suits a
-hand-written fixture with no overflow; a csmith program exercises every integer width and the
-dialect's wrapping, so the oracle states `-fwrapv` and `-O0` outright (no optimization folds an
-expression another way) and pins its compiler, gcc, whose version the run checks. A
-native run gets 2 seconds, since the interpreter runs csmith's code a hundred times slower; a
-gcc refusal or a non-zero native exit ends the seed as `native`, which is no divergence. The
+The reference is the pinned clang, `default_clang` (`converter/dumper_a.das`: the libclang
+archive's `bin/clang` under `PATH_TO_LIBCLANG`, the compiler every other native reference of the
+tree runs), at `-O0 -fwrapv -w -funsigned-char`: the dialect's wrapping overflow and unsigned
+`char` (`converter/ARCHITECTURE_DUMPER.md`). Before it starts, the run refuses with exit 2, as
+the converter's dump does (`pinned_clang_refusal`), a clang whose `--version` does not run or
+names another major version than the `libclang:` line of `VERSIONS.md`. The converter's own
+fixtures build their natives with the same clang at its default level and no `-fwrapv`, which
+suits a hand-written fixture with no overflow; a csmith program exercises every integer width
+and the dialect's wrapping, so the oracle states `-fwrapv` and `-O0` outright (no optimization
+folds an expression another way). A native run gets 2 seconds, since the interpreter runs
+csmith's code a hundred times slower; a clang refusal or a non-zero native exit ends the seed as `native`, which is no divergence. The
 converted module runs under `--tier` (the interpreter unless given; every worker of a run gets
 the driver's tier) with both module folders loaded, without the module cache (section 5) and
 300 seconds, and its complete merged output is compared with the native one. The default 16 KB
@@ -213,16 +214,17 @@ and a kill of the worker's group misses it.
 
 `reduce.sh` minimizes a seed that does not pass while every candidate keeps the seed's status
 and signature: the converter's first error line with its location dropped and every name in
-backticks or quotes blanked, `exit <rc>`, or `output`. A candidate is interesting when gcc's
-`-O1 -Wall -Wextra` names none of the warnings that mark undefined behaviour a reduction
+backticks or quotes blanked, `exit <rc>`, or `output`. A candidate is interesting when the pinned
+clang's `-O1 -Wall -Wextra` names none of the warnings that mark undefined behaviour a reduction
 introduces (an uninitialized read, a missing return, an implicit declaration, an out-of-bounds
-index, an unsequenced modification: "may be undefined"), its `-fsanitize=address,undefined`
-build runs clean within 10 seconds, the pinned clang's build at gcc's flags prints what gcc's
-does, and `run.das --check` gives the seed's verdict. The clang comparison rejects a candidate
-whose output hangs on the order of evaluation, which the dialect fixes left to right while gcc
-`-O0` evaluates a call's arguments right to left; an unspecified order that no warning names and
-on which both compilers happen to agree passes through, and a reduced program is read with that
-in mind. The reducer is cvise, which is maintained, builds against the pinned LLVM and reduces C
+index, an unsequenced modification), its `-fsanitize=address,undefined` build runs clean within
+10 seconds, and `run.das --check` gives the seed's verdict. When a `gcc` is on PATH (any version:
+it is a filter, not the reference), its `-O1 -Wall -Wextra` names none of those warnings either
+and its build at the reference's flags prints what the pinned clang's does; with no gcc,
+`reduce.sh` says so once and skips both. The gcc comparison rejects a candidate whose output
+hangs on the order of evaluation, which gcc `-O0` takes right to left for a call's arguments; an
+unspecified order that no warning names and on which both compilers happen to agree passes
+through, and a reduced program is read with that in mind. The reducer is cvise, which is maintained, builds against the pinned LLVM and reduces C
 without a configuration; any reducer that takes `--n <jobs> <test> <file>` (creduce does) can be
 named instead.
 
@@ -246,9 +248,9 @@ Each seed runs through the same worker as the ratchet's run (`--one`, under `--t
 interpreter unless given) and its verdict maps onto the night's (`night_status`,
 `nightly_verdict`): `pass`, `differs` (`output` or `exit`), `refused` (`convert`), `timeout`
 (the conversion or the converted run past its limit after the native side passed, or a worker
-the driver killed), `crash`, `native` (gcc refused the program or its run exited non-zero) and
-`native-timeout` (csmith or the native run past its limit: csmith writes programs whose gcc
-`-O0` build runs for minutes). The first five are judged seeds; `native` and `native-timeout`
+the driver killed), `crash`, `native` (the pinned clang refused the program or its run exited non-zero) and
+`native-timeout` (csmith or the native run past its limit: csmith writes programs whose `-O0`
+build runs for minutes). The first five are judged seeds; `native` and `native-timeout`
 are the reference side's and never count. N is a count of judged seeds: the night draws from the
 sequence in rounds, each round the seeds still missing, until N are judged or `draw_cap` (1.5 N)
 seeds are drawn, and the result file says so when the cap stops it.
@@ -287,7 +289,7 @@ conversion in memory (clang's dump of a csmith program is about 170 MB), and thr
 the driver peak near 3.5 GB, so a 4 GB scope runs three, and a night of 1000 seeds takes
 about 70 minutes:
 
-    heavy --low --label csmith-nightly --max 4G -- env CC=gcc-14 scripts/run_suite.sh csmith --nightly --jobs 3
+    heavy --low --label csmith-nightly --max 4G -- scripts/run_suite.sh csmith --nightly --jobs 3
 
 ## 5. A unit's daslang cache {#unit-cache}
 

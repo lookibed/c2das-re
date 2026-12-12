@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Minimize a csmith seed that does not pass: `suites/csmith/reduce.sh <seed> [reducer]`.
 # The seed is judged afresh (`run.das --one`), and its program is reduced while every candidate
-# keeps the seed's verdict: the native build is free of the undefined behaviour gcc's warnings and
-# sanitizers see, the pinned clang's build prints what gcc's does (so no candidate leans on an
-# evaluation order), and `run.das --check` gives the same status and signature (the converter's
-# first error line with names blanked, the exit code, or differing output). The result is
+# keeps the seed's verdict: the native build is free of the undefined behaviour the pinned clang's
+# warnings and sanitizers see, gcc's build (when a gcc is on PATH) prints what the pinned clang's
+# does and its warnings see none either (so no candidate leans on an evaluation order), and
+# `run.das --check` gives the same status and signature (the converter's first error line with
+# names blanked, the exit code, or differing output). The result is
 # suites/csmith/work/<seed>/min.c. `reducer` is a cvise or creduce command; the default is the
 # cvise `fetch.sh --cvise` builds.
 set -euo pipefail
@@ -27,21 +28,29 @@ case "$want" in
 esac
 echo "reduce: seed $seed keeps \`$want\`"
 cp "$dir/$seed.c" "$dir/min.c"
+gcc_check=1
+command -v gcc > /dev/null || { gcc_check=0; echo "reduce: no gcc on PATH: candidates are not checked against gcc's warnings and output, so one may lean on an evaluation order the pinned clang happens to fix" >&2; }
 printf '%s\n' "$want" > "$dir/min.want"
 cat > "$dir/interesting.sh" <<EOF
 #!/usr/bin/env bash
 # The interestingness test of seed $seed (written by suites/csmith/reduce.sh): run by the reducer
 # in a folder holding a candidate min.c.
 set -u
-"${CC:-gcc}" -O1 -Wall -Wextra -funsigned-char -c -o /dev/null min.c 2> warnings.txt || exit 1
-grep -qE 'uninitiali[sz]ed|incompatible|without a cast|control reaches end|defaults to|no return statement|implicit declaration|array bounds|may be undefined' warnings.txt && exit 1
-"${CC:-gcc}" -O0 -fwrapv -funsigned-char -w -fsanitize=address,undefined -fno-sanitize-recover=all -o sanitized min.c || exit 1
+clang="$PATH_TO_LIBCLANG/bin/clang"
+warned='uninitiali[sz]ed|incompatible|without a cast|control reaches end|defaults to|no return statement|does not return a value|implicit declaration|undeclared function|array bounds|past the end|may be undefined|unsequenced'
+"\$clang" -O1 -Wall -Wextra -funsigned-char -c -o /dev/null min.c 2> warnings.txt || exit 1
+grep -qE "\$warned" warnings.txt && exit 1
+"\$clang" -O0 -fwrapv -funsigned-char -w -fsanitize=address,undefined -fno-sanitize-recover=all -o sanitized min.c || exit 1
 timeout 10 ./sanitized > sanitized.out 2>&1 || exit 1
-"${CC:-gcc}" -O0 -fwrapv -funsigned-char -w -o by_gcc min.c || exit 1
-"$PATH_TO_LIBCLANG/bin/clang" -O0 -fwrapv -funsigned-char -w -o by_clang min.c || exit 1
-timeout 10 ./by_gcc > by_gcc.out 2>&1 || exit 1
+"\$clang" -O0 -fwrapv -funsigned-char -w -o by_clang min.c || exit 1
 timeout 10 ./by_clang > by_clang.out 2>&1 || exit 1
-cmp -s by_gcc.out by_clang.out || exit 1
+if [ $gcc_check = 1 ]; then
+    gcc -O1 -Wall -Wextra -funsigned-char -c -o /dev/null min.c 2> gcc_warnings.txt || exit 1
+    grep -qE "\$warned" gcc_warnings.txt && exit 1
+    gcc -O0 -fwrapv -funsigned-char -w -o by_gcc min.c || exit 1
+    timeout 10 ./by_gcc > by_gcc.out 2>&1 || exit 1
+    cmp -s by_gcc.out by_clang.out || exit 1
+fi
 "$repo_root/scripts/run_suite.sh" csmith --check "\$PWD/min.c" > /dev/null 2>&1 || exit 1
 [ "\$(cut -f1,2 min.verdict)" = "\$(cat "$dir/min.want")" ]
 EOF

@@ -66,7 +66,7 @@ def test_csmith_verdict(t : T?) {
         let killed = audit_row("f", worker_outcome("9", true, -1, 900.0, Verdict()))
         t |> equal(killed.status, "timeout")
         // the driver's own statuses pass through: a native side that failed, a worker with no verdict
-        write_verdict(c_path, Verdict(status = "native", signature = "native", reason = "gcc exited 1"))
+        write_verdict(c_path, Verdict(status = "native", signature = "native", reason = "clang exited 1"))
         t |> equal(audit_row("f", worker_outcome("9", false, 0, 900.0, read_verdict(c_path))).status, "native")
         t |> equal(audit_row("f", worker_outcome("9", false, 3, 900.0, Verdict())).status, "crash")
         if (!empty(dir)) {
@@ -92,19 +92,11 @@ def test_csmith_tier(t : T?) {
             rmdir_rec(dir)
         }
     }
-    t |> run("the reference compiler is CC, gcc when CC is unset or empty") @(t : T?) {
-        let saved = get_env_variable("CC")
-        set_env_variable("CC", "gcc-14")
-        t |> equal(reference_compiler(), "gcc-14")
-        set_env_variable("CC", "")
-        t |> equal(reference_compiler(), "gcc")
-        set_env_variable("CC", saved)
-    }
-    t |> run("the version check runs CC: a CC that is no compiler exits 2 naming it, before any seed") @(t : T?) {
+    t |> run("the version check runs the pinned clang: a PATH_TO_LIBCLANG with no clang exits 2 naming it, before any seed") @(t : T?) {
         var out : string
-        let rc = run_and_capture(["bash", "-c", "CC=c2das_no_such_cc \"$1\" -load_module dasCRuntime -load_module c_runtime suites/csmith/run.das -- --seeds 1", "csmith", get_das_root() + "/bin/daslang"], out, 120.0)
+        let rc = run_and_capture(["bash", "-c", "PATH_TO_LIBCLANG=c2das_no_such_llvm \"$1\" -load_module dasCRuntime -load_module c_runtime suites/csmith/run.das -- --seeds 1", "csmith", get_das_root() + "/bin/daslang"], out, 120.0)
         t |> equal(rc, 2, out)
-        t |> success(out |> contains("c2das_no_such_cc is ``, VERSIONS.md pins gcc `"), out)
+        t |> success(out |> contains("the csmith reference is the pinned clang: the clang `c2das_no_such_llvm/bin/clang` failed to run `--version`"), out)
     }
     t |> run("an unknown tier exits 2 naming the tiers, before any seed") @(t : T?) {
         var out : string

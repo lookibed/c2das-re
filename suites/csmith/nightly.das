@@ -188,7 +188,7 @@ def nightly_report(night : NightlyRun; work_dir : string; drawn : array<string>;
             lines |> push_from(["{nightly_verdict(o.status)} {o.id}: {o.status}: {replace(first_line(o.reason), "\t", " ")}", "  files: {work_dir}/{o.id}/"])
         }
         if (nightly_verdict(o.status) == "differs") {
-            lines |> push_from(["  outputs: {work_dir}/{o.id}/{o.id}.native.out {work_dir}/{o.id}/{o.id}.das.out", "  reduce: CC={night.compiler} suites/csmith/reduce.sh {o.id}"])
+            lines |> push_from(["  outputs: {work_dir}/{o.id}/{o.id}.native.out {work_dir}/{o.id}/{o.id}.das.out", "  reduce: suites/csmith/reduce.sh {o.id}"])
         }
     }
     lines |> push("seeds pass: {seeds_of?["pass"] ?? ""}")
