@@ -287,26 +287,54 @@ def c_error_where(unit : CUnit; t : int) : string =>
     t == length(unit.toks) - 1 && unit.toks[t].kind == int(CTok.EOF) ? c_end_where(unit) : c_where(unit, t)
 
 //! `file:line:col` where clang places the end of input: at the main file's last newline when the file ends
-//! with one, else past its last byte - past trailing blanks, comments and empty lines, unlike the end of the
+//! with one - a `\r\n`'s `\r`, a line splice's newline too - else past its last byte - past trailing blanks, comments and empty lines, unlike the end of the
 //! last token, which the EOF token keeps; the line splices before it and a line marker's presumed lines counted.
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
 def c_end_where(unit : CUnit) : string {
     let lx & = unsafe(unit.pp.lx)
     let len = lx.flex.len
+    let k = length(lx.splices)
+    return end_in_splice(unit) if (k > 0 && lx.splices[k - 1].at == len)
     let ends_line = len > 0 && int(lx.flex.bytes[len - 1]) == '\n'
-    let at = ends_line ? len - 1 : len
+    let crlf = ends_line && len > 1 && int(lx.flex.bytes[len - 2]) == '\r'
+    let at = ends_line ? len - (crlf ? 2 : 1) : len
     var start = at
     while (start > 0 && int(lx.flex.bytes[start - 1]) != '\n') {
         start--
     }
     var line = lx.flex.line - (ends_line ? 1 : 0)
     var col = at - start + 1
-    let k = length(lx.splices)
     if (k > 0) {
         line += k
         col = lx.splices[k - 1].at >= start ? at - lx.splices[k - 1].at + 1 : col
     }
     return "{c_file_name(unit, unit.pp.state.pname)}:{int(uint(line) + unit.pp.state.line_delta)}:{col}"
+}
+
+// `c_end_where` of a main file that ends with a line splice: the place of the splice's newline - its `\r` before a
+// `\n` - on the line of its backslash
+[cold_path]
+def private end_in_splice(unit : CUnit) : string {
+    let lx & = unsafe(unit.pp.lx)
+    let len = lx.flex.len
+    let k = length(lx.splices)
+    var start = len
+    while (start > 0 && int(lx.flex.bytes[start - 1]) != '\n') {
+        start--
+    }
+    var line_start = start
+    for (sp in lx.splices) {
+        break if (sp.at >= start)
+        line_start = start + sp.orig - sp.at
+    }
+    for (j in range(k - 1)) {
+        line_start = lx.splices[j].at >= start ? lx.splices[j].orig : line_start
+    }
+    let r = length(lx.removed)
+    let crlf = r >= 2 && int(lx.removed[r - 2]) == '\r'
+    let newline = lx.splices[k - 1].orig - (crlf ? 2 : 1)
+    let line = lx.flex.line + k - 1
+    return "{c_file_name(unit, unit.pp.state.pname)}:{int(uint(line) + unit.pp.state.line_delta)}:{newline - line_start + 1}"
 }
 
 //! The name of token kind `k` as a message spells it: a punctuator or a keyword's first spelling;

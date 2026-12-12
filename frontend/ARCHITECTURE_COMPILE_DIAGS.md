@@ -199,7 +199,8 @@ the place of a token missing before the end, not the end of input's (`c_tag_defi
 the body leaves clang's missing declarator.
 
 An error at the end of input stands where clang's lexer puts it (`c_error_where`, `c_end_where`): at the
-main file's last newline when the file ends with one, else past its last byte - past trailing blanks,
+main file's last newline when the file ends with one - its `\r` when `\r\n` ends it, a line splice's newline too,
+on the line of the splice's backslash (`end_in_splice`) - else past its last byte - past trailing blanks,
 comments, empty lines and line splices, in the main file even when an include ends the unit, on a line
 marker's presumed line. The EOF token itself keeps the end of the last token, which the token dumps and
 the missing-token place (`c_missing_place`) read.

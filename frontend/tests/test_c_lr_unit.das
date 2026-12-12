@@ -1695,8 +1695,23 @@ def test_lr_old_style_prefix_rows(t : T?) {
 
 // units read whole with their prefix re-read, both parsers' readings equal and the RD error at clang's place (clang's
 // text in the label): a file-scope asm with no `(` after its keyword, a missing token after a token a line splice
-// runs through
+// runs through, the end of input after a file's last line splice, `\r\n` or blank line
 let private CLANG_READING_ROWS = fixed_array(
+    ("int x = \\\n", "RF31-L2-a clang 1:10: expected expression", "1:10: expected expression"),
+    ("int x = 1 + \\\n", "RF31-L2-b clang 1:14: expected expression", "1:14: expected expression"),
+    ("int x = 1 + \\\n\\\n", "RF31-L2-c clang 2:2: expected expression", "2:2: expected expression"),
+    ("int x = 1 + \\\n\n", "RF31-L2-d clang 2:1: expected expression", "2:1: expected expression"),
+    ("int x = 1 + /* c \\\n*/", "RF31-L2-e clang 2:3: expected expression", "2:3: expected expression"),
+    ("int x = 1 + // c \\\n", "RF31-L2-f clang 1:19: expected expression", "1:19: expected expression"),
+    ("int x = 1 + \\\r\n", "RF31-L2-g clang 1:14: expected expression", "1:14: expected expression"),
+    ("int x = 1 +\n", "RF31-L2-h clang 1:12: expected expression", "1:12: expected expression"),
+    ("int x = 1 +", "RF31-L2-i clang 1:12: expected expression", "1:12: expected expression"),
+    ("int x = 1 + \\", "RF31-L2-j clang 1:13: expected expression", "1:13: expected expression"),
+    ("int x = 1 + \\\n\\\n\\\n", "RF31-L2-k clang 3:2: expected expression", "3:2: expected expression"),
+    ("int x = 1 +\r\n", "RF31-L2-l clang 1:12: expected expression", "1:12: expected expression"),
+    ("int x = 1 + \\ \n", "RF31-L2-m clang 1:15: expected expression", "1:15: expected expression"),
+    ("int x = 1 +\n\\\n", "RF31-L2-n clang 2:2: expected expression", "2:2: expected expression"),
+    ("int x = 1 + \\\n\\\n\n", "RF31-L2-o clang 3:1: expected expression", "3:1: expected expression"),
     ("int x = 1\\\n2 int y;\n", "RF31-L1-a clang 2:2: expected ';' after top level declarator", "2:2: expected ';' after top level declarator"),
     ("void f(void) \{ int a; a = 1\\\n2 \}\n", "RF31-L1-b clang 2:2: expected ';' after expression", "2:2: expected ';' after expression"),
     ("int ab\\\nc int y;\n", "RF31-L1-c clang 2:2: expected ';' after top level declarator", "2:2: expected ';' after top level declarator"),
@@ -1714,7 +1729,7 @@ let private CLANG_HEADER_ROWS = fixed_array(
     ("#include \"h.h\"\nint z;\n", "int x = 1\\\n2 int y;\n", "RF31-L1-h1 clang ./h.h:2:2: expected ';' after top level declarator", "./h.h:2:2: expected ';' after top level declarator"),
     ("#include \"h.h\"\n", "int ab\\\nc int y;\n", "RF31-L1-h2 clang ./h.h:2:2: expected ';' after top level declarator", "./h.h:2:2: expected ';' after top level declarator"))
 
-[test(description = "units with clang's error in the row read whole with their prefix re-read - a file-scope asm with no `(`, a missing token after a token a line splice runs through, in the unit and in a header it includes: both parsers' readings equal and the RD error stands at clang's place")]
+[test(description = "units with clang's error in the row read whole with their prefix re-read - a file-scope asm with no `(`, a missing token after a token a line splice runs through, in the unit and in a header it includes, the end of input after a file's last line splice or `\r\n`: both parsers' readings equal and the RD error stands at clang's place")]
 def test_lr_clang_reading_rows(t : T?) {
     for (row in CLANG_READING_ROWS) {
         let rd = reading_of(row._0, false)
