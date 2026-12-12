@@ -1000,7 +1000,10 @@ let private KR_PREFIX_ROWS = fixed_array(
     ("int f(a, b) int b; int *", "S30-k6 clang 1:25: expected identifier or '('", "1:25: expected a declarator, got end of input"),
     ("int f(a, b) int b; unsigned long", "S30-k9 clang 1:33: expected identifier or '('", "1:33: expected a declarator, got end of input"),
     ("int f(a, b) int b; int *const", "S30-k10 clang 1:30: expected identifier or '('", "1:30: expected a declarator, got end of input"),
-    ("int f(a, b) int b; const int *", "S30-k11 clang 1:31: expected identifier or '('", "1:31: expected a declarator, got end of input"))
+    ("int f(a, b) int b; const int *", "S30-k11 clang 1:31: expected identifier or '('", "1:31: expected a declarator, got end of input"),
+    ("typedef int T; int f(a, b) int b; T", "S30-k12 clang 1:36: expected identifier or '('", "1:36: expected a declarator, got end of input"),
+    ("typedef int T; int f(a) T", "S30-k13 clang 1:26: expected identifier or '('", "1:26: expected a declarator, got end of input"),
+    ("typedef int T; int f(a, b) int b, T", "S30-k14 clang 1:35: parameter named 'T' is missing", "1:35: expected a name of the identifier list, got 'T'"))
 
 [test(description = "old-style definitions whose declaration list holds an error or ends at the end of input: both parsers' readings of each unit, its prefix re-read included, are equal, and the RD error stands at clang's place")]
 def test_lr_old_style_prefix_rows(t : T?) {

@@ -4026,7 +4026,8 @@ def private old_style_name_at_end(lx : CLrLexer; t : int) : string {
     let top = lx.nest[length(lx.nest) - 1]
     let before = lx.cp.unit.toks[t - 2].kind
     return "" if (top.kind != CLrNest.DECL || !top.old_style || before == int(CTok.ASSIGN)
-        || before == int(CTok.LPAREN) || before == int(CTok.LBRACKET) || before == int(CTok.PERIOD) || before == int(CTok.ARROW))
+        || before == int(CTok.LPAREN) || before == int(CTok.LBRACKET) || before == int(CTok.PERIOD) || before == int(CTok.ARROW)
+        || ((before == int(CTok.SEMI) || before == int(CTok.RPAREN)) && c_lr_word(lx, t - 1) == int(CLrTok.TYPEDEF_NAME)))
     let name = lx.cp.unit.toks[t - 1].sym
     var param = lx.cp.ast.nodes[lx.kr_f].b
     while (param >= 0 && lx.cp.ast.nodes[param].a != name) {
