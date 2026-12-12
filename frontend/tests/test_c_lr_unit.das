@@ -323,7 +323,7 @@ def private text_unit(text : string; lr : bool) : string {
 // stands (S29-s), a token after a file-scope function declarator where clang wants the body (S29-f), a `case` or `default`
 // label's missing `:` (S29-l), a missing `)` (S29-p), `]` (S29-b) or builtin's `,` (S29-k), a missing expression (S29-e, S29-x), the tokens after a tag's body (S29-g, S29-h), an error at the end of
 // input past trailing blanks, comments, empty lines and splices (S29-z), an old-style definition's undeclared
-// parameter, the last first, before its declarator's redefinition (S29-r) and a storage class or function specifier after a type name's
+// parameter, the last first, before its declarator's redefinition (S29-r), a missing `(` (S29-q) and a storage class or function specifier after a type name's
 // specifiers (S29-n); the third
 // field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:`, `)`, `]`, builtin's `,` or expression in clang's text
 // at clang's place, other missing tokens in the repo's `expected <what>, got <token>` convention
@@ -707,7 +707,31 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int f(a)\n\{\}\n", "S29-r08 1:7: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:7: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int"),
     ("int f(a, b) __extension__ int a;\n", "S29-r10 1:13: expected function body after function declarator", "error: t.c:1:13: expected function body after function declarator"),
     ("typedef int f; int f(a) int a; \{\}\n", "S29-r12 1:20: redefinition of 'f' as different kind of symbol", "error: t.c:1:20: redefinition of 'f' as different kind of symbol"),
-    ("typedef int f; int f(a, b) int a; \{\}\n", "S29-r15 1:25: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:25: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int"))
+    ("typedef int f; int f(a, b) int a; \{\}\n", "S29-r15 1:25: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:25: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("void f(int a) \{ if a) ; \}\n", "S29-q01 1:20: expected '(' after 'if'", "error: t.c:1:20: expected '(' after 'if'"),
+    ("void f(int a) \{ while a) ; \}\n", "S29-q02 1:23: expected '(' after 'while'", "error: t.c:1:23: expected '(' after 'while'"),
+    ("void f(void) \{ for ;;) ; \}\n", "S29-q03 1:20: expected '(' after 'for'", "error: t.c:1:20: expected '(' after 'for'"),
+    ("void f(int a) \{ switch a) \{\} \}\n", "S29-q04 1:24: expected '(' after 'switch'", "error: t.c:1:24: expected '(' after 'switch'"),
+    ("void f(void) \{ do ; while 1; \}\n", "S29-q05 1:27: expected '(' after 'do/while'", "error: t.c:1:27: expected '(' after 'do/while'"),
+    ("_Static_assert 1, \"x\");\n", "S29-q06 1:16: expected '('", "error: t.c:1:16: expected '('"),
+    ("void f(void) \{ asm \"nop\"; \}\n", "S29-q07 1:20: expected 'volatile', 'inline', 'goto', or '('", "error: t.c:1:20: expected 'volatile', 'inline', 'goto', or '('"),
+    ("int x asm \"y\";\n", "S29-q08 1:11: expected '(' after 'asm'", "error: t.c:1:11: expected '(' after 'asm'"),
+    ("int x __attribute__ unused;\n", "S29-q09 1:20: expected '(' after 'attribute'", "error: t.c:1:20: expected '(' after 'attribute'"),
+    ("typeof int x;\n", "S29-q10 1:8: expected '(' after 'typeof'", "error: t.c:1:8: expected '(' after 'typeof'"),
+    ("_Alignas 4 int x;\n", "S29-q11 1:9: expected '('", "error: t.c:1:9: expected '('"),
+    ("void f(__builtin_va_list ap) \{ int x = __builtin_va_arg ap, int); \}\n", "S29-q12 1:57: expected '(' after '__builtin_va_arg'", "error: t.c:1:57: expected '(' after '__builtin_va_arg'"),
+    ("struct S \{ int a; \}; int x = __builtin_offsetof struct S, a);\n", "S29-q13 1:49: expected '(' after '__builtin_offsetof'", "error: t.c:1:49: expected '(' after '__builtin_offsetof'"),
+    ("int x = __builtin_types_compatible_p int, int);\n", "S29-q14 1:37: expected '('", "error: t.c:1:37: expected '('"),
+    ("void f(void) \{ asm volatile \"nop\"; \}\n", "S29-q15 1:29: expected 'volatile', 'inline', 'goto', or '('", "error: t.c:1:29: expected 'volatile', 'inline', 'goto', or '('"),
+    ("void f(int a) \{ if\na) ; \}\n", "S29-q16 2:1: expected '(' after 'if'", "error: t.c:2:1: expected '(' after 'if'"),
+    ("void f(int a) \{ if \}\n", "S29-q17 1:20: expected '(' after 'if'", "error: t.c:1:20: expected '(' after 'if'"),
+    ("void f(void) \{ do ; while \}\n", "S29-q18 1:27: expected '(' after 'do/while'", "error: t.c:1:27: expected '(' after 'do/while'"),
+    ("int x = sizeof(int) + _Alignof int;\n", "S29-q20 1:31: expected parentheses around type name in _Alignof expression", "error: t.c:1:31: expected parentheses around type name in _Alignof expression"),
+    ("void f(void) \{ asm goto \"nop\"; \}\n", "S29-q21 1:25: expected 'volatile', 'inline', 'goto', or '('", "error: t.c:1:25: expected 'volatile', 'inline', 'goto', or '('"),
+    ("int x __attribute__ ((unused)) __attribute__ y;\n", "S29-q22 1:45: expected '(' after 'attribute'", "error: t.c:1:45: expected '(' after 'attribute'"),
+    ("void f(int a) \{ if @ ; \}\n", "S29-q24 1:20: expected '(' after 'if'", "error: t.c:1:20: expected '(' after 'if'"),
+    ("typeof(int) y; __typeof__ int z;\n", "S29-q25 1:27: expected '(' after '__typeof__'", "error: t.c:1:27: expected '(' after '__typeof__'"),
+    ("int x = __builtin_va_arg;\n", "S29-q26 1:25: expected '(' after '__builtin_va_arg'", "error: t.c:1:25: expected '(' after '__builtin_va_arg'"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -749,7 +773,8 @@ let private CLANG_SOURCE_ROWS = fixed_array(
     ("#define ONE 1\nvoid f(int a) \{ switch (a) \{ case ONE break; \} \}\n", "S29-l11 2:38: expected ':' after 'case'", "error: main.c:2:38: expected ':' after 'case'"),
     ("#define C 1\n_Static_assert(C \"x\");\n", "S29-k13 2:17: expected ','", "error: main.c:2:17: expected ','"),
     ("#define SZ sizeof\ntypedef int T; int a = SZ T;\n", "S29-x12 2:26: expected parentheses around type name in sizeof expression", "error: main.c:2:26: expected parentheses around type name in sizeof expression"),
-    ("#define END \}\nstruct S \{ int a; END int y;\n", "S29-g46 2:22: expected ';' after struct", "error: main.c:2:22: expected ';' after struct"))
+    ("#define END \}\nstruct S \{ int a; END int y;\n", "S29-g46 2:22: expected ';' after struct", "error: main.c:2:22: expected ';' after struct"),
+    ("#define IF if\nvoid f(int a) \{ IF a) ; \}\n", "S29-q23 2:20: expected '(' after 'if'", "error: main.c:2:20: expected '(' after 'if'"))
 
 // the unit `text` read through the preprocessor as `main.c`
 def private source_unit(text : string; lr : bool) : string {
@@ -1500,8 +1525,8 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 let private READING_DIGESTS <- {
     "text" => 0xbab2815712cde1d7ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
     "definition" => 0xf4125b89418c3948ul, "file" => 0xa55f1b4485d10673ul, "fixtures" => 0xed92d1a36882197ul,
-    "program" => 0x97678e468ad26a29ul, "prefix" => 0xe55b22c56bcdf08aul, "seam" => 0xa57c9073189f7e64ul,
-    "statements" => 0x8b846e1912e3b107ul, "expressions" => 0x55b51b5298997f77ul, "type names" => 0xef83894a784fc268ul
+    "program" => 0x97678e468ad26a29ul, "prefix" => 0x84570ef3b3165319ul, "seam" => 0xa61caffce4e56349ul,
+    "statements" => 0xaca8b300087d221eul, "expressions" => 0x55b51b5298997f77ul, "type names" => 0xef83894a784fc268ul
 }
 
 [test(description = "what the LR grammar reads - the tree, typedef-name table and side tables, or the error's text and place and the side tables - over every unit input of this file (text, built, source, definition, file-scope, fixture and whole-program rows), the prefix and seam rows each read with its prefix re-read, and statements, expressions and type names read by their own entries, whole and cut, folds into the pinned digest of each input set")]

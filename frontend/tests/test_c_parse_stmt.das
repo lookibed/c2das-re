@@ -216,11 +216,11 @@ def test_asm_string_literals(t : T?) {
 def test_malformed(t : T?) {
     let cases = fixed_array(
         ("\{ x; ", "t.c:1:6: expected '\}', got end of input"),
-        ("if x) ;", "t.c:1:4: expected '(', got 'x'"),
+        ("if x) ;", "t.c:1:4: expected '(' after 'if'"),
         ("if (x ;", "t.c:1:7: expected ')'"),
         ("if (x) int y;", "t.c:1:8: expected expression"),
         ("while (x) ", "t.c:1:11: expected expression"),
-        ("switch x;", "t.c:1:8: expected '(', got 'x'"),
+        ("switch x;", "t.c:1:8: expected '(' after 'switch'"),
         ("do x; (x);", "t.c:1:7: expected 'while', got '('"),
         ("do x; while (x)", "t.c:1:16: expected ';' after do/while statement"),
         ("for (;;", "t.c:1:8: expected expression"),
@@ -235,7 +235,7 @@ def test_malformed(t : T?) {
         ("x", "t.c:1:2: expected ';' after expression"),
         ("else x;", "t.c:1:1: expected expression"),
         ("asm(x);", "t.c:1:5: expected a string literal, got 'x'"),
-        ("asm \"\";", "t.c:1:5: expected '(', got '\"\"'"),
+        ("asm \"\";", "t.c:1:5: expected 'volatile', 'inline', 'goto', or '('"),
         ("asm volatile volatile (\"\");", "t.c:1:14: duplicate asm qualifier 'volatile'"),
         ("asm __volatile__ volatile (\"\");", "t.c:1:18: duplicate asm qualifier 'volatile'"),
         ("asm inline __inline (\"\");", "t.c:1:12: duplicate asm qualifier 'inline'"),
@@ -243,7 +243,7 @@ def test_malformed(t : T?) {
         ("asm(\"\" : , );", "t.c:1:10: expected a string literal, got ','"),
         ("asm(\"\" : [1] \"r\"(x));", "t.c:1:11: expected an asm operand name, got '1'"),
         ("asm(\"\" : [o \"r\"(x));", "t.c:1:13: expected ']'"),
-        ("asm(\"\" : \"=r\" x);", "t.c:1:15: expected '(', got 'x'"),
+        ("asm(\"\" : \"=r\" x);", "t.c:1:15: expected '(' after 'asm operand'"),
         ("asm(\"\" : \"=r\"(x);", "t.c:1:17: expected ')'"),
         ("if (1) l: int x;", "t.c:1:11: expected expression"),
         ("switch (1) case 1: int x;", "t.c:1:20: expected expression"),
@@ -335,9 +335,9 @@ def test_whole_unit(t : T?) {
 def test_audit_arms(t : T?) {
     t |> equal(stmt("x = (\{ 1; \};"), "error: t.c:1:12: expected ')'")
     t |> equal(stmt("while (1 ;"), "error: t.c:1:10: expected ')'")
-    t |> equal(stmt("do ; while 1);"), "error: t.c:1:12: expected '(', got '1'")
+    t |> equal(stmt("do ; while 1);"), "error: t.c:1:12: expected '(' after 'do/while'")
     t |> equal(stmt("do ; while (1;"), "error: t.c:1:14: expected ')'")
-    t |> equal(stmt("for ;;) ;"), "error: t.c:1:5: expected '(', got ';'")
+    t |> equal(stmt("for ;;) ;"), "error: t.c:1:5: expected '(' after 'for'")
     t |> equal(stmt("for (;;i ;"), "error: t.c:1:10: expected ')'")
     t |> equal(stmt("\{ if (sizeof(enum \{ T \})) ; else if (1) ; T x; \}"),
                "(compound [(if (sizeof_type (type_name [(enum - 1 [(enumerator T -)])] -)) (null) (if (int 1) (null) -)) (decl 0 [(typedef_name T)] [(init_decl (d_name x) - -)])])")

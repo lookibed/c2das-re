@@ -672,6 +672,8 @@ def private cp_missing(var cp : CParser; text : string) {
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi")]
 def c_lr_semi_error(lx : CLrLexer; t : int; err : string) : string {
     return c_missing_expression(lx.cp, t) if (t >= 0 && ends_with(err, ": expected expression"))
+    return c_missing_lparen(lx.cp, t, "") if (t >= 0 && ends_with(err, ": expected '('"))
+    return c_missing_lparen(lx.cp, t, "do/while") if (t >= 0 && ends_with(err, ": expected '(' do/while"))
     return err if (t <= 0)
     let unended = ends_with(err, c_kind_redefinition(c_spelling(lx.cp.unit, t))) ? c_tag_definition_unended(lx.cp, t) : ""
     return unended if (!empty(unended))
@@ -984,15 +986,12 @@ def private attribute_values_read(var cp : CParser; first, last : int) : bool {
 def private read_attribute(var cp : CParser) : int {
     let at = cp.pos
     cp.pos++
-    if (cp_kind(cp) == int(CTok.UNKNOWN)) {
+    if (cp_kind(cp) != int(CTok.LPAREN)) {
         cp_missing(cp, "expected '(' after 'attribute'")
         return -1
-    } elif (cp_kind(cp) == int(CTok.LPAREN) && cp_kind(cp, 1) == int(CTok.UNKNOWN)) {
+    } elif (cp_kind(cp, 1) != int(CTok.LPAREN)) {
         cp.pos++
         cp_missing(cp, "expected '(' after '('")
-        return -1
-    } elif (cp_kind(cp) != int(CTok.LPAREN) || cp_kind(cp, 1) != int(CTok.LPAREN)) {
-        cp_fail(cp, "'((' after __attribute__")
         return -1
     }
     let first = cp.pos
@@ -3268,7 +3267,10 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     }
     let got = tk.kind == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.lexer.cp.unit, idx)}'"
     let comma = what == "','" ? builtin_comma(r.states) : ""
-    let text = (tk.kind == int(CTok.UNKNOWN) || what == "';'" || what == "an expression" || !empty(labelled) ? (empty(clang) ? "expected {what}" : clang)
+    if (what == "'('" && empty(clang)) {
+        clang = has_value(kernel_at(r.states, 0), "statement ::= DO statement WHILE . LPAREN expr RPAREN SEMI") ? "expected '(' do/while" : "expected '('"
+    }
+    let text = (tk.kind == int(CTok.UNKNOWN) || what == "';'" || what == "an expression" || what == "'('" || !empty(labelled) ? (empty(clang) ? "expected {what}" : clang)
         : semi_before(p.lexer, idx, what) ? "unexpected ';' before {what}" : what == "')'" || comma == "')'" ? c_missing_rparen(p.lexer.cp, idx)
         : what == "']'" ? "expected ']'" : !empty(comma) ? "expected ','" : "expected {what}, got {got}")
     return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
@@ -4205,7 +4207,7 @@ def private file_asm_take(var cp : CParser; k : CTok; clang : string) {
     if (k == CTok.RPAREN) {
         cp_stop(cp, c_missing_rparen(cp, cp.pos))
         return
-    } elif (cp_kind(cp) == int(CTok.UNKNOWN) && !empty(clang)) {
+    } elif (k == CTok.LPAREN || (cp_kind(cp) == int(CTok.UNKNOWN) && !empty(clang))) {
         cp_stop(cp, clang)
         return
     }

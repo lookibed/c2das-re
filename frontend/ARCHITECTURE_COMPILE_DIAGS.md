@@ -167,7 +167,12 @@ the RD parser's `take_ending` passes the words, the LR grammar's hook finds the 
 A missing `)` is clang's `expected ')'` at the token, from `c_missing_rparen` in both parsers: a storage
 class or function specifier right after a type name's specifiers is clang's `type name does not allow
 storage class to be specified` (or `function specifier`) there instead, and a `;` right before the `)`
-stays `unexpected ';' before ')'`. A missing `]` is clang's `expected ']'` at the token. The `,` of `_Static_assert`, `__builtin_offsetof` and `__builtin_va_arg` is
+stays `unexpected ';' before ')'`. A missing `(` is clang's at the token, named by the keyword before it (`c_missing_lparen`):
+`expected '(' after 'if'` (`switch`, `for`, `while`, `do/while`, `typeof` as spelled, `__builtin_va_arg`,
+`__builtin_offsetof`, an asm label's `asm`), an asm statement's `expected 'volatile', 'inline', 'goto', or
+'('`, else `expected '('`; after `__attribute__`, `_Alignas` or `__builtin_types_compatible_p` it stands
+where clang places a missing token (`expected '(' after 'attribute'`, `expected '('`), the second `(` of an
+attribute as `expected '(' after '('`. A missing `]` is clang's `expected ']'` at the token. The `,` of `_Static_assert`, `__builtin_offsetof` and `__builtin_va_arg` is
 `expected ','` where clang places a missing token, and that of `__builtin_types_compatible_p` clang's
 missing `)` at the token; the LR grammar's hook finds the builtin on the parse stack (`builtin_comma`).
 

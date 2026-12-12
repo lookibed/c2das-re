@@ -406,6 +406,28 @@ def c_missing_label_colon(unit : CUnit; t : int; after : string) : string {
     return "{at}: expected ':' {after}"
 }
 
+//! The place and text of clang's error where a `(` is missing at token `t`: `clang` itself at `t` when it is a
+//! text (`expected 'volatile', 'inline', 'goto', or '('` after an asm statement's keyword); after `if`, `switch`,
+//! `for`, `while` (`clang` "do/while" for a `do`'s), `typeof` as spelled, `__builtin_va_arg`, `__builtin_offsetof`
+//! `expected '(' after '<keyword>'` at `t`, after an asm label's keyword `expected '(' after 'asm'`; after
+//! `__attribute__` `expected '(' after 'attribute'`, after `_Alignas` or `__builtin_types_compatible_p`
+//! `expected '('`, where clang places a missing token; else `expected '('` at `t`.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def c_missing_lparen(p : CParser; t : int; clang : string) : string {
+    return "{c_error_where(p.unit, t)}: {clang}" if (starts_with(clang, "expected "))
+    let k = t > 0 ? p.unit.toks[t - 1].kind : int(CTok.EOF)
+    if (k == int(CTok.ATTRIBUTE)) {
+        return "{c_missing_place(p.unit, t)}: expected '(' after 'attribute'"
+    } elif (k == int(CTok.ALIGNAS) || k == int(CTok.TYPES_COMPATIBLE)) {
+        return "{c_missing_place(p.unit, t)}: expected '('"
+    }
+    let named = (k == int(CTok.IF) || k == int(CTok.SWITCH) || k == int(CTok.FOR) || k == int(CTok.WHILE) || k == int(CTok.TYPEOF)
+        || k == int(CTok.VA_ARG) || k == int(CTok.OFFSETOF))
+    let word = clang == "do/while" ? clang : k == int(CTok.ASM) ? "asm" : named ? c_spelling(p.unit, t - 1) : ""
+    let after = empty(word) ? "" : " after '{word}'"
+    return "{c_error_where(p.unit, t)}: expected '('{after}"
+}
+
 //! clang's text where a `)` is missing at token `t`: `expected ')'` at the token, or where a storage class
 //! or function specifier follows a type name's specifiers, the type name's error for it
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
@@ -648,7 +670,7 @@ def private take(var p : CParser; k : CTok; clang : string = "") {
 
 //! the punctuator `k` refused at the cursor: a `for` header's `;` is clang's `clang` at the token, a `;`
 //! that ends the construct `clang` names (`take_ending`'s words) clang's error for it (`c_semi_missed`),
-//! a label's `:` clang's (`c_missing_label_colon`), a `)` clang's (`c_missing_rparen`), a `]` clang's
+//! a label's `:` clang's (`c_missing_label_colon`), a `(` clang's (`c_missing_lparen`), a `)` clang's (`c_missing_rparen`), a `]` clang's
 //! `expected ']'` at the token, a `,` whose `clang` is `expected ','` that text where clang places a missing
 //! token, one whose `clang` is `expected ')'` clang's missing `)`; else `fail`
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
@@ -669,6 +691,11 @@ def private take_failed(var p : CParser; k : CTok; clang : string) {
         stop(p, c_missing_rparen(p, p.pos))
     } elif (k == CTok.RBRACKET) {
         stop(p, "expected ']'")
+    } elif (k == CTok.LPAREN) {
+        if (!p.failed) {
+            failure(p, p.pos, c_missing_lparen(p, p.pos, clang))
+        }
+        p.pos = p.last
     } elif (k == CTok.COMMA && clang == "expected ','") {
         missing(p, clang)
     } elif (k == CTok.COMMA && clang == "expected ')'") {
@@ -786,15 +813,12 @@ def private paren_type_at(p : CParser; t : int) : bool => p.unit.toks[min(t, p.l
 def private attribute(var p : CParser) : int {
     let at = p.pos
     p.pos++
-    if (kind(p) == int(CTok.UNKNOWN)) {
+    if (kind(p) != int(CTok.LPAREN)) {
         missing(p, "expected '(' after 'attribute'")
         return -1
-    } elif (kind(p) == int(CTok.LPAREN) && kind_at(p, 1) == int(CTok.UNKNOWN)) {
+    } elif (kind_at(p, 1) != int(CTok.LPAREN)) {
         p.pos++
         missing(p, "expected '(' after '('")
-        return -1
-    } elif (kind(p) != int(CTok.LPAREN) || kind_at(p, 1) != int(CTok.LPAREN)) {
-        fail(p, "'((' after __attribute__")
         return -1
     }
     let first = p.pos
@@ -3295,7 +3319,7 @@ def private do_statement(var p : CParser) : int {
         return n
     }
     take(p, CTok.WHILE)
-    take(p, CTok.LPAREN)
+    take(p, CTok.LPAREN, "do/while")
     let e = c_expression(p)
     take(p, CTok.RPAREN)
     let close = p.pos - 1
