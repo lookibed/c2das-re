@@ -2155,7 +2155,9 @@ def continues_declarator(k : int) : bool {
 }
 
 // the token after a declaration's specifier list starting at token `at` at `place`: an old-style declaration
-// that declares nothing or holds a refused word is refused (`old_style_start_refused`); with no type specifier (`typed` false) the token is read as clang reads it: false past clang's error at a bad byte or at an identifier it takes as an unknown type name
+// that declares nothing or holds a refused word is refused (`old_style_start_refused`); with no type specifier
+// (`typed` false) the token is read as clang reads it: false past clang's error at a bad byte, at a block item's
+// name its attributes alone come before (`attributed_name`), or at an identifier it takes as an unknown type name
 def private untyped_start(var p : CParser; at : int; typed : bool; place : CPlace) : bool {
     if (place == CPlace.OLD_STYLE && (kind(p) == int(CTok.SEMI) || p.param_word > 0) && old_style_start_refused(p, at, typed)) {
         return false
@@ -2227,8 +2229,6 @@ def private untyped_member(var p : CParser; d, colon : int) : bool {
     return true
 }
 
-// true past clang's implicit-int error for a parameter whose specifiers hold no type specifier, read with its
-// declarator `d` and attributes: at its name, or where an abstract declarator would hold one
 // clang's error for a parameter from token `at` whose specifiers `specs` hold no type specifier and whose
 // declarator is empty: at `at` when the specifiers are attributes only, else implicit int at the cursor
 def private missing_parameter(var p : CParser; at, specs : int) {
@@ -2249,6 +2249,8 @@ def private refuse_parameter_word(var p : CParser; t : int) {
     p.pos = p.last
 }
 
+// true past clang's implicit-int error for a parameter whose specifiers hold no type specifier, read with its
+// declarator `d` and attributes: at its name, or where an abstract declarator would hold one
 def private untyped_parameter(var p : CParser; d : int) : bool {
     return false if (p.failed)
     let at = c_declarator_place(p.ast, d, p.pos)
