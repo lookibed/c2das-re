@@ -69,8 +69,10 @@ Against upstream the patched compiler differs in four more ways:
 
 ## 4. The oracle
 
-`fetch.sh` compiles the patched sources with `cc -std=c11 -O2 -fno-common -funsigned-char -w
--fmacro-prefix-map=./=` from the tree, each file by its path there. Both are the converter's
+`fetch.sh` compiles the patched sources with the pinned clang (`$PATH_TO_LIBCLANG/bin/clang`,
+refused unless its `--version` first line is `VERSIONS.md`'s `clang --version:` line: the oracle
+is a native reference) at `-std=c11 -O2 -fno-common -funsigned-char -w -fmacro-prefix-map=./=`
+from the tree, each file by its path there. Both are the converter's
 dialect: its plain `char` is unsigned (chibicc prints an initializer's bytes through a `char`,
 `.byte 215` where a signed `char` gives `.byte -41`), and the converter names a unit in `__FILE__`
 by its path under the program root (`converter/ARCHITECTURE_DUMPER_MACROS.md`), which chibicc's

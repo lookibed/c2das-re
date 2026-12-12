@@ -24,6 +24,11 @@ for patch in "$here"/patches/*.patch; do
     git -C "$tree" apply "$patch" || { echo "fetch: $patch does not apply to $tree" >&2; exit 1; }
     echo "fetch: applied $(basename "$patch")"
 done
-# the oracle is compiled as the converter names the sources in `__FILE__`, by their paths under the
+# the oracle is a native reference: built by the pinned clang, the `clang --version:` line of VERSIONS.md
+clang="${PATH_TO_LIBCLANG:?scripts/env.sh sets PATH_TO_LIBCLANG, whose bin/clang builds the oracle}/bin/clang"
+want=$(sed -n 's/^clang --version: `\([^`]*\)`.*/\1/p' "$repo_root/VERSIONS.md")
+got=$("$clang" --version 2>/dev/null | head -n 1 || true)
+[ -n "$want" ] && [ "$got" = "$want" ] || { echo "fetch: the native reference $clang is \`$got\`, VERSIONS.md pins \`$want\`: set PATH_TO_LIBCLANG to the pinned archive (. scripts/env.sh)" >&2; exit 1; }
+# it is compiled as the converter names the sources in `__FILE__`, by their paths under the
 # program root (the tree), and with plain `char` unsigned, the converter's dialect
-(cd "$tree" && cc -std=c11 -O2 -fno-common -funsigned-char -w -fmacro-prefix-map=./= -o chibicc ./*.c)
+(cd "$tree" && "$clang" -std=c11 -O2 -fno-common -funsigned-char -w -fmacro-prefix-map=./= -o chibicc ./*.c)
