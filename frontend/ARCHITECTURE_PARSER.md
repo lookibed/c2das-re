@@ -3,7 +3,8 @@
 Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across the family. It
 describes Dumper C's parser: the C tokens it reads, the tree it builds, and how it decides what it
 reads. The parser reads expressions, type names, declarations with their record and enum bodies,
-function definitions and whole units; its statements are `ARCHITECTURE_STATEMENTS.md`.
+function definitions and whole units; its statements are `ARCHITECTURE_STATEMENTS.md`, and how it reads a
+record's or an enum's specifier and body is `ARCHITECTURE_RECORDS.md` section 21.
 
 ## 14. The C tokens {#c-tokens}
 
@@ -108,7 +109,7 @@ list of specifiers an identifier is a typedef name only while no type specifier 
 
 A type name (C11 6.7.7) is a list of specifiers and qualifiers and an abstract declarator. The
 specifiers are the builtin type keywords, the qualifiers, `_Atomic ( type-name )`, `struct`,
-`union` and `enum` with a tag, a body and their attributes (section 21), a typedef name, `typeof` of a
+`union` and `enum` with a tag, a body and their attributes (`ARCHITECTURE_RECORDS.md` section 21), a typedef name, `typeof` of a
 type name or an expression, `_Alignas`, and `__attribute__((...))`. An attribute is kept whole: its
 node spans its tokens to the `)` that balances the first `(`, and nothing reads its content yet.
 
@@ -234,34 +235,6 @@ table holds the typedef names clang declares in every C unit of the dialect's tr
 6.7.6.3p3), clang's error at its first name. The table's scope functions (`c_scope_open`,
 `c_scope_close`) are public: a block, which the statement parser opens, and the tests that stand
 in for it use them.
-
-## 21. Records and enums {#c-records}
-
-A `struct`, `union` or `enum` specifier is the keyword, attributes, a tag, then a body in braces
-and the attributes after it; it has a tag or a body at least, and its node keeps whether it has a
-body, so `struct S {}`, which clang takes, differs from `struct S`. Attributes between the tag and
-the `{` are an error, as in clang. A body opens a nesting level (section 19).
-
-A record body holds member declarations: `__extension__`s, specifiers and qualifiers with no
-storage class, then member declarators, each a declarator, a bit-field width or both, with the
-attributes written before a later one and after each. A member declaration with no declarator is
-an anonymous member, `struct { int a; };` or the `int;` clang warns on alike; a member declaration
-of attributes alone, `__attribute__((packed));`, is one too, as clang takes it. A member declarator
-holds no old-style identifier list; the last one's `;` may be missing before `}`. A `;` alone and
-`_Static_assert` stand among the members. A flexible array member is an array declarator with no
-size, and a member's array takes no qualifier, `static` or `[*]` (section 17); the parser checks no rule on members beyond the grammar (C11 6.7.2.1: a flexible array
-last, a width's value, a bit-field's type), which the checker owns.
-
-An enum body holds enumerators: a name, its attributes, then an optional `=` and constant
-expression; a trailing comma stays, an empty body is an error. An enumerator is an ordinary
-identifier from the end of its own definition on (C11 6.2.1p7), so it shadows a typedef name, and
-in `enum { T = sizeof(T) }` the operand still names the type.
-
-Neither a tag nor a member enters the typedef table: tags and members have name spaces of their
-own, which no ambiguity of the grammar reads. So a tag spelled like a typedef name leaves it a
-type, and a member may share a typedef's name. A record body opens no scope, so an enumerator
-declared in a member's enum binds in the scope around the record, and one declared in a parameter
-list ends with the prototype's scope. Which declaration a tag names is the checker's question.
 
 ## 22. Function definitions and the unit {#c-definitions}
 

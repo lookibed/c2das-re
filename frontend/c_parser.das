@@ -1153,7 +1153,7 @@ def private attributes(var p : CParser) : int {
 
 //! an enum's enumerators to its `}`, the cursor past its `{`: each name an ordinary identifier from
 //! the end of its enumerator on, so it shadows a typedef name; a trailing comma stays
-[arch(at="ARCHITECTURE_PARSER.md#c-records")]
+[arch(at="ARCHITECTURE_RECORDS.md#c-records")]
 def private enumerators(var p : CParser) : int {
     var list = CList()
     while (!p.failed) {
@@ -1186,7 +1186,7 @@ def private enumerators(var p : CParser) : int {
 //! specifiers, then member declarators, each a declarator, a bit-field width or both, with the
 //! attributes before and after it; none for an anonymous member. A `;` alone and `_Static_assert`
 //! stand among them; a member name binds nothing in the ordinary scope
-[arch(at="ARCHITECTURE_PARSER.md#c-records")]
+[arch(at="ARCHITECTURE_RECORDS.md#c-records")]
 def private member_declarations(var p : CParser) : int {
     var list = CList()
     while (!p.failed && kind(p) != int(CTok.RBRACE) && !closes_at_end(p, CTok.RBRACE)) {
@@ -1254,7 +1254,7 @@ def private member_declarations(var p : CParser) : int {
 
 //! `struct`, `union` or `enum`, attributes, a tag, then a body in braces and the attributes after
 //! it: a tag or a body at least. A tag binds nothing in the ordinary scope; a body opens a level
-[arch(at="ARCHITECTURE_PARSER.md#c-records")]
+[arch(at="ARCHITECTURE_RECORDS.md#c-records")]
 def private tag_specifier(var p : CParser) : int {
     let at = p.pos
     let k = kind(p)

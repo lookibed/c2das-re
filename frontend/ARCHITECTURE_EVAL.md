@@ -2,7 +2,7 @@
 
 Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across the family
 (`ARCHITECTURE.md` holds sections 1 to 4, `ARCHITECTURE_PP.md` 5 to 12, 53 and 54, `ARCHITECTURE_PP_PRAGMAS.md` 13,
-`ARCHITECTURE_PARSER.md` 14 to 22, `ARCHITECTURE_STATEMENTS.md` 23, `ARCHITECTURE_TYPES.md` 24 to
+`ARCHITECTURE_PARSER.md` 14 to 20 and 22, `ARCHITECTURE_RECORDS.md` 21, `ARCHITECTURE_STATEMENTS.md` 23, `ARCHITECTURE_TYPES.md` 24 to
 28, `ARCHITECTURE_EXPAND.md` 29 to 37, `ARCHITECTURE_EXPRS.md` 38 to 45).
 
 ## 46. The evaluator {#pp-eval}
