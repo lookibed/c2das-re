@@ -2252,8 +2252,10 @@ def test_dumper_a_text_dumps(t : T?) {
     }
 }
 
-[test(description = "offsetof of a member path through Dumper C - a member's member, three deep, an element, two indices, a member an anonymous member holds, an index an enumerator, a macro sum or a sizeof makes, in an array size, a static initializer, a _Static_assert, a case label and an argument - is clang's offset as Dumper A writes it: the C-IR Dumper A's byte for byte, the output the native build's (queue row 249)", timeout = 600)]
+[test(description = "offsetof of a member path through Dumper C - a member's member, three deep, an element, two indices, a member an anonymous member holds, an index an enumerator, a macro sum or a sizeof makes, in an array size, a static initializer, a _Static_assert, a case label and an argument, an index of a narrow or unsigned type sign-extended from its width - is clang's offset as Dumper A writes it: the C-IR Dumper A's byte for byte, the output the native build's (queue row 249)", timeout = 600)]
 def test_dumper_c_offsetof_paths(t : T?) {
     t |> equal(both_dumpers("converter/tests/fixtures/offsetof_paths.c", DumpInputs()), "")
     matches_native(t, "offsetof_paths")
+    t |> equal(both_dumpers("converter/tests/fixtures/offsetof_index.c", DumpInputs()), "")
+    matches_native(t, "offsetof_index")
 }

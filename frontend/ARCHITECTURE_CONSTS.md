@@ -18,11 +18,19 @@ value. `tests/test_c_consts.das` holds each form and refusal.
   cleared when `c_exprs_use` interns the node, since Dumper A's node holds none. A member path
   (`a.b`, `a[i]`, a member an anonymous member holds) is the `size_t` `int_lit` of clang's offset,
   as Dumper A writes it: each member's offset from its record's layout, each index an integer
-  constant expression times its element's size; an index no integer constant expression gives is
-  refused, as Dumper A refuses one clang's evaluator does not fold. A type other than a complete
-  struct or union, a record defined only after the use (as `sizeof` reads it, `c_defined_later`),
-  a member the record lacks and a bit-field are invalid C; along a path each is clang's error in
-  its words at its place.
+  constant expression sign-extended from its own type's width (a `_Bool` 1 bit wide), as clang's
+  evaluator reads it (`getSExtValue`), times its element's size; an index no integer constant
+  expression gives is refused, as Dumper A refuses one clang's evaluator does not fold. A type
+  other than a complete struct or union, a record defined only after the use (as `sizeof` reads
+  it, `c_defined_later`) and a direct member's bit-field are invalid C in the builder's words. A
+  member the record lacks, first or deeper, is clang's `no member named` error, an unnamed record
+  spelled `struct (unnamed at <file>:<line>:<col>)` from its record declaration's place; along a
+  path a bit-field, a member of other than a record and an index of other than an array are
+  clang's errors in its words too. Where `__builtin_offsetof` is written, the place is clang's (the
+  builtin, the member's name, the `]`); through the `offsetof` macro it is the macro's use, as a
+  macro argument's tokens stand at the macro's name, which is the place Dumper A's libclang gives.
+  A type such an error prints is the typedef-resolved one: clang's `'I' (aka 'int')` for a typedef
+  is not written.
 - `__builtin_types_compatible_p(T, U)` is the `int` literal of clang's answer: the two types
   compatible once their own qualifiers are dropped (`c_composite`), an array's element's at every
   level too, as clang drops them for GCC (`getUnqualifiedArrayType`): `const int[3]` and `int[3]`

@@ -74,7 +74,7 @@ def private offsetof_node(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
     let name = c_symbol_text(p.unit, desig.a)
     let path <- c_member_path(r, rec, name)
     if (empty(path)) {
-        c_reject(r, p, desig.tok, "an offsetof of a member '{name}' its record does not have")
+        no_member(r, p, rec, name, node.tok)
         return null
     } elif (length(path) > 1 || desig.next >= 0) {
         return offsetof_path(r, p, rec, node.b, node.tok)
@@ -117,7 +117,7 @@ def private offsetof_path(var r : CIr; var p : CParser; rec, d, tok : int) : Cir
             }
             var inscope path <- c_member_path(r, cur, name)
             if (empty(path)) {
-                c_clang_error(r, c_where(p.unit, tok), "no member named '{name}' in '{r.pool[cur].name}'")
+                no_member(r, p, cur, name, tok)
                 return null
             }
             for (idx in path) {
@@ -134,19 +134,49 @@ def private offsetof_path(var r : CIr; var p : CParser; rec, d, tok : int) : Cir
                 return null
             }
             var v = 0l
-            if (!c_fold_node(r, p, dn.a, v)) {
+            var index_t = -1
+            if (!c_fold_node_type(r, p, dn.a, v, index_t)) {
                 if (empty(r.err)) {
                     c_refuse(r, p, tok, "an offsetof of a member path whose index is not an integer constant expression", ", which Dumper A does not lower")
                 }
                 return null
             }
             let elem = r.pool[cur].elem
-            bytes += v * c_size_of(r, elem)
+            bytes += sign_extended(r, v, index_t) * c_size_of(r, elem)
             cur = unq(r, elem)
         }
         at = dn.next
     }
     return new CirExpr(e = "int_lit", t = c_size_t(r), v = "{uint64(bytes)}")
+}
+
+// clang's error that pool record `rec` has no member `name`, at the builtin's token `tok`: a record
+// with no name spelled as clang spells it, `struct (unnamed at <file>:<line>:<col>)`, the place of its
+// keyword its record declaration keeps; one with no such declaration refused, its place unknown
+def private no_member(var r : CIr; p : CParser; rec : int; name : string; tok : int) {
+    let k = r.pool[rec].k
+    var shown = r.pool[rec].name
+    if (empty(shown)) {
+        let idx = r.used[rec]
+        let decl = idx < 0 ? -1 : find_index_if(r.tu.decls) $(d) => d.k == "record" && d.t == idx
+        if (decl < 0) {
+            c_refuse(r, p, tok, "a member '{name}' an unnamed {k} lacks, named in an offsetof,", " (clang's error names the record's place, which the builder does not keep for it)")
+            return
+        }
+        let at = r.tu.decls[decl].loc
+        shown = "{k} (unnamed at {at.file}:{at.line}:{at.col})"
+    }
+    c_clang_error(r, c_where(p.unit, tok), "no member named '{name}' in '{shown}'")
+}
+
+// index value `v` of pool type `t` sign-extended from the type's width, as clang's evaluator
+// reads an `offsetof` index (`getSExtValue`): an unsigned index with its top bit set is negative,
+// a `_Bool` one 1 bit wide
+def private sign_extended(r : CIr; v : int64; t : int) : int64 {
+    let w = is_bool(r, t) ? 1l : c_size_of(r, t) * 8l
+    return v if (w >= 64l)
+    let low = v & ((1l << w) - 1l)
+    return (low >> (w - 1l)) != 0l ? low - (1l << w) : low
 }
 
 // pool type `t` as clang's diagnostics print it, a struct or a union by its tag

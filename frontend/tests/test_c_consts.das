@@ -109,11 +109,11 @@ def test_offsetof(t : T?) {
                "a:char[5]=- ; g:unsigned long long=offsetof<unsigned long long>(struct S, 1)")
 }
 
-[test(description = "offsetof invalid C where clang rejects it: other than a complete record, no such member, a bit-field; a typeof naming no variable is the identifier's error")]
+[test(description = "offsetof invalid C where clang rejects it: other than a complete record, no such member (clang's words at the builtin), a bit-field; a typeof naming no variable is the identifier's error (clang 22.1.8: probes p2/zz.c of the record offsetof-path-a3faa7c9-s1)")]
 def test_offsetof_refusals(t : T?) {
     t |> equal(consts_of("unsigned long g = __builtin_offsetof(int, x);"), "error: t.c:1:19: an offsetof of other than a complete struct or union is invalid C, which clang rejects")
     t |> equal(consts_of("struct Z; unsigned long g = __builtin_offsetof(struct Z, x);"), "error: t.c:1:29: an offsetof of other than a complete struct or union is invalid C, which clang rejects")
-    t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, zz);"), "error: t.c:1:188: an offsetof of a member 'zz' its record does not have is invalid C, which clang rejects")
+    t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, zz);"), "error: t.c:1:159: no member named 'zz' in 'S'")
     t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, bits);"), "error: t.c:1:188: an offsetof of a bit-field is invalid C, which clang rejects")
     t |> equal(consts_of("struct S \{ int a; \}; unsigned long g = __builtin_offsetof(typeof(yy), a);"), "error: t.c:1:66: use of undeclared identifier 'yy'")
 }
@@ -130,9 +130,20 @@ def test_offsetof_paths(t : T?) {
                "g:unsigned long long=binadd<unsigned long long>(0x3c<unsigned long long>, offsetof<unsigned long long>(struct T, 1))")
 }
 
-[test(description = "offsetof of a member path where clang rejects a step is clang's error at clang's place: a member the inner record lacks at the builtin, a bit-field and a member of other than a record at the member's name, an index of other than an array at its `]`; an index no integer constant expression gives is refused at the builtin, as Dumper A refuses it (clang 22.1.8: probes/e_*.c of the record offsetof-path-a3faa7c9-s1)")]
+[test(description = "offsetof of a member path with an index of a narrow or unsigned type: the index sign-extended from its own width, as clang's evaluator reads it, so a top bit set gives a negative offset wrapped in size_t - unsigned char 200 and 127, unsigned 0x80000000, msvc's 32-bit -1ul, a _Bool 1 bit wide (clang 22.1.8 native and msvc IR: converter/tests/fixtures/offsetof_index.c, queue row 249)")]
+def test_offsetof_index_widths(t : T?) {
+    t |> equal(consts_of(RECORD + PATHS + "unsigned long g1 = __builtin_offsetof(struct P, arr[(unsigned char)200]); unsigned long g2 = __builtin_offsetof(struct P, arr[(unsigned char)127]); unsigned long g3 = __builtin_offsetof(struct P, arr[0x80000000u]); unsigned long g4 = __builtin_offsetof(struct P, arr[(_Bool)1]);"),
+               "g1:unsigned long=0xffffffffffffff40<unsigned long> ; g2:unsigned long=0x21c<unsigned long> ; g3:unsigned long=0xfffffffe00000020<unsigned long> ; g4:unsigned long=0x1c<unsigned long>")
+    t |> equal(consts_of(RECORD + PATHS + "unsigned long long g = __builtin_offsetof(struct P, arr[-1ul]);", true), "g:unsigned long long=0x1c<unsigned long long>")
+}
+
+[test(description = "offsetof of a member path where clang rejects a step is clang's error at clang's place: a member the record lacks at the builtin, the first or an inner one, an unnamed record spelled with its place, a member of a `double`, a bit-field and a member of other than a record at the member's name, an index of other than an array at its `]`; an index no integer constant expression gives is refused at the builtin, as Dumper A refuses it (clang 22.1.8: probes/e_*.c and p2/*.c of the record offsetof-path-a3faa7c9-s1)")]
 def test_offsetof_path_errors(t : T?) {
     t |> equal(consts_of(RECORD + PATHS + "unsigned long g = __builtin_offsetof(struct P, s.zz);"), "error: t.c:1:235: no member named 'zz' in 'S'")
+    t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, zz.a);"), "error: t.c:1:159: no member named 'zz' in 'S'")
+    t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, d.x);"), "error: t.c:1:190: offsetof requires struct, union, or class type, 'double' invalid")
+    t |> equal(consts_of("struct W \{ struct \{ int a; \} in; \}; unsigned long g = __builtin_offsetof(struct W, in.zz);"), "error: t.c:1:55: no member named 'zz' in 'struct (unnamed at t.c:1:12)'")
+    t |> equal(consts_of("struct W \{ int k; union \{ int a; \} in; \}; unsigned long g = __builtin_offsetof(struct W, in.zz);"), "error: t.c:1:61: no member named 'zz' in 'union (unnamed at t.c:1:19)'")
     t |> equal(consts_of(RECORD + PATHS + "unsigned long g = __builtin_offsetof(struct P, s.bits);"), "error: t.c:1:266: cannot compute offset of bit-field 'bits'")
     t |> equal(consts_of(RECORD + PATHS + "unsigned long g = __builtin_offsetof(struct P, c.x);"), "error: t.c:1:266: offsetof requires struct, union, or class type, 'char' invalid")
     t |> equal(consts_of(RECORD + PATHS + "unsigned long g = __builtin_offsetof(struct P, s[1]);"), "error: t.c:1:267: offsetof requires array type, 'struct S' invalid")
