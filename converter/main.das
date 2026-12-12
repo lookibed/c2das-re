@@ -76,7 +76,7 @@ struct Args {
     show_help : bool
 }
 
-// TEMPORARY workaround for lookibed/daScript#NNN: daslib's spawner gives every child `/dev/null` as
+// TEMPORARY workaround for lookibed/daScript#113: daslib's spawner gives every child `/dev/null` as
 // stdin, so the converter keeps a duplicate of its own stdin on a descriptor below 10, which the
 // spawner leaves open, and the program starts through `sh`, which moves that duplicate onto
 // descriptor 0: the program inherits the caller's open stdin, its offset shared
