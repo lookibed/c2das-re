@@ -9,7 +9,7 @@ require daslib/random
 require ../suite_runner.das
 require verdict
 
-//! The nightly csmith run (`run.das --nightly`, suites/ARCHITECTURE.md, the nightly run): N fresh
+//! The nightly csmith run (`run.das --nightly`, suites/ARCHITECTURE_CSMITH.md, the nightly run): N fresh
 //! seeds drawn from a recorded start seed, so a night replays from its start alone, judged once
 //! with no ratchet, into one dated result file of counts and seed lists per verdict.
 

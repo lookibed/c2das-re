@@ -91,7 +91,7 @@ struct CsmithArgs {
 def cc_ignored(cc, clang : string) : string => empty(cc) ? "" : "CC=`{cc}` is ignored: the csmith reference is the pinned clang `{clang}` (`native_reference`), whatever CC names"
 
 //! The workers a run under `tier` starts at once: `jobs` when given (above 0), else (0) the tier's
-//! default, what fits a 4 GB heavy scope (`suites/ARCHITECTURE.md`, sections 3 and 4).
+//! default, what fits a 4 GB heavy scope (`suites/ARCHITECTURE_CSMITH.md`, sections 3 and 4).
 def csmith_jobs(jobs : int; tier : string) : int => jobs > 0 ? jobs : (tier == "interp" ? 3 : 2)
 
 //! Why `--jobs jobs` runs nothing: "" for 0 (the tier's default) or more.
