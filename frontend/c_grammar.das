@@ -1089,10 +1089,12 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("declaration", "untyped_head decl_head compound") <| $(s : int4; n : int; body : int) : int {
         p.lexer.decl_specs |> pop()
+        bison_refuse(p, c_lr_untyped_definition(p.lexer))
         return -1
     }
     rule("declaration", "untyped_head decl_head old_decls kr_open compound") <| $(s : int4; n : int; l : int2; k : int; body : int) : int {
         p.lexer.decl_specs |> pop()
+        bison_refuse(p, c_lr_untyped_definition(p.lexer))
         return -1
     }
     rule("decl_body", "dspecs init_decls SEMI") <| $(s : int4; l : int2; t : CLrToken) : int3 {

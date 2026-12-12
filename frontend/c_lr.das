@@ -3410,8 +3410,10 @@ def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
     }
 }
 
-//! the RD parser's error `text` at token `t`, the parse's own error then set by the action
+//! the RD parser's error `text` at token `t`, the parse's own error then set by the action - unless one is set
+//! already, as the RD parser keeps its first error
 def c_lr_fail(var cp : CParser; t : int; text : string) {
+    return if (cp.failed)
     c_lr_failure(cp, t, "{c_where(cp.unit, t)}: {text}")
 }
 
@@ -3656,6 +3658,17 @@ def private untyped_typed_order(lx : CLrLexer) : bool {
         return true if (inner == name)
     }
     return false
+}
+
+//! The error of an untyped declaration whose function body the grammar read - `decl_head` refuses such a declarator
+//! first (`old_style_declarator`, `c_lr_implicit_int`), so only a refusal it missed reaches here: the error already
+//! raised, else clang's implicit-int error at the name the grammar recorded (`c_lr_untyped_name`).
+[cold_path]
+def c_lr_untyped_definition(var lx : CLrLexer) : string {
+    if (!lx.cp.failed && lx.untyped_name >= 0) {
+        c_lr_implicit_int(lx, lx.untyped_name)
+    }
+    return lx.cp.err
 }
 
 //! The member declarator `h` (`mhead`: start, declarator, width) checked in a member declaration whose
