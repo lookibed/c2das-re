@@ -46,9 +46,9 @@ def test_spawners(t : T?) {
 def test_real_closure(t : T?) {
     for (entry in IMPORT_ENTRIES) {
         gate_reset()
-        var checked : table<string>
+        var inscope checked : table<string>
         check_closure(entry, entry, checked)
-        let found <- gate_findings()
+        var inscope found <- gate_findings()
         gate_reset()
         t |> equal(join(found, "\n"), "", entry)
         t |> success(length(checked) > 10, "{entry}: {length(checked)} files read")

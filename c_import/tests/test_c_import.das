@@ -88,12 +88,7 @@ def test_unloaded_requires(t : T?) {
 
 [test(description = "C_IMPORT_REQUIRES names exactly the modules c_import.das requires public")]
 def test_requires_list(t : T?) {
-    var required : array<string>
-    for (line in split(fread("c_import/c_import.das"), "\n")) {
-        if (starts_with(line, "require ") && ends_with(line, " public")) {
-            required |> push(slice(line, length("require "), length(line) - length(" public")))
-        }
-    }
+    let required <- [for (line in split(fread("c_import/c_import.das"), "\n")); slice(line, length("require "), length(line) - length(" public")); where starts_with(line, "require ") && ends_with(line, " public")]
     t |> equal(join(required, ","), join(C_IMPORT_REQUIRES, ","))
 }
 

@@ -81,6 +81,7 @@ def public c_import_text(paths, defines : array<string>; var error : string&) : 
     var inputs : DumpInputs
     inputs.defines := defines
     var units : array<CirTu>
+    units |> reserve(length(paths))
     for (path in paths) {
         var tu : CirTu
         var dump_error : string
@@ -93,13 +94,13 @@ def public c_import_text(paths, defines : array<string>; var error : string&) : 
     }
     var text = ""
     if (empty(error) && length(units) == 1) {
-        var emitted <- tu_to_das(units[0], Sidecar())
+        let emitted <- tu_to_das(units[0], Sidecar())
         error = emitted.error
         text = emitted.das_text
     } elif (empty(error)) {
         var linked <- link_tus(units, "main", reserved_das_names())
         if (empty(linked.error)) {
-            var emitted <- tu_to_das(linked.program, Sidecar())
+            let emitted <- tu_to_das(linked.program, Sidecar())
             error = emitted.error
             text = emitted.das_text
         } else {
@@ -176,6 +177,7 @@ class CImportReader : AstReaderMacro {
         }
         let folder = dir_name(string(info.fileInfo.name))
         var paths : array<string>
+        paths |> reserve(length(body.files))
         for (file in body.files) {
             let path = path_join(folder, file)
             if (!stat(path).is_reg) {

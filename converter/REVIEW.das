@@ -26,8 +26,9 @@ let FOREIGN_ANNOTATION = "extern"
 let SPAWNERS <- ["popen", "popen_binary", "popen_timeout", "popen_argv", "popen_argv_pipe", "spawn_process", "spawn_argv", "with_process", "run_and_capture", "executable_on_path", "system"]
 
 //! The module folders whose sources the gate reads, by the first part of a `require` path: the
-//! fetched dasFlex and dasBison, the repository's c_runtime and daslib under DASLANG_ROOT.
-let MODULE_FOLDERS <- [(root = "flex", folder = "fetch/dasFlex/flex"), (root = "bison", folder = "fetch/dasBison/bison"), (root = "c_runtime", folder = "c_runtime"), (root = "daslib", folder = "{get_das_root()}/daslib")]
+//! fetched dasFlex and dasBison, the repository's c_runtime pieces (`c_runtime/c_runtime`, as its
+//! `.das_module` registers them) and daslib under DASLANG_ROOT.
+let MODULE_FOLDERS <- [(root = "flex", folder = "fetch/dasFlex/flex"), (root = "bison", folder = "fetch/dasBison/bison"), (root = "c_runtime", folder = "c_runtime/c_runtime"), (root = "daslib", folder = "{get_das_root()}/daslib")]
 
 //! The one module of a read root the gate does not read: daslib/fio defines the process functions
 //! of `SPAWNERS` themselves, so a file that calls one names it.
