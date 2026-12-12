@@ -1,7 +1,7 @@
 # frontend Architecture - declarations in the LR grammar
 
 Read `ARCHITECTURE_COMMON.md` (repo root) first - its contract binds this document. Companion of
-`ARCHITECTURE_GRAMMAR.md` (the tree dump, the lexer adapter, the grammar's expressions and type
+`ARCHITECTURE_GRAMMAR.md` (the lexer adapter, the grammar's expressions and type
 names, and the wording of a refused token, `ARCHITECTURE_GRAMMAR.md#c-lr-errors`): this one holds
 the declaration side - specifiers, declarators, tags and attributes.
 

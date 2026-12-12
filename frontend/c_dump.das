@@ -22,7 +22,7 @@ def private is_cross_ref(kind : CNode; field : int) : bool => kind == CNode.IDEN
 
 //! Field `field` (0 `op`, 1 `a` .. 4 `d`) of a node of `kind` holds a node index: a node, a list's
 //! first node or an attribute list, by `NODE_FORMS`.
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-tree-dump")]
+[arch(at="ARCHITECTURE_TREE_DUMP.md#c-tree-dump")]
 def c_dump_is_node_field(kind : CNode; field : int) : bool {
     let role = role_of(kind, field)
     return role == 'n' || role == 'l' || role == 'a'
@@ -60,7 +60,7 @@ let private FIELD_NAMES = fixed_array("op", "a", "b", "c", "d")
 //! list `[<count>]` with its members after it; the node indices themselves are never written, so two
 //! equal trees whose nodes were made in a different order dump alike. A `next` set on a node no list
 //! holds is written `next=!`; a node index out of range `!<index>`, a node met twice `cycle`.
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-tree-dump")]
+[arch(at="ARCHITECTURE_TREE_DUMP.md#c-tree-dump")]
 def c_tree_dump(ast : CAst; root : int) : string {
     return build_string() $(var w) {
         var steps : array<TreeStep>
@@ -146,7 +146,7 @@ def private sorted_keys(tab : table<int; auto(V)>) : array<int> {
 //! prototype bindings, the hints' tokens, the refusal and the error places as they are; then the
 //! binding of every symbol bound to more than `NONE` - of a reading that completed - and the count of
 //! scopes open.
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-tree-dump")]
+[arch(at="ARCHITECTURE_TREE_DUMP.md#c-tree-dump")]
 def c_side_dump(p : CParser) : string {
     return build_string() $(var w) {
         for (t in sorted_keys(p.attribute_values)) {
@@ -203,7 +203,7 @@ def c_typedef_table(p : CParser) : string {
 //! error, the end cursor, the typedef-name table and the side tables, and after an error the prefix
 //! Dumper C re-reads (`c_parse_prefix` under the dialect `msvc` names) by `read`, its tree and its
 //! side tables.
-[arch(at="ARCHITECTURE_GRAMMAR.md#c-tree-dump")]
+[arch(at="ARCHITECTURE_TREE_DUMP.md#c-tree-dump")]
 def c_reading_dump(var p : CParser; u : int; msvc : bool; read : block<(var q : CParser) : int>) : string {
     let head = p.failed ? "error: {p.err}" : c_tree_dump(p.ast, u)
     let text = "{head}\nend={p.pos}\ntable={c_typedef_table(p)}\n{c_side_dump(p)}"
