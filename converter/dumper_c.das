@@ -25,7 +25,7 @@ require ../frontend/c_defines.das
 //! its `include_dirs` are searched before the own headers, as `-I` folders before `-isystem`; its
 //! `include_files` are refused by name, since the preprocessor reads no forced include.
 [arch(at="ARCHITECTURE_DUMPER_C.md#dumper-c"), unused_argument(clang)]
-def dumper_c_tu_files(c_path : string; target : CirTarget; clang : string; inputs : DumpInputs; var tu : CirTu; var files : array<string>; var error : string&) {
+def dumper_c_tu_files(c_path : string; target : CirTarget; clang : string; inputs : DumpInputs; var tu : CirTu; var files : array<string>; var absent : array<string>; var error : string&) {
     if (!empty(inputs.include_files)) {
         error = "Dumper C reads no forced include: the sidecar's `include_files` ({join(inputs.include_files, ", ")}) has no preprocessor support yet"
         return
@@ -57,7 +57,8 @@ def dumper_c_tu_files(c_path : string; target : CirTarget; clang : string; input
     if (parsed) {
         swap(tu, r.tu)
     }
-    files |> push_from([for (f in p.unit.pp.files); f.identity; where !empty(f.identity)])
+    files |> push_from(p.unit.pp.read_files)
+    absent |> push_from(p.unit.pp.absent_files)
     unsafe {
         delete r
     }
@@ -66,9 +67,9 @@ def dumper_c_tu_files(c_path : string; target : CirTarget; clang : string; input
     }
 }
 
-//! `dumper_c_tu_files` without the list of the files the preprocessor opened (`ARCHITECTURE_DUMPER_C.md`
-//! section 2, the opened files).
+//! `dumper_c_tu_files` without the lists of the files the preprocessor read and the paths it found
+//! absent (`ARCHITECTURE_DUMPER_C.md` section 2, the files read).
 def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : DumpInputs; var tu : CirTu; var error : string&) {
-    var files : array<string>
-    dumper_c_tu_files(c_path, target, clang, inputs, tu, files, error)
+    var files, absent : array<string>
+    dumper_c_tu_files(c_path, target, clang, inputs, tu, files, absent, error)
 }

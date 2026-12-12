@@ -32,7 +32,8 @@ def c_import_text(paths, defines : array<string>; var opened : array<string>; va
         var tu : CirTu
         var dump_error : string
         var inscope files : array<string>
-        dumper_c_tu_files(path, target, "", inputs, tu, files, dump_error)
+        var inscope absent : array<string>
+        dumper_c_tu_files(path, target, "", inputs, tu, files, absent, dump_error)
         opened |> push_from(files)
         units |> emplace(tu)
         if (!empty(dump_error)) {
