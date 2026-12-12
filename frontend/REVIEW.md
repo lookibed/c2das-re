@@ -37,9 +37,9 @@ the reference for what a directive leaves in the stream; the unit tests hold the
 ledgers no token stream shows.
 
 **A diff to `pp_directives.das` never drops a `#pragma` without a ledger entry or a diagnostic,
-and never expands a macro outside the hooks PP.3 and PP.4 fill (`ARCHITECTURE_PP.md` sections 8
-and 11).** A pragma lost there never reaches the C-IR's ledger, and an expansion here would be a
-second expander beside PP.3's.
+and never expands a macro outside the hooks PP.3 and PP.4 fill (`ARCHITECTURE_PP.md#pp-search`,
+`ARCHITECTURE_PP.md#pp-if-hook`).** A pragma lost there never reaches the C-IR's ledger, and an
+expansion here would be a second expander beside PP.3's.
 
 **A diff to `pp_directives.das` that reads a token from the lexer passes it through `consumed` -
 `fetch` and `next_on_line` do - when the directive layer takes it (`ARCHITECTURE_PP.md#pp-diags`).**
@@ -50,23 +50,26 @@ valid unit, and a poisoned name in it unreported.
 the allocation tests of `tests/test_c_tokens.das` and `tests/test_c_parse_expr.das` are never
 loosened.**
 
-**A diff that makes `c_tokens.das`, `c_parser.das` or `c_lr.das` reject an input ends it with one error at a
-token's place, `file:line:col: ...`: a construct it does not take as `<construct> is not parsed`,
-a missing token clang words (`ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`) as clang's text at
-clang's place, other malformed input as `expected <what>, got <token>` - never a tree built past the
-error, a guess, or a panic. Each new error message has a test with its exact text and place.**
+**A diff that makes `c_tokens.das`, `c_parser.das` or `c_lr.das` reject an input ends it with one
+error, `file:line:col: ...`. Where clang rejects the input too, the error stands at the line and
+column of clang's first error, and its text is clang's own or `expected <what>`, with `, got
+<token>` when a token stands there; a construct clang takes and the parser does not is
+`<construct> is not parsed` at the construct's token. The parser never builds a tree past the
+error, guesses, or panics. Each new error message has a test with its exact text and place, and
+where clang rejects the input, a test row that holds clang's text and place beside it.**
 
 **A diff that adds a loop to `c_parser.das` makes each turn consume a token or end at the first
 error; one that adds a recursion a run of tokens can repeat makes it open a nesting level
-(`enter`), so the bound of `ARCHITECTURE_PARSER.md` section 19 holds; one that adds frames between
-two levels re-measures that section's bytes per level and keeps `tests/test_c_parse_expr.das`'s
-costliest form at the bound.** Malformed input must end, and deep input must end in a refusal, not
-a stack overflow.
+(`enter`), so the bound of `ARCHITECTURE_PARSER.md#c-parser-errors` holds; one that adds frames
+between two levels re-measures that section's bytes per level and keeps
+`tests/test_c_parse_expr.das`'s costliest form at the bound.** Malformed input must end, and deep
+input must end in a refusal, not a stack overflow.
 
-**A diff to `pp_expand.das` keeps rescanning on the context model (`ARCHITECTURE_EXPAND.md`
-section 30): a macro is disabled by the context of its replacement and a name read then is
-painted - never a set of macros carried on each token (a Prosser hide set).** Per-token hide
-sets differ from clang and gcc on deferred recursion and grow without bound on Boost.PP.
+**A diff to `pp_expand.das` keeps rescanning on the context model
+(`ARCHITECTURE_EXPAND.md#pp-context`): a macro is disabled by the context of its replacement and a
+name read then is painted - never a set of macros carried on each token (a Prosser hide set).**
+Per-token hide sets differ from clang and gcc on deferred recursion and grow without bound on
+Boost.PP.
 
 **A diff to `pp_expand.das` runs the expansion oracle (`das compare/pp/run.das -- --pp3 --corpus
 pp3`, and the corpus lists it touches) and states its class counts, and adds a case to
