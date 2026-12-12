@@ -137,7 +137,8 @@ def night_refusal(result : string; result_exists : bool; running_pid : string; f
     return ""
 }
 
-//! What a night ran: its date, start seed, the seeds it asks to judge, tier, reference compiler,
+//! What a night ran: its date, start seed, the seeds it asks to judge, tier, reference compiler
+//! (its `--version` first line, "" when it did not run),
 //! the commits and csmith options its seeds' verdicts depend on, and the command that replays it.
 struct NightlyRun {
     date : string

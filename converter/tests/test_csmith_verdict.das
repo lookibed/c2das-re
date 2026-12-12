@@ -6,6 +6,8 @@ require daslib/fio
 require ../../suites/csmith/verdict.das
 require ../../suites/suite_runner.das
 require ../../suites/csmith/run.das
+require ../../suites/native_reference.das
+require ../dumper_a.das
 
 //! The csmith driver's reading of a worker that ended: its verdict, `timeout` when killed,
 //! `crash` when it exited on its own without a verdict file.
@@ -99,7 +101,7 @@ def test_csmith_tier(t : T?) {
         var out : string
         let rc = run_and_capture(["bash", "-c", "PATH_TO_LIBCLANG=c2das_no_such_llvm \"$1\" -load_module dasCRuntime -load_module c_runtime suites/csmith/run.das -- --seeds 1", "csmith", get_das_root() + "/bin/daslang"], out, 120.0)
         t |> equal(rc, 2, out)
-        t |> success(out |> contains("the csmith reference is the pinned clang: the clang `c2das_no_such_llvm/bin/clang` failed to run `--version`"), out)
+        t |> success(out |> contains("the native reference `c2das_no_such_llvm/bin/clang` failed to run `--version`, and VERSIONS.md pins clang "), out)
     }
     t |> run("the worker count defaults per tier, 4 under interp and 2 under jit and exe; a given --jobs wins") @(t : T?) {
         let parsed = CsmithArgs().jobs
@@ -108,6 +110,18 @@ def test_csmith_tier(t : T?) {
         t |> equal(csmith_jobs(parsed, "exe"), 2)
         t |> equal(csmith_jobs(3, "jit"), 3)
         t |> equal(csmith_jobs(1, "interp"), 1)
+    }
+    t |> run("the native reference is the pinned clang build: its full version runs, another minor or no clang is refused") @(t : T?) {
+        t |> equal(native_reference_refusal("c", "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a)", "22.1.8"), "")
+        let minor = native_reference_refusal("c", "clang version 22.1.9 (x)", "22.1.8")
+        t |> success(minor |> starts_with("the native reference `c` is `clang version 22.1.9 (x)`, and VERSIONS.md pins clang 22.1.8:"), minor)
+        t |> success(!empty(native_reference_refusal("c", "Ubuntu clang version 22.1.8", "")), "no pin pins nothing")
+        let missing = native_reference("c2das_no_such_clang", "22.1.8")
+        t |> equal(missing.version, "")
+        t |> success(missing.refusal |> starts_with("the native reference `c2das_no_such_clang` failed to run `--version`"), missing.refusal)
+        let pinned = native_reference(default_clang(), pinned_llvm_version())
+        t |> equal(pinned.refusal, "", pinned.version)
+        t |> equal(clang_short(pinned.version), "clang {pinned_llvm_version()}")
     }
     t |> run("an unknown tier exits 2 naming the tiers, before any seed") @(t : T?) {
         var out : string

@@ -14,6 +14,7 @@ require ../../converter/pipeline.das
 require ../../converter/cir.das
 require ../../converter/tiers.das
 require ../../converter/dumper_a.das
+require ../native_reference.das
 require verdict
 require generate
 require nightly
@@ -412,17 +413,14 @@ def private night_of(args : CsmithArgs; var error : string&) : NightlyRun {
         return NightlyRun()
     }
     let count = args.seeds >= 0 ? args.seeds : NIGHTLY_SEEDS
-    return NightlyRun(date = date, start = start, count = count, tier = args.tier, compiler = default_clang(),
+    return NightlyRun(date = date, start = start, count = count, tier = args.tier, compiler = native_reference(default_clang(), pinned_llvm_version()).version,
         csmith_commit = git_head(CSMITH_DIR), csmith_options = join(CSMITH_OPTIONS, " "), repo_commit = git_head("."), das_commit = git_head(get_das_root()),
         replay = "scripts/run_suite.sh csmith --nightly --start {start} --seeds {count} --tier {args.tier}")
 }
 
-// why the native reference cannot run: the pinned clang's own version check
-// (`pinned_clang_refusal`), "" when it passes
-def private reference_refusal : string {
-    let refusal = pinned_clang_refusal(default_clang())
-    return empty(refusal) ? "" : "the csmith reference is the pinned clang: {refusal}"
-}
+// why the native reference cannot run (`native_reference`: the clang's full version against the
+// `libclang:` pin), "" when it can
+def private reference_refusal : string => native_reference(default_clang(), pinned_llvm_version()).refusal
 
 [export]
 def main : int {

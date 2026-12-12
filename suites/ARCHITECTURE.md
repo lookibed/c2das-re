@@ -57,6 +57,12 @@ output (`<suite>/work/`) are gitignored; only the runner and its two state files
   holds: each suite's listed ids less its ledgered ones, and every kernel as `perf/<kernel>` and
   `perf/<kernel>@copy`) and `gate_untracked`
   (a gate finding per tracked file under regenerated folders).
+- `native_reference.das` - the native reference compiler every native build that judges a
+  converted program runs (csmith's differential, the head-to-head's csmith judge and Lua gap,
+  the ports README's native line): `native_reference` (the clang `default_clang` names, its
+  `--version` first line and the refusal unless that line names `VERSIONS.md`'s full `libclang:`
+  version), `native_reference_refusal`, `is_pinned_clang` and `clang_short`. Callers hand in the
+  path and the pin, so it needs no module folder.
 - `fetch_common.sh` - sourced by the three fetch scripts: `pin_of` (a pin out of
   `VERSIONS.md`), `at_pin` (a checkout at its pin with its build present) and
   `checkout_if_stale` (a fresh clone at the pin unless `at_pin` holds).
@@ -168,9 +174,12 @@ which both sides then build. The splice opens with `#define UNSAFE_FLOAT`, which
 The reference is the pinned clang, `default_clang` (`converter/dumper_a.das`: the libclang
 archive's `bin/clang` under `PATH_TO_LIBCLANG`, the compiler every other native reference of the
 tree runs), at `-O0 -fwrapv -w -funsigned-char`: the dialect's wrapping overflow and unsigned
-`char` (`converter/ARCHITECTURE_DUMPER.md`). Before it starts, the run refuses with exit 2, as
-the converter's dump does (`pinned_clang_refusal`), a clang whose `--version` does not run or
-names another major version than the `libclang:` line of `VERSIONS.md`. The converter's own
+`char` (`converter/ARCHITECTURE_DUMPER.md`). Before it starts, the run refuses with exit 2 a
+clang whose `--version` does not run or whose first line names another version than the full
+`libclang:` version of `VERSIONS.md` (`native_reference`, below; a `clang` found on PATH with
+`PATH_TO_LIBCLANG` unset passes only when it is that build). A dump needs the major version
+alone (`pinned_clang_refusal`); a reference whose output judges a converted program needs the
+pinned build itself. A night's result file names the reference by that `--version` line. The converter's own
 fixtures build their natives with the same clang at its default level and no `-fwrapv`, which
 suits a hand-written fixture with no overflow; a csmith program exercises every integer width
 and the dialect's wrapping, so the oracle states `-fwrapv` and `-O0` outright (no optimization
