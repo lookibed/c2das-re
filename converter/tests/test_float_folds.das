@@ -87,6 +87,13 @@ def test_float_folds(t : T?) {
     t |> run("a run-time division of two zeros, one an argument's product, one read twice through a const local's address, is the hardware's negative NaN as natively on the four tiers (jit, exe, aot fold it to the positive one: TEMPORARY queue row 276)") @(t : T?) {
         tiers_native(t, work_root, "float_folds_backend_nan")
     }
+    t |> run("a NaN's C-IR literal is `nan(0x<payload>)`, `-` before it for the sign: a quiet, a negative and a payload NaN of statics and folded locals, and each runs as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_nan_spelling")
+        let cir = fread(path_join(path_join(work_root, "float_nan_spelling"), "float_nan_spelling.cir.json"))
+        for (lit in ["\"v\": \"nan(0x0)\"", "\"v\": \"-nan(0x0)\"", "\"v\": \"nan(0x5)\""]) {
+            t |> equal(find(cir, lit) >= 0, true, "float_nan_spelling C-IR holds {lit}")
+        }
+    }
     t |> run("an operand clang does not evaluate holds no side effect: a sizeof or _Alignof operand, the untaken arm of a constant ?:, a decided && or ||; an evaluated call and a discarded operand that does not fold block the fold, as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_uneval")
     }
