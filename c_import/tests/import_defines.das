@@ -1,4 +1,5 @@
 options gen2
+options _nolint = "STYLE042" // the converted C the import splices, not house code (`../ARCHITECTURE.md` section 7)
 
 module import_defines public
 

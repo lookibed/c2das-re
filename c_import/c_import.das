@@ -1,5 +1,6 @@
 options gen2
 options indenting = 4
+options _nolint = "STYLE030" // the crt and c_runtime requires load the modules the splice names (`ARCHITECTURE.md` section 6)
 
 module c_import private
 
@@ -15,35 +16,36 @@ require ../converter/link.das
 require ../converter/emit.das
 require ../converter/sidecar.das
 require ../converter/cir_emit.das
-require crt public
-require c_runtime/c_args public
-require c_runtime/c_bitfields public
-require c_runtime/c_bounds public
-require c_runtime/c_builtins public
-require c_runtime/c_do_while public
-require c_runtime/c_exit public
-require c_runtime/c_function public
-require c_runtime/c_macro public
-require c_runtime/c_signal public
-require c_runtime/c_sort public
-require c_runtime/c_switch public
-require c_runtime/c_union public
-require c_runtime/c_volatile public
-require c_runtime/cstr public
-require c_runtime/cstr_array public
-require c_runtime/enum_from_int public
-require c_runtime/int_of public
-require c_runtime/printf public
-require c_runtime/scanf public
-require c_runtime/setjmp public
-require c_runtime/variadic public
+require crt
+require c_runtime/c_args
+require c_runtime/c_bitfields
+require c_runtime/c_bounds
+require c_runtime/c_builtins
+require c_runtime/c_do_while
+require c_runtime/c_exit
+require c_runtime/c_function
+require c_runtime/c_macro
+require c_runtime/c_signal
+require c_runtime/c_sort
+require c_runtime/c_switch
+require c_runtime/c_union
+require c_runtime/c_volatile
+require c_runtime/cstr
+require c_runtime/cstr_array
+require c_runtime/enum_from_int
+require c_runtime/int_of
+require c_runtime/printf
+require c_runtime/scanf
+require c_runtime/setjmp
+require c_runtime/variadic
 
 //! The reader macro `%c_import~ <files> [| <defines>] %%` (`ARCHITECTURE.md`): the C files the body
 //! names converted at compile time of the module that holds it, their das text spliced there.
 
 //! The modules the spliced text may require, each required above: daslang reads a file's `require`
-//! lines before its reader macros run, so a module only the splice names never loads.
-//! `c_import/tests/test_c_import.das` holds the list to the `require` lines of this file.
+//! lines before its reader macros run, so a module only the splice names never loads, and a spliced
+//! `require` of a module loaded here resolves. `c_import/tests/test_c_import.das` holds the list to
+//! the `require` lines of this file.
 let public C_IMPORT_REQUIRES <- ["crt", "c_runtime/c_args", "c_runtime/c_bitfields", "c_runtime/c_bounds", "c_runtime/c_builtins", "c_runtime/c_do_while", "c_runtime/c_exit", "c_runtime/c_function", "c_runtime/c_macro", "c_runtime/c_signal", "c_runtime/c_sort", "c_runtime/c_switch", "c_runtime/c_union", "c_runtime/c_volatile", "c_runtime/cstr", "c_runtime/cstr_array", "c_runtime/enum_from_int", "c_runtime/int_of", "c_runtime/printf", "c_runtime/scanf", "c_runtime/setjmp", "c_runtime/variadic"]
 
 //! What the body of one import names: its C files, beside the module holding it, and the
@@ -149,6 +151,9 @@ def public c_import_unloaded(text : string) : array<string> {
     return <- missing
 }
 
+// per file of a module holding an import, the line of its import (`ARCHITECTURE.md` section 2)
+var private imported_at : table<string; int>
+
 // the reader's `accept`: every character but a carriage return kept until the body ends at `%%`
 def private accept_until_double_percent(var expr : ExprReader?; ch : int) : bool {
     if (ch != '\r') {
@@ -169,6 +174,13 @@ class CImportReader : AstReaderMacro {
     [arch(at="ARCHITECTURE.md#c-import")]
     def override suffix(prog : ProgramPtr; mod : Module?; var expr : ExprReader?; info : LineInfo; var outLine : int&; var outFile : FileInfo?&) : string {
         outLine = int(info.line)
+        let module_file = string(info.fileInfo.name)
+        let first = imported_at?[module_file] ?? 0
+        if (first != 0 && first != int(info.line)) {
+            macro_error(prog, info, "c_import: one import per module: {module_file} imports at line {first} already; name every C file in that one body, which links them as one program")
+            return ""
+        }
+        imported_at[module_file] = int(info.line)
         var error : string
         let body <- c_import_body(string(expr.sequence), error)
         if (!empty(error)) {

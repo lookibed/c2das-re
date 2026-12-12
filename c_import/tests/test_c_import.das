@@ -23,11 +23,15 @@ let private TIER_MODULES <- ["dasCRuntime", "c_runtime", "fetch/dasFlex", "fetch
 
 // the errors of compiling a module `c_import/tests/<name>.das` (no file: its text given to the
 // compiler) that imports `body`, "" when it compiles
-def private import_errors(name, body : string) : string {
+def private import_errors(name, body : string) : string => module_errors(name, "%c_import~ {body} %%\n")
+
+// the errors of compiling a module `c_import/tests/<name>.das` (no file: its text given to the
+// compiler) whose text past its `require` of c_import is `imports`, "" when it compiles
+def private module_errors(name, imports : string) : string {
     let path = "c_import/tests/{name}.das"
     var errors = ""
     var inscope access <- make_file_access("")
-    set_file_source(access, path, "options gen2\nmodule {name} public\nrequire ../c_import.das\n%c_import~ {body} %%\n")
+    set_file_source(access, path, "options gen2\nmodule {name} public\nrequire ../c_import.das\n{imports}")
     using() $(var mg : ModuleGroup) {
         using() $(var cop : CodeOfPolicies) {
             compile_file(path, access, unsafe(addr(mg)), cop) $(ok, _program, issues) {
@@ -86,9 +90,9 @@ def test_unloaded_requires(t : T?) {
     t |> equal(join(missing, ","), "c_runtime/c_jit_build")
 }
 
-[test(description = "C_IMPORT_REQUIRES names exactly the modules c_import.das requires public")]
+[test(description = "C_IMPORT_REQUIRES names exactly the crt and c_runtime modules c_import.das requires")]
 def test_requires_list(t : T?) {
-    let required <- [for (line in split(fread("c_import/c_import.das"), "\n")); slice(line, length("require "), length(line) - length(" public")); where starts_with(line, "require ") && ends_with(line, " public")]
+    let required <- [for (line in split(fread("c_import/c_import.das"), "\n")); slice(line, length("require ")); where line == "require crt" || starts_with(line, "require c_runtime/")]
     t |> equal(join(required, ","), join(C_IMPORT_REQUIRES, ","))
 }
 
@@ -101,6 +105,8 @@ def test_refusals(t : T?) {
     t |> success(find(broken, "c_import: dumper: ") >= 0 && find(broken, "broken.c:2") >= 0, broken)
     let undefined = import_errors("refuse_undefined", "scaled.c")
     t |> success(find(undefined, "c_import: dumper: ") >= 0 && find(undefined, "SCALE is defined by the import") >= 0, undefined)
+    let twice = module_errors("refuse_twice", "%c_import~ sample.c %%\n%c_import~ second.c %%\n")
+    t |> success(find(twice, "c_import: one import per module: c_import/tests/refuse_twice.das imports at line 4 already; name every C file in that one body, which links them as one program") >= 0, twice)
 }
 
 [test(description = "a c-testsuite file imported into a program with its own `main` prints the expected output and exits 0 on the interpreter, the JIT and the exe tiers", timeout = 1200)]
