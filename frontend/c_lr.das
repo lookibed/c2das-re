@@ -125,6 +125,7 @@ enum CLrTok {
     LABEL_ATTRIBUTE = 424
     LABELS_COLON = 425
     BAD_BODY = 426  //!< a bad byte right after an external declaration's first declarator, where a function body may be due
+    END_GROUP = 427 //!< a prefix's end right after a type name's or a parameter's either `(` and its attributes: the group the RD parser reads there, empty
     FOR = 356
     CASE = 351
     DEFAULT = 353
@@ -2378,7 +2379,8 @@ def private statement_start(var lx : CLrLexer; t, k, prev, prev_i : int; due : b
 def private item_due(lx : CLrLexer; t : int) : bool {
     let prev = t > 0 ? lx.cp.unit.toks[t - 1].kind : int(CTok.EOF)
     let top = top_nest(lx)
-    return (top == CLrNest.ENUM_BODY && (prev == int(CTok.COMMA) || prev == int(CTok.LBRACE))) || (top == CLrNest.PARAMS && prev == int(CTok.LPAREN))
+    return ((top == CLrNest.ENUM_BODY && (prev == int(CTok.COMMA) || prev == int(CTok.LBRACE)))
+        || (top == CLrNest.PARAMS && prev == int(CTok.LPAREN) && lx.nest[length(lx.nest) - 1].at == t))
 }
 
 //! the entry's lead terminal at token `t`, or under a prefix its end held in `tok`
@@ -2986,6 +2988,7 @@ def private prefix_closer(lx : CLrLexer; names : table<string; bool>) : int {
     let operands_due = lx.asm_level >= 0 && length(lx.nest) == lx.asm_level && lx.asm_colons < 3 && prev_kind(lx, lx.tok.index) == int(CTok.COLON)
     return -1 if (operands_due)
     return int(CLrTok.END_RPAREN) if (key_exists(names, "END_RPAREN"))
+    return int(CLrTok.END_GROUP) if (key_exists(names, "END_GROUP"))
     return int(CLrTok.END_CUT) if (key_exists(names, "END_CUT"))
     return int(CTok.RBRACE) if (key_exists(names, "RBRACE") && key_exists(names, "RETURN"))
     return int(CTok.SEMI) if (key_exists(names, "RETURN"))

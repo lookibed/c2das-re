@@ -958,6 +958,18 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("direct", "eopen attrs gmark abstract RPAREN") <| $(l : CLrToken; a : int2; g : int; d : int; r : CLrToken) : int {
         return c_lr_group(p.lexer, l.index, d, a.x)
     }
+    rule("direct", "eopen END_GROUP") <| $(l : CLrToken; e : CLrToken) : int {
+        if (!c_lr_group_mark(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_group(p.lexer, l.index, -1, -1)
+    }
+    rule("direct", "eopen attrs END_GROUP") <| $(l : CLrToken; a : int2; e : CLrToken) : int {
+        if (!c_lr_group_mark(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_group(p.lexer, l.index, -1, a.x)
+    }
     rule("direct", "eopen RPAREN") <| $(l : CLrToken; r : CLrToken) : int {
         c_lr_list_close(p.lexer)
         return c_lr_node(p.lexer.cp, CNode.D_FUNCTION, l.index, 0, -1)
@@ -1459,6 +1471,18 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("pdirect", "eopen attrs gmark qdecl RPAREN") <| $(l : CLrToken; a : int2; g : int; d : int; r : CLrToken) : int {
         return c_lr_group(p.lexer, l.index, d, a.x)
     }
+    rule("pdirect", "eopen END_GROUP") <| $(l : CLrToken; e : CLrToken) : int {
+        if (!c_lr_group_mark(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_group(p.lexer, l.index, -1, -1)
+    }
+    rule("pdirect", "eopen attrs END_GROUP") <| $(l : CLrToken; a : int2; e : CLrToken) : int {
+        if (!c_lr_group_mark(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_group(p.lexer, l.index, -1, a.x)
+    }
     rule("pdirect", "array") <| $(a : int4) : int {
         return c_lr_array(p.lexer.cp, a.x, -1, a)
     }
@@ -1516,6 +1540,18 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     }
     rule("qdirect", "eopen attrs gmark qdecl RPAREN") <| $(l : CLrToken; a : int2; g : int; d : int; r : CLrToken) : int {
         return c_lr_group(p.lexer, l.index, d, a.x)
+    }
+    rule("qdirect", "eopen END_GROUP") <| $(l : CLrToken; e : CLrToken) : int {
+        if (!c_lr_group_mark(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_group(p.lexer, l.index, -1, -1)
+    }
+    rule("qdirect", "eopen attrs END_GROUP") <| $(l : CLrToken; a : int2; e : CLrToken) : int {
+        if (!c_lr_group_mark(p.lexer)) {
+            bison_refuse(p, p.lexer.cp.err)
+        }
+        return c_lr_group(p.lexer, l.index, -1, a.x)
     }
     rule("qdirect", "array") <| $(a : int4) : int {
         return c_lr_array(p.lexer.cp, a.x, -1, a)
