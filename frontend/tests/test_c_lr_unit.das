@@ -513,7 +513,20 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("enum \{ T \}; int T(a) int a; \{ return a; \}\n", "S30-r23 1:17: redefinition of 'T' as different kind of symbol", "error: t.c:1:17: redefinition of 'T' as different kind of symbol"),
     ("struct T \{ int x; \}; int T(a) struct T a; \{ return a.x; \}\n", "S30-r24 accepted", ""),
     ("typedef int T; int T(T) int T; \{ return 0; \}\n", "S30-r25 1:20: redefinition of 'T' as different kind of symbol", "error: t.c:1:20: redefinition of 'T' as different kind of symbol"),
-    ("enum \{ A, ) \};\n", "S30-e1 1:11: expected identifier", "error: t.c:1:11: expected an enumerator, got ')'"))
+    ("enum \{ A, ) \};\n", "S30-e1 1:11: expected identifier", "error: t.c:1:11: expected an enumerator, got ')'"),
+    ("void w(foo y);\n", "S30-i1 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo);\n", "S30-i2 1:8: a parameter list without types is only allowed in a function definition", "error: t.c:1:8: a parameter list without types is only allowed in a function definition"),
+    ("void w(foo *y);\n", "S30-i4 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo y) \{\}\n", "S30-i5 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo const y);\n", "S30-i7 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo y, int z);\n", "S30-i8 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo y[2]);\n", "S30-i9 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo (y));\n", "S30-i10 1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void g(void) \{ void w(foo y); \}\n", "S30-i12 1:23: unknown type name 'foo'", "error: t.c:1:23: expected a parameter declaration, got 'foo'"),
+    ("void w(foo @);\n", "S30-i13 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo y\n", "S30-i14 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("void w(foo\n", "S30-i15 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
+    ("int f(a\n", "S30-i16 1:7: unknown type name 'a'", "error: t.c:1:7: expected a parameter declaration, got 'a'"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -522,7 +535,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, a block item of attributes alone before an ordinary name and its look-alikes elsewhere, names redeclared after an inner scope closed, enumerator redefinitions, `_Atomic(` types, parameters' refused words, untyped parameters and block items, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, a block item of attributes alone before an ordinary name and its look-alikes elsewhere, a parameter list whose first name no `,` or `)` follows (an unknown type name, not an identifier list), names redeclared after an inner scope closed, enumerator redefinitions, `_Atomic(` types, parameters' refused words, untyped parameters and block items, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)

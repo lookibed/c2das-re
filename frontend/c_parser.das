@@ -1270,6 +1270,11 @@ def private keep_prototype_scope(var p : CParser; f : int) {
     p.ast.nodes[f].d = length(p.prototype_bindings) - p.ast.nodes[f].c
 }
 
+//! A token of kind `k` after the first identifier of a named declarator's list keeps it an identifier list, as clang
+//! reads it: a `,`, the `)`, or a prefix's end (`prefix`), which stands for the `)`; before any other token the
+//! identifier is a parameter's unknown type name.
+def names_list(k : int; prefix : bool) : bool => k == int(CTok.COMMA) || k == int(CTok.RPAREN) || (prefix && k == int(CTok.EOF))
+
 //! a function declarator's parameters, in a prototype scope of their own, into node `f`; in a
 //! named declarator an identifier no typedef binds opens an old-style identifier list; the attributes
 //! right after the `(` that starts an either or abstract declarator change no answer at the first
@@ -1278,7 +1283,7 @@ def private keep_prototype_scope(var p : CParser; f : int) {
 def private parameters(var p : CParser; f : int; mode : CDeclarator) {
     var list = CList()
     var variadic = 0
-    if ((mode == CDeclarator.NAMED || mode == CDeclarator.MEMBER) && kind(p) == int(CTok.IDENTIFIER) && !c_is_typedef(p, sym(p))) {
+    if ((mode == CDeclarator.NAMED || mode == CDeclarator.MEMBER) && kind(p) == int(CTok.IDENTIFIER) && !c_is_typedef(p, sym(p)) && names_list(kind_at(p, 1), p.prefix)) {
         identifier_list(p, f)
         return
     }

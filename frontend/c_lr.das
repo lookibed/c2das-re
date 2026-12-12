@@ -1247,7 +1247,7 @@ def private specs_end(var lx : CLrLexer; t, k : int; decl : bool) : int {
 // `old_style_due`, `c_lr_on_error` and `c_lr_error_token` read, moves out of the nest first)
 def c_lr_list_open(var lx : CLrLexer; t : int; either : bool) {
     let next = lx.cp.unit.toks[min(t + 1, lx.cp.last)]
-    if (!either && next.kind == int(CTok.IDENTIFIER) && !c_is_typedef(lx.cp, next.sym)) {
+    if (!either && next.kind == int(CTok.IDENTIFIER) && !c_is_typedef(lx.cp, next.sym) && names_list(kind_at(lx, t + 2), lx.cp.prefix)) {
         if (lx.idlist_at < 0) {
             lx.idlist_at = t + 1
         }
