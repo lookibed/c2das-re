@@ -43,6 +43,14 @@ root, as clang run from the root prints it, a header named by the longest folder
 it, as Dumper A names a file. `include_files` is refused by name: the preprocessor reads no forced
 include.
 
+`dumper_c_tu_files` also gives the files the preprocessor opened for the unit, once each, in the
+order it first opened them, each by its full path (the provider's `identity`, the
+`get_full_file_name` of the path it opened): the main file first, every header it read beside the
+file, in an include folder or among the own headers under `frontend/include/`, nested ones too;
+not a header an `#include` in a skipped `#if` branch names, and not the predefined text. A
+failed run gives the files opened up to the failure; a run refused before the preprocessor opens
+the main file gives none. `dumper_c_tu` is the same run without the list.
+
 ## 3. In process and the child {#in-process}
 
 `pipeline.das`'s `convert` and `convert_program` take `dumper` (`"a"` by default): `"c"` builds each
