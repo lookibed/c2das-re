@@ -986,12 +986,20 @@ def private attribute_values_read(var cp : CParser; first, last : int) : bool {
 def private read_attribute(var cp : CParser) : int {
     let at = cp.pos
     cp.pos++
-    if (cp_kind(cp) != int(CTok.LPAREN)) {
+    if (cp_kind(cp) == int(CTok.UNKNOWN)) {
         cp_missing(cp, "expected '(' after 'attribute'")
         return -1
-    } elif (cp_kind(cp, 1) != int(CTok.LPAREN)) {
+    } elif (cp_kind(cp) == int(CTok.LPAREN) && cp_kind(cp, 1) == int(CTok.UNKNOWN)) {
         cp.pos++
         cp_missing(cp, "expected '(' after '('")
+        return -1
+    } elif (cp_kind(cp) != int(CTok.LPAREN) || cp_kind(cp, 1) != int(CTok.LPAREN)) {
+        if (cp_kind(cp) == int(CTok.LPAREN)) {
+            cp.pos++
+            cp_missing(cp, "expected '(' after '('")
+        } else {
+            cp_missing(cp, "expected '(' after 'attribute'")
+        }
         return -1
     }
     let first = cp.pos

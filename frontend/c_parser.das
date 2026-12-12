@@ -428,6 +428,18 @@ def c_missing_lparen(p : CParser; t : int; clang : string) : string {
     return "{c_error_where(p.unit, t)}: expected '('{after}"
 }
 
+// clang's error at an `__attribute__` that no `((` follows, the cursor past the keyword: `expected '(' after
+// 'attribute'` or, past one `(`, `expected '(' after '('`, where clang places the missing `(`
+[cold_path]
+def private attribute_open_missing(var p : CParser) {
+    if (kind(p) == int(CTok.LPAREN)) {
+        p.pos++
+        missing(p, "expected '(' after '('")
+    } else {
+        missing(p, "expected '(' after 'attribute'")
+    }
+}
+
 //! clang's text where a `)` is missing at token `t`: `expected ')'` at the token, or where a storage class
 //! or function specifier follows a type name's specifiers, the type name's error for it
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
@@ -813,12 +825,15 @@ def private paren_type_at(p : CParser; t : int) : bool => p.unit.toks[min(t, p.l
 def private attribute(var p : CParser) : int {
     let at = p.pos
     p.pos++
-    if (kind(p) != int(CTok.LPAREN)) {
+    if (kind(p) == int(CTok.UNKNOWN)) {
         missing(p, "expected '(' after 'attribute'")
         return -1
-    } elif (kind_at(p, 1) != int(CTok.LPAREN)) {
+    } elif (kind(p) == int(CTok.LPAREN) && kind_at(p, 1) == int(CTok.UNKNOWN)) {
         p.pos++
         missing(p, "expected '(' after '('")
+        return -1
+    } elif (kind(p) != int(CTok.LPAREN) || kind_at(p, 1) != int(CTok.LPAREN)) {
+        attribute_open_missing(p)
         return -1
     }
     let first = p.pos
