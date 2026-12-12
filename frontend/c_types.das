@@ -127,6 +127,8 @@ struct CTypes {
     float_spellings : table<uint64; tuple<v : string; digits : string; mode : int; tok : int>> //!< per floating literal node built (by its address), its value text, its digits, the rounding direction it was read in and its token
     const_folds : array<CFloatValue>        //!< the folded values of `const` arithmetic objects (`CId.fold_at`)
     ref_folds : table<uint64; tuple<at : int; name : string>> //!< per reference node built (by its address), the folded value of the `const` object it names and that object's C-IR name
+    read_folds : table<int; int64>          //!< the `CId.fold_at` of each automatic `const` scalar whose storage holds its initializer's run-time value and whose direct reads are the fold, an integer one's value
+    fn_constrained : bool                   //!< the function being built computes in constrained floating point as a whole (`c_fp_constrained`)
     const_inits : array<CConstInit>         //!< what clang's evaluator reads of `const` aggregates and pointers (`CId.init_at`)
     ref_inits : table<uint64; tuple<at : int; name : string>> //!< per reference node built (by its address), the initializer of the `const` aggregate or pointer it names and that object's C-IR name
     linked_folds : table<string; int2>      //!< per C-IR name of a `const` object of static storage, its `CId.fold_at` and `CId.init_at`, which a redeclaration takes
@@ -198,6 +200,7 @@ struct CTypes {
     size_site : CSizeSite                   //!< where the declarator being typed stands (`c_size_site`)
     size_site_tok : int                     //!< that site's token: the declarator's name, or a static initializer's first token
     folds_consts : bool                     //!< an array size is folded as GNU's extension folds it: a `const` integer object and a comma read as constants
+    folds_saturated : bool                  //!< a conversion of a floating value an integer type does not hold folds clamped to its range, as clang's evaluator folds an automatic `const` scalar's initializer (`c_reads_fold`)
     in_array_size : int                     //!< array sizes being typed: a type name inside one at a size site taking no variable-length array is a variable-length type
     tag_defs : table<int; int>              //!< a tag's symbol to its one file-scope definition, built at the tag's first use
     tag_built : table<int; int>             //!< a record or enum specifier with a body to the pool type it defines
@@ -293,6 +296,7 @@ def c_types_open(var b : CTypes; target : CirTarget; library_dir : string) {
     b.float_spellings |> clear()
     b.const_folds |> clear()
     b.ref_folds |> clear()
+    b.read_folds |> clear()
     b.const_inits |> clear()
     b.ref_inits |> clear()
     b.linked_folds |> clear()

@@ -652,10 +652,24 @@ def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int;
         delete_expr(built)
         return false
     }
-    if (built != null && (statics || c_constant_automatic(r, t, built))) {
+    var read_value = 0l
+    let reads_fold = built != null && !statics && c_constant_automatic(r, t, built) && c_reads_fold(r, t, built, read_value)
+    if (built != null && !reads_fold && (statics || c_constant_automatic(r, t, built))) {
         c_fold_constants(r, built)
+    } elif (!statics) {
+        // an array or record copied from a compound literal whose items all fold holds the fold
+        var literal = c_aggregate_literal(r, t, built)
+        if (literal != null && c_constant_automatic(r, t, literal.init)) {
+            c_fold_constants(r, literal.init)
+        }
     }
+    r.folds_saturated = reads_fold
     c_fold_const_object(r, sym, t, built)
+    r.folds_saturated = false
+    if (reads_fold && key_exists(r.ids, sym) && r.ids[sym].fold_at >= 0) {
+        // the storage holds the initializer's run-time value, each direct read the fold
+        r.read_folds[r.ids[sym].fold_at] = read_value
+    }
     value = used(r, p, built)
     return value != null
 }
@@ -1684,7 +1698,9 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     ok = entry_statements(r, p, ok, entry, loc_of(p, p.ast.nodes[n.d].tok), opened)
     var body : array<CirStmt?>
     r.in_body = true
+    r.fn_constrained = c_fn_constrained(p, p.ast.nodes[n.d])
     ok = ok && statement(r, p, n.d, name, body) && fallthrough_precedes_label(r, p, n.d)
+    r.fn_constrained = false
     r.in_body = false
     entry_spliced(ok, opened, body)
     r.in_unavailable = false

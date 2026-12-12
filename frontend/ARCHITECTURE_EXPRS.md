@@ -257,15 +257,18 @@ array size clang's evaluator folds from floating arithmetic fold in the directio
 automatic object or typedef (`CTypes.vla_sizes`) takes no such fold, its array being a
 variable-length array to clang.
 
-Clang's code generation writes the folded value of a static object's initializer, of an automatic
-`const`, not `volatile`, scalar's and of an automatic array's or record's whose items all fold; the
-native -O0 build computes every other automatic expression at run time, to nearest unless the program
-calls `fesetround` (at -O1 and up clang folds those in the direction as well). `c_fold_constants`
-replaces each such item that holds a floating operation by its folded literal under a directed
-rounding, and wherever it reads a `const` object's value - an infinite or NaN value too, its literal
-handed on as section 118 builds it, whatever das's arithmetic to nearest would make of the source
-expression. A conversion
-of a static's floating constant to an integer type that does not hold it is clamped to the type's range, as clang writes it. Each replacement is a new
+Clang's code generation writes the folded value of a static object's initializer and of an
+automatic array's or record's whose items all fold, in memory, a compound literal's it is copied from too (`c_aggregate_literal`); the native -O0 build computes every
+other automatic expression at run time, to nearest unless the program calls `fesetround`. An automatic
+`const`, not `volatile`, scalar whose initializer folds holds its run-time value in its storage, and
+each direct read of it (no address, pointer, `memcpy` or `*&`) is the fold (`c_constant_automatic`); an
+initializer with a side effect does not fold, nor under `FENV_ACCESS ON` one with an inexact floating
+operation, nor under linux one with a `long double` node (an 80-bit fold). `c_fold_constants` replaces
+each item of a static or constant aggregate that holds a floating operation by its folded literal under
+a directed rounding, and wherever it reads a `const` object's value - an infinite or NaN value too, its
+literal handed on as section 118 builds it. A `const` scalar whose fold das's arithmetic to nearest
+does not compute (`c_reads_fold`: a directed rounding's other value, a NaN under constrained floating point) keeps its initializer, and `c_rvalue` writes each direct read of it as the fold
+(`CTypes.read_folds`). A conversion of a static's floating constant to an integer type that does not hold it is clamped to the type's range, as clang writes it, and so is one inside an automatic `const` scalar's fold (`CTypes.folds_saturated`), as clang's evaluator folds it. Each replacement is a new
 node of the item's own, so no folded value reaches another node, and it carries no macro mark: the
 expansion prints expanded.
 
@@ -279,7 +282,8 @@ operand's sign through an operation and flip it under unary minus. Clang's code 
 every operation `c_fold_float` folds unless its floating point is constrained (`c_fp_constrained`: a
 directed rounding, `FENV_ACCESS ON`, an exception mode other than ignore - `FE_TONEAREST` and
 `FE_DYNAMIC` are not); constrained, it computes them at run time and folds only an initializer its
-evaluator folds (section 116's items). So the builder hands each such folded invalid operation on
+evaluator folds (section 116's items). A function is constrained whole where its body's or any inner
+block's options do (`c_fn_constrained`), code outside that block and an inner `FE_TONEAREST` one too. So the builder hands each such folded invalid operation on
 negated (`c_nan_signed`): `binary` as it makes the node where nothing is constrained, `fold_item` over
 an item's operations innermost first where it is. The negation is the run-time NaN's, so das prints
 clang's sign; an operation with a NaN operand needs none, its operand already signed as clang's.

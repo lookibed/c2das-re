@@ -193,9 +193,69 @@ def c_rvalue(var r : CIr; var x : CirExpr?) : CirExpr? {
     } elif (k == "array") {
         return cast_node(x, c_pointer(r, r.pool[x.t].elem), "ArrayToPointerDecay")
     } elif (is_lvalue(x)) {
-        return cast_node(x, unq_value(r, x.t), "LValueToRValue")
+        var read = folded_read(r, x)
+        return cast_node(x, unq_value(r, x.t), "LValueToRValue") if (read == null)
+        c_take_marks(read, x)
+        delete_expr(x)
+        return read
     }
     return x
+}
+
+// the fold a direct read of lvalue `x` is, null for none: `x` names an automatic `const` scalar
+// whose storage holds its initializer's run-time value and whose direct reads clang's -O0 build
+// writes as its fold (`CTypes.read_folds`, `c_reads_fold`); an address or a read through a pointer
+// reads its storage
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-fold-floats")]
+def private folded_read(r : CIr; x : CirExpr?) : CirExpr? {
+    return null if (x.e != "ref" || empty(r.read_folds))
+    var at = -1
+    get(r.ref_folds, intptr(x)) $(known) {
+        at = known.name == x.name && key_exists(r.read_folds, known.at) ? known.at : -1
+    }
+    return null if (at < 0)
+    let u = unq_value(r, x.t)
+    if (is_float(r, u)) {
+        return c_float_node(r, r.const_folds[at], u)
+    }
+    let v = r.read_folds?[at] ?? 0l
+    return new CirExpr(e = "int_lit", t = u, v = r.pool[unq(r, u)].is_signed ? "{v}" : "{uint64(v)}")
+}
+
+//! Folded value `f` clamped to the range of integer pool type `t` into `v`, as clang clamps a
+//! conversion of a floating constant that range does not hold; false for a NaN and a value it holds.
+def c_float_clamped(r : CIr; f : CFloatValue; t : int; var v : int64&) : bool {
+    return false if (f.nan)
+    let u = unq(r, t)
+    let w = r.pool[u].w
+    let signed = r.pool[u].is_signed
+    let top = c_float_of_int(signed ? int64((1ul << uint64(w - 1)) - 1ul) : w >= 64 ? -1l : int64((1ul << uint64(w)) - 1ul), !signed)
+    let bottom = c_float_of_int(signed ? int64(0ul - (1ul << uint64(w - 1))) : 0l, false)
+    if (c_float_compared(f, top) > 0) {
+        v = signed ? int64((1ul << uint64(w - 1)) - 1ul) : w >= 64 ? -1l : int64((1ul << uint64(w)) - 1ul)
+    } elif (c_float_compared(f, bottom) < 0) {
+        v = signed ? int64(0ul - (1ul << uint64(w - 1))) : 0l
+    } else {
+        return false
+    }
+    return true
+}
+
+//! Literal `lit` that replaces node `x` takes `x`'s macro fields, as Dumper A marks a folded node
+//! (`ARCHITECTURE_MACROS.md#c-macros-folds`).
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-folds")]
+def c_take_marks(var lit : CirExpr?; var x : CirExpr?) {
+    lit.macro = x.macro
+    lit.fn_macro <- x.fn_macro
+    lit.macro_args <- x.macro_args
+}
+
+//! The C-IR node of folded value `f` of pool type `t`: a literal, negated for a negative value.
+def c_float_node(r : CIr; f : CFloatValue; t : int) : CirExpr? {
+    let u = unq(r, t)
+    let text = c_float_text(f, c_float_kind(r, u))
+    var lit = new CirExpr(e = "float_lit", t = u, v = text.text)
+    return text.neg ? new CirExpr(e = "un", op = "neg", t = u, a = lit) : lit
 }
 
 // the pool type `int`
@@ -797,7 +857,9 @@ def private fold_cast(r : CIr; x : CirExpr?; var v : int64&) : bool {
             return true
         }
         let unsigned = !r.pool[unq(r, x.t)].is_signed
-        return false if (!c_float_truncated(f, unsigned, inner) || held_in(r, x.t, inner) != inner)
+        if (!c_float_truncated(f, unsigned, inner) || held_in(r, x.t, inner) != inner) {
+            return r.folds_saturated && c_float_clamped(r, f, x.t, v)
+        }
     } elif (x.a != null && is_ptr(r, x.a.t)) {
         // GNU's extension folds a pointer's truth, and a null pointer's integer value 0
         let state = r.folds_consts ? pointer_value(r, x.a).state : -1
@@ -1459,17 +1521,38 @@ def private float_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
 
 //! The rounding direction `#pragma STDC FENV_ROUND` puts in force where the builder reads (`r.fp`):
 //! nearest for none and for `FE_DYNAMIC`, whose constants clang folds to nearest.
-def c_round_mode(r : CIr) : int {
-    let m = r.fp.round
+def c_round_mode(r : CIr) : int => round_mode_of(r.fp)
+
+// the rounding direction options `o` put in force (`c_round_mode`)
+def private round_mode_of(o : CFpOptions) : int {
+    let m = o.round
     return (m == PpFpRound.upward ? C_ROUND_UP : m == PpFpRound.downward ? C_ROUND_DOWN : m == PpFpRound.toward_zero ? C_ROUND_ZERO
         : m == PpFpRound.to_nearest_from_zero ? C_ROUND_AWAY : C_ROUND_NEAREST)
 }
 
 //! Whether clang's code generation computes the floating operations at run time where the builder
-//! reads (`r.fp`): a directed rounding, `FENV_ACCESS ON` or an exception mode other than ignore - its
-//! constrained floating point, which folds only what its evaluator folds for an initializer.
+//! reads: in a function it decides for the whole function (`r.fn_constrained`, `c_fn_constrained`),
+//! elsewhere by the options in force (`r.fp`) - its constrained floating point, which folds only
+//! what its evaluator folds for an initializer.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
-def c_fp_constrained(r : CIr) : bool => c_round_mode(r) != C_ROUND_NEAREST || r.fp.fenv_access || c_fp_exceptions(r.fp) != PpFpExceptions.ignore
+def c_fp_constrained(r : CIr) : bool => r.fn_constrained || constrained_options(r.fp)
+
+// whether options `o` constrain floating point: a directed rounding, `FENV_ACCESS ON` or an exception
+// mode other than ignore
+def private constrained_options(o : CFpOptions) : bool => round_mode_of(o) != C_ROUND_NEAREST || o.fenv_access || c_fp_exceptions(o) != PpFpExceptions.ignore
+
+//! Whether the function whose body is compound node `body` computes in constrained floating point, as
+//! clang's -O0 build decides for a function as a whole: the options in force at its body's or any
+//! inner block's `{` (a file-scope pragma's included) constrain it (`c_fp_constrained`), an inner
+//! `FE_TONEAREST` block and the code before and after a constrained block alike.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
+def c_fn_constrained(p : CParser; body : CNodeRec) : bool {
+    return true if (constrained_options(c_fp_at(p, body.tok)))
+    for (tok, state in keys(p.fp_at), values(p.fp_at)) {
+        return true if (tok > body.tok && tok <= body.last && constrained_options(p.fp_states[state]))
+    }
+    return false
+}
 
 //! Floating operation `x` negated where clang folds it to a NaN from operands that are none
 //! (`0/0`, `inf - inf`, `0 * inf`): clang's NaN is positive, das's run-time one on x86-64 negative;

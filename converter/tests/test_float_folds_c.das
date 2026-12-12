@@ -1,0 +1,83 @@
+options gen2
+options stack = 1048576
+require dastest/testing_boost public
+require strings
+require daslib/fio
+require daslib/strings_boost
+require ../pipeline.das
+require ../tiers.das
+require ../dumper_a.das
+
+//! A floating expression in a function holds the value the pinned clang's -O0 build gives it
+//! through Dumper C on every tier: a `const` scalar's storage holds its initializer's run-time value
+//! and its direct reads are clang's fold, a constant aggregate holds the fold in memory, an
+//! initializer with a side effect computes at run time, a function is constrained as a whole, and
+//! under `FENV_ACCESS ON` an inexact operation is no fold (`frontend/ARCHITECTURE_EXPRS.md`
+//! sections 116 and 117). The fixtures are Dumper A's (`test_float_folds.das`).
+
+let FIXTURES = "converter/tests/fixtures"
+
+// the lines of a tier's output a daslang defect parts from the native build on the AOT tier alone:
+// a negative NaN das folds to a constant is written `NAN`, the positive one
+// TEMPORARY: lookibed/daScript#115
+let AOT_NAN_SIGN <- ["u_nan fff8000000000000 -nan", "a_nan fff8000000000000 -nan", "ap_local fff8000000000000 -nan", "ap_arg fff8000000000000 -nan", "p_sqrt fff8000000000000 -nan", "a_n_ptr fff8000000000000", "x_exc_local fff8000000000000 -nan", "x_fc_except fff8000000000000 -nan", "x_inner_local fff8000000000000 -nan", "x_after_local fff8000000000000 -nan", "x_acc_inner fff8000000000000 -nan", "x_acc_after fff8000000000000 -nan", "x_up_arg fff8000000000000 -nan", "fe_local fff8000000000000 -nan", "fe_arg fff8000000000000 -nan", "s_before fff8000000000000 -nan", "s_after_arg fff8000000000000 -nan",
+    // Dumper C writes these negative NaN folds as das expressions (frontend section 118), which das folds to a constant
+    "p_neg fff8000000000000 -nan", "nm_mul fff8000000000000", "nm_rmul fff8000000000000", "nm_div fff8000000000000", "nm_rdiv fff8000000000000", "nm_add fff8000000000000", "nm_radd fff8000000000000", "nm_sub fff8000000000000", "nm_rsub fff8000000000000", "nn_mul fff8000000000000", "nn_add fff8000000000000"]
+
+// `out` without the log's `[I] ` lines
+def private program_lines(out : string) : string => join([for (ln in split(out, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n")
+
+// fixture `name` converted through Dumper C and run on the four tiers against its native build
+// (the pinned clang, -O0): interp, jit and exe print what it prints, aot too but for the lines
+// `AOT_NAN_SIGN` names
+def private tiers_native(t : T?; work_root, name : string) {
+    let native = native_run(default_clang(), ["-w", "-funsigned-char", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    let res <- convert("{FIXTURES}/{name}.c", path_join(work_root, name), "linux", "", "", "", "", "", "", false, "", "", false, "", "", "c")
+    t |> equal(res.error, "")
+    for (tier in ["interp", "jit", "exe"]) {
+        var out : string
+        let rc = run_tier(res.das_path, tier, path_join(work_root, "{name}_{tier}"), out, CONVERTED_MODULES)
+        t |> equal(rc, 0, "{name} {tier}: {out}")
+        t |> equal(program_lines(out), native.output, "{name} {tier}")
+    }
+    var out : string
+    let rc = run_tier(res.das_path, "aot", path_join(work_root, "{name}_aot"), out, CONVERTED_MODULES)
+    t |> equal(rc, 0, "{name} aot: {out}")
+    let want <- split(native.output, "\n")
+    let have <- split(program_lines(out), "\n")
+    t |> equal(length(have), length(want), out)
+    for (w, h in want, have) {
+        if (AOT_NAN_SIGN |> has_value(w)) {
+            // TEMPORARY: lookibed/daScript#115 - flips to `w` when daslang writes a NaN by its bits
+            t |> equal(h, replace(replace(w, "fff8000000000000", "7ff8000000000000"), " -nan", " nan"), "{name} aot")
+        } else {
+            t |> equal(h, w, "{name} aot")
+        }
+    }
+}
+
+[test]
+def test_float_folds_c(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_float_folds_c", dir_error)
+    t |> equal(dir_error, "")
+    t |> run("a const scalar under FENV_ROUND holds its run-time value and reads as clang's fold, a long double one and FENV_ACCESS's inexact operations are no fold, a constant aggregate holds the fold, as natively on the four tiers (aot's negative NaN constants: TEMPORARY lookibed/daScript#115)") @(t : T?) {
+        tiers_native(t, work_root, "float_folds")
+    }
+    t |> run("an operation of a constant NaN operand is that operand, the left one first, its sign kept, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_nan_operands")
+    }
+    t |> run("a const scalar's storage holds its initializer's run-time value and only its direct reads are clang's fold, an initializer with a side effect none; a constant aggregate holds the fold in memory, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_reads")
+    }
+    t |> run("a function is constrained whole: a FENV_ROUND or FENV_ACCESS block anywhere in it, an inner FE_TONEAREST block, exceptions(strict) and float_control(except, on) leave its invalid operations to run time, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_pragma")
+        tiers_native(t, work_root, "float_folds_fileexc")
+        tiers_native(t, work_root, "float_folds_fnscope")
+    }
+    t |> run("const integer locals of conversions and shifts clang folds, a `_Bool` from a floating constant among them in a unit spelling FENV_ROUND, convert and read as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_int")
+    }
+    rmdir_rec(work_root)
+}
