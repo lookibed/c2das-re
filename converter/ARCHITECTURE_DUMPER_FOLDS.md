@@ -6,9 +6,10 @@ Companion to `ARCHITECTURE.md` in this folder, continuing section 3 of `ARCHITEC
 
 Clang folds the initializer of a static-storage variable at translation time, in the rounding
 mode a `#pragma STDC FENV_ROUND` sets there (to the end of the unit at file scope, to the end of
-the block in a block); the pinned clang's -O0 build computes every other expression at run time
-in the hardware's default mode, its constrained intrinsics' `round.upward` notwithstanding, and
-reads a literal in the pragma's mode. The converted program computes in das, in the default mode.
+the block in a block); in a function the pinned clang's -O0 build folds what
+[the local folds](#local-folds) name and computes every other expression at run time in the
+hardware's default mode, its constrained intrinsics' `round.upward` notwithstanding, and reads a
+literal in the pragma's mode. The converted program computes in das, in the default mode.
 
 So the libclang pass records clang's own fold (`clang_Cursor_Evaluate`) of each expression under
 a static-storage variable with an initializer, in the initializer's cursor tree
@@ -55,6 +56,35 @@ compiles `NaN * -1.0` as a negation, which flips the sign clang's fold keeps. Th
 NaN is `nan(0xp)` of its payload, read back by strtod, and of a signaling one, its quiet bit clear,
 `nans(0xp)` (`signaling_nan_bits`: strtod reads every NaN quiet); a `float` NaN is narrowed to its
 bits by hand, as the hardware's narrowing would quiet it.
+
+### A function's constant floating values are clang's folds where its -O0 build folds them {#local-folds}
+
+A block computes in constrained floating point where its `fpoptions` (clang's JSON dump writes them
+on the compound statement a pragma opens, a nested block inheriting them) hold `FENV_ACCESS ON`,
+rounding math, or a `FENV_ROUND` other than to nearest. Outside such a block the -O0 build folds
+every floating operation of constant operands, in the default mode: das computes the same value,
+but for an invalid operation of operands that are no NaN (`0.0 / 0.0`, `inf - inf`, `0 * inf`, in
+a local, an argument, a return value, a compound literal, an arm of `?:`), which clang folds to
+the positive quiet NaN and the hardware computes as the negative one, and for an operation of a
+NaN operand, which clang folds to that operand (the left one first, sign and payload kept) and das's
+own folding may negate (`(0.0 / 0.0) * -1.0`). The dump writes such a node as clang's NaN literal
+(`invalid_operation_fold`); a node with a non-constant operand, or a call (`sqrt(-1.0)`), computes
+at run time on both sides.
+
+Inside a constrained block the build computes every operation at run time, in the default mode,
+but for two kinds of automatic variable, whose initializer it emits as clang's evaluator folds it
+in the block's mode: a `const` non-volatile scalar (each read of it is the fold, `1.0 / 3.0`
+upward `0x1.5555555555556p-2`) and an array or record whose every item the evaluator folds (copied
+from a constant; a compound literal is no such object). Outside a constrained block the two hold
+the default mode's fold too, an integer one by clang's evaluator (`const int a = 1 << 40` reads
+`INT_MIN`). So the libclang pass records the fold tree of every such initializer by the variable's
+instance (`register_local_folds`, counting every automatic variable with an initializer at its key,
+as the dump does), where its root, or every item of an aggregate's lists, folds, and the dump joins
+it as [a static initializer's](#static-folds) (`dump_local_initializer`). Under `FENV_ACCESS ON`
+the evaluator folds no inexact operation and does fold an invalid one, as the build does: such a
+variable needs no parse with the pragma blanked, which [the refold](#static-folds) does for statics
+alone. An initializer holding a `long double` node keeps its expressions, as its 80-bit fold is
+not the dialect's `double` one.
 
 ### An integer static initializer is clang's fold where das computes another value {#integer-folds}
 

@@ -1,0 +1,71 @@
+options gen2
+// the pipeline parses clang's JSON dump below the test's own frames
+options stack = 1048576
+require dastest/testing_boost public
+require strings
+require daslib/fio
+require daslib/strings_boost
+require ../pipeline.das
+require ../tiers.das
+require ../dumper_a.das
+
+//! A floating expression in a function holds the value the pinned clang's -O0 build gives it
+//! through Dumper A on every tier: an invalid operation of constant operands outside constrained
+//! floating point is the positive NaN clang folds it to, a `const` scalar and a constant aggregate
+//! under `#pragma STDC FENV_ROUND` are clang's fold in the pragma's mode, and everything else, a
+//! `FENV_ACCESS` block's operations among them, computes at run time
+//! (`ARCHITECTURE_DUMPER_FOLDS.md#local-folds`).
+
+let FIXTURES = "converter/tests/fixtures"
+
+// the lines of a tier's output a daslang defect parts from the native build on the AOT tier alone:
+// a negative NaN das folds to a constant is written `NAN`, the positive one
+// TEMPORARY: lookibed/daScript#115
+let AOT_NAN_SIGN <- ["u_nan fff8000000000000 -nan", "a_nan fff8000000000000 -nan", "ap_local fff8000000000000 -nan", "ap_arg fff8000000000000 -nan", "p_sqrt fff8000000000000 -nan"]
+
+// `out` without the log's `[I] ` lines
+def private program_lines(out : string) : string => join([for (ln in split(out, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n")
+
+// fixture `name` converted through Dumper A and run on the four tiers against its native build
+// (the pinned clang, -O0): interp, jit and exe print what it prints, aot too but for the lines
+// `AOT_NAN_SIGN` names
+def private tiers_native(t : T?; work_root, name : string) {
+    let native = native_run(default_clang(), ["-w", "-funsigned-char", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0)
+    t |> equal(native.built, true, native.output)
+    let res <- convert("{FIXTURES}/{name}.c", path_join(work_root, name), "linux", "", "")
+    t |> equal(res.error, "")
+    for (tier in ["interp", "jit", "exe"]) {
+        var out : string
+        let rc = run_tier(res.das_path, tier, path_join(work_root, "{name}_{tier}"), out, CONVERTED_MODULES)
+        t |> equal(rc, 0, "{name} {tier}: {out}")
+        t |> equal(program_lines(out), native.output, "{name} {tier}")
+    }
+    var out : string
+    let rc = run_tier(res.das_path, "aot", path_join(work_root, "{name}_aot"), out, CONVERTED_MODULES)
+    t |> equal(rc, 0, "{name} aot: {out}")
+    let want <- split(native.output, "\n")
+    let have <- split(program_lines(out), "\n")
+    t |> equal(length(have), length(want), out)
+    for (w, h in want, have) {
+        if (AOT_NAN_SIGN |> has_value(w)) {
+            // TEMPORARY: lookibed/daScript#115 - flips to `w` when daslang writes a NaN by its bits
+            t |> equal(h, replace(w, "fff8000000000000 -nan", "7ff8000000000000 nan"), "{name} aot")
+        } else {
+            t |> equal(h, w, "{name} aot")
+        }
+    }
+}
+
+[test]
+def test_float_folds(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_float_folds", dir_error)
+    t |> equal(dir_error, "")
+    t |> run("an invalid operation of constants is clang's positive NaN outside constrained blocks; a const scalar and a constant aggregate under FENV_ROUND are clang's fold; the rest computes at run time, FENV_ACCESS blocks included, as natively on the four tiers (aot's negative NaN constants: TEMPORARY lookibed/daScript#115)") @(t : T?) {
+        tiers_native(t, work_root, "float_folds")
+    }
+    t |> run("an operation of a constant NaN operand is that operand, the left one first, its sign kept, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_nan_operands")
+    }
+    rmdir_rec(work_root)
+}
