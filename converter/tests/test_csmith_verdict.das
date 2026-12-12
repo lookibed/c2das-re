@@ -103,9 +103,10 @@ def test_csmith_tier(t : T?) {
         t |> equal(rc, 2, out)
         t |> success(out |> contains("the native reference `c2das_no_such_llvm/bin/clang` failed to run `--version`, and VERSIONS.md pins clang "), out)
     }
-    t |> run("the worker count defaults per tier, 4 under interp and 2 under jit and exe; a given --jobs wins") @(t : T?) {
+    t |> run("the worker count defaults per tier, 3 under interp and 2 under jit and exe; a given --jobs wins") @(t : T?) {
         let parsed = CsmithArgs().jobs
-        t |> equal(csmith_jobs(parsed, "interp"), 4)
+        t |> equal(parsed, 0)
+        t |> equal(csmith_jobs(parsed, "interp"), 3)
         t |> equal(csmith_jobs(parsed, "jit"), 2)
         t |> equal(csmith_jobs(parsed, "exe"), 2)
         t |> equal(csmith_jobs(3, "jit"), 3)
@@ -122,6 +123,23 @@ def test_csmith_tier(t : T?) {
         let pinned = native_reference(default_clang(), pinned_llvm_version())
         t |> equal(pinned.refusal, "", pinned.version)
         t |> equal(clang_short(pinned.version), "clang {pinned_llvm_version()}")
+    }
+    t |> run("a negative --jobs is refused, 0 or more is not; the run exits 2 naming it, before any seed") @(t : T?) {
+        t |> equal(jobs_refusal(0), "")
+        t |> equal(jobs_refusal(1), "")
+        t |> equal(jobs_refusal(-1), "--jobs -1 runs no worker: give a count of one or more, or 0 for the tier's default")
+        var out : string
+        let rc = run_and_capture(["bash", "-c", "\"$1\" -load_module dasCRuntime -load_module c_runtime suites/csmith/run.das -- --jobs -2", "csmith", get_das_root() + "/bin/daslang"], out, 120.0)
+        t |> equal(rc, 2, out)
+        t |> success(out |> contains("--jobs -2 runs no worker"), out)
+    }
+    t |> run("a converted run's reason carries the 137 note, any other exit code none") @(t : T?) {
+        t |> equal(converted_run_reason("exited 137", 137), "exited 137 (137: killed, out of memory?)")
+        t |> equal(converted_run_reason("exited 1", 1), "exited 1")
+    }
+    t |> run("a CC in the environment is named as ignored, an unset or empty one is not") @(t : T?) {
+        t |> equal(cc_ignored("", "/x/bin/clang"), "")
+        t |> equal(cc_ignored("gcc-14", "/x/bin/clang"), "CC=`gcc-14` is ignored: the csmith reference is the pinned clang `/x/bin/clang` (`native_reference`), whatever CC names")
     }
     t |> run("an unknown tier exits 2 naming the tiers, before any seed") @(t : T?) {
         var out : string

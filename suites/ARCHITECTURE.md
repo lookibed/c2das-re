@@ -179,7 +179,9 @@ clang whose `--version` does not run or whose first line names another version t
 `libclang:` version of `VERSIONS.md` (`native_reference`, below; a `clang` found on PATH with
 `PATH_TO_LIBCLANG` unset passes only when it is that build). A dump needs the major version
 alone (`pinned_clang_refusal`); a reference whose output judges a converted program needs the
-pinned build itself. A night's result file names the reference by that `--version` line. The converter's own
+pinned build itself. A night's result file names the reference by that `--version` line. `CC` is not read: a run
+with `CC` set says once that it is ignored (`cc_ignored`), so an old replay line naming
+`CC=gcc-14` still builds with the pinned clang, and says so. The converter's own
 fixtures build their natives with the same clang at its default level and no `-fwrapv`, which
 suits a hand-written fixture with no overflow; a csmith program exercises every integer width
 and the dialect's wrapping, so the oracle states `-fwrapv` and `-O0` outright (no optimization
@@ -212,15 +214,16 @@ structs passed and returned by value, `goto` and the comma operator stay on.
 
 A seed takes from 5 to 60 seconds: clang's JSON dump of a csmith program is about 170 MB, most of
 the conversion time. So the driver runs one worker process per seed, `--jobs` at a time
-(`csmith_jobs`: a given `--jobs` wins, else 4 under the interpreter and 2 under the JIT and exe
-tiers, so that peak per worker x jobs stays under heavy's 4 GB cap: one JIT worker peaks at 1.41
-GB on seed 364378958, 2 x 1.41 = 2.82 GB with the driver's margin, while 4 x 1.41 = 5.6 GB, and
-four interpreter workers pass the whole ratchet under 4 GB; the exe tier's peak is not
-measured and takes the JIT's count): `run.das --one <seed>` generates, splices, builds, converts
+(`csmith_jobs`: a given `--jobs` above 0 wins, 0 is the tier's count and a negative one is
+refused with exit 2; the count is 3 under the interpreter and 2 under the JIT and exe tiers, so
+that peak per worker x jobs stays under heavy's 4 GB cap: three interpreter workers with the
+driver peak near 3.5 GB (section 4), one JIT worker peaks at 1.41 GB on seed 364378958, 2 x 1.41 =
+2.82 GB with the driver's margin while 4 x 1.41 = 5.6 GB, and the exe tier's peak is not measured
+and takes the JIT's count): `run.das --one <seed>` generates, splices, builds, converts
 and judges the seed and writes `<seed>.verdict`, one line of status, signature and reason; the driver reads it when the
 worker exits and kills a worker past 900 seconds. A worker that exits 137 with no verdict is a
 `crash` whose reason says "killed (out of memory?)", and a converted run that exits 137 says the
-same beside its `exit` verdict: the runner sees exit codes only, and 137 is both a SIGKILL and an
+same beside its `exit` verdict (`converted_run_reason`): the runner sees exit codes only, and 137 is both a SIGKILL and an
 `exit(137)`. A file is the channel because a verdict then
 needs no output parsing and survives for a person to read. The worker keeps its own deadline of
 750 seconds: each timed child gets the lesser of its own limit and what is left of that budget,
@@ -303,9 +306,9 @@ replay line with `--tier jit` and doubles the box time.
 The night runs on this box as a queued job; no scheduler is installed. A worker holds a seed's
 conversion in memory (clang's dump of a csmith program is about 170 MB), and three workers with
 the driver peak near 3.5 GB, so a 4 GB scope runs three, and a night of 1000 seeds takes
-about 70 minutes:
+about 70 minutes; three is the interpreter's default count (section 3):
 
-    heavy --low --label csmith-nightly --max 4G -- scripts/run_suite.sh csmith --nightly --jobs 3
+    heavy --low --label csmith-nightly --max 4G -- scripts/run_suite.sh csmith --nightly
 
 ## 5. A unit's daslang cache {#unit-cache}
 

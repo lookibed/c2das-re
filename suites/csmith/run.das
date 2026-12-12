@@ -64,7 +64,7 @@ struct CsmithArgs {
     verbose : bool
     @clarg_doc = "run only the seeds whose number contains this text, fresh ones included"
     filter : string = ""
-    @clarg_doc = "seeds converted at once, one worker process each (default per tier: 4 under interp, 2 under jit and exe, which fit a 4 GB scope)"
+    @clarg_doc = "seeds converted at once, one worker process each; 0 (the default) is the tier's count, 3 under interp and 2 under jit and exe, which fit a 4 GB scope; a negative count is refused"
     jobs : int = 0
     @clarg_doc = "tier the converted programs run under: interp (default), jit or exe; each tier has its own ratchet, judged by the interpreter's until --update under the tier records one"
     tier : string = "interp"
@@ -86,9 +86,16 @@ struct CsmithArgs {
     show_help : bool
 }
 
-//! The workers a run under `tier` starts at once: `jobs` when given (above 0), else the tier's
-//! default, what fits a 4 GB heavy scope (`suites/ARCHITECTURE.md`, section 3).
-def csmith_jobs(jobs : int; tier : string) : int => jobs > 0 ? jobs : (tier == "interp" ? 4 : 2)
+//! The line a run prints when the environment's `CC` is `cc`: "" when unset or empty, else that
+//! it is ignored, the reference being the pinned clang at `clang`.
+def cc_ignored(cc, clang : string) : string => empty(cc) ? "" : "CC=`{cc}` is ignored: the csmith reference is the pinned clang `{clang}` (`native_reference`), whatever CC names"
+
+//! The workers a run under `tier` starts at once: `jobs` when given (above 0), else (0) the tier's
+//! default, what fits a 4 GB heavy scope (`suites/ARCHITECTURE.md`, sections 3 and 4).
+def csmith_jobs(jobs : int; tier : string) : int => jobs > 0 ? jobs : (tier == "interp" ? 3 : 2)
+
+//! Why `--jobs jobs` runs nothing: "" for 0 (the tier's default) or more.
+def jobs_refusal(jobs : int) : string => jobs < 0 ? "--jobs {jobs} runs no worker: give a count of one or more, or 0 for the tier's default" : ""
 
 // a timed stage's limit: its own, or what is left of the worker's budget when that is less
 def private limit_of(own : float; t0 : int64) : float => min(own, WORKER_BUDGET - seconds_since(t0))
@@ -122,6 +129,11 @@ def private error_signature(error : string) : string {
     return more < 0 ? text : slice(text, 0, more)
 }
 
+//! The reason of a converted run's verdict: `reason`, with a note when the run's exit code `rc` is
+//! 137, which is a SIGKILL (the kernel's out-of-memory kill among them) or an `exit(137)`: the exit
+//! code cannot tell them apart.
+def converted_run_reason(reason : string; rc : int) : string => rc == 137 ? "{reason} (137: killed, out of memory?)" : reason
+
 // one generated program judged: the native reference, the conversion, its run under `tier`,
 // compared; `t0` is when the worker started
 def private judge(c_path, tier : string; t0 : int64) : Verdict {
@@ -152,9 +164,7 @@ def private judge(c_path, tier : string; t0 : int64) : Verdict {
         fwrite(path_join(dir_name(c_path), "{file_stem(c_path)}.native.out"), native.output)
         fwrite(path_join(dir_name(c_path), "{file_stem(c_path)}.das.out"), run.output)
     }
-    // 137 is a SIGKILL or an `exit(137)`: the exit code cannot tell them apart
-    let oom = run.rc == 137 ? " (137: killed, out of memory?)" : ""
-    return Verdict(status = outcome.status, signature = outcome.status == "exit" ? "exit {run.rc}" : outcome.status, reason = "{outcome.reason}{oom}")
+    return Verdict(status = outcome.status, signature = outcome.status == "exit" ? "exit {run.rc}" : outcome.status, reason = converted_run_reason(outcome.reason, run.rc))
 }
 
 // the seed's program generated and spliced into work/<seed>/<seed>.c, then judged under `tier`
@@ -429,7 +439,7 @@ def main : int {
     if (parsed >= 0) {
         return parsed
     }
-    let refusal = tier_refusal(args.tier)
+    let refusal = empty(tier_refusal(args.tier)) ? jobs_refusal(args.jobs) : tier_refusal(args.tier)
     if (!empty(refusal)) {
         to_log(LOG_ERROR, "{refusal}\n")
         return 2
@@ -443,6 +453,10 @@ def main : int {
     if (!empty(args.one)) {
         write_verdict("{WORK_DIR}/{args.one}/{args.one}.c", judge_seed(args.one, args.tier))
         return 0
+    }
+    let cc_line = cc_ignored(get_env_variable("CC"), default_clang())
+    if (!empty(cc_line)) {
+        to_log(LOG_WARNING, "{cc_line}\n")
     }
     let mismatch = reference_refusal()
     if (!empty(mismatch)) {
