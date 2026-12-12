@@ -2209,8 +2209,10 @@ def private default_value(var d : Dumper; x : CirExpr?; var v : ContextValue&) :
         v = ContextValue(k = CV_FLOAT, f = single && !is_nan(f) ? double(float(f)) : f)
         return true
     } elif (x.e == "int_lit") {
-        // an unsigned literal past `int64` holds its bits
-        v = ContextValue(k = CV_INT, i = ty.k == "int" && !ty.is_signed ? int64(to_uint64(x.v)) : to_int64(x.v))
+        // an unsigned literal past `int64` holds its bits; an `offsetof` member path's literal is
+        // written `0x` hexadecimal
+        let hex = starts_with(x.v, "0x")
+        v = ContextValue(k = CV_INT, i = ty.k == "int" && !ty.is_signed ? int64(to_uint64(x.v, hex)) : to_int64(x.v, hex))
         return true
     } elif (x.e == "sizeof_v" || x.e == "alignof_v") {
         v = ContextValue(k = CV_INT, i = int64(x.trait_v))

@@ -16,9 +16,13 @@ value. `tests/test_c_consts.das` holds each form and refusal.
   names unqualified (a typedef resolved), `field` the index of its direct member `m`. The byte
   offset from the record's layout rides in `trait_v` for `c_fold` (an array size, a `case`) and is
   cleared when `c_exprs_use` interns the node, since Dumper A's node holds none. A member path
-  (`a.b`, `a[i]`) and a member an anonymous member holds are refused, as Dumper A does not lower
-  them; a type other than a complete struct or union, a record defined only after the use (as
-  `sizeof` reads it, `c_defined_later`), a member the record lacks and a bit-field are invalid C.
+  (`a.b`, `a[i]`, a member an anonymous member holds) is the `size_t` `int_lit` of clang's offset,
+  as Dumper A writes it: each member's offset from its record's layout, each index an integer
+  constant expression times its element's size; an index no integer constant expression gives is
+  refused, as Dumper A refuses one clang's evaluator does not fold. A type other than a complete
+  struct or union, a record defined only after the use (as `sizeof` reads it, `c_defined_later`),
+  a member the record lacks and a bit-field are invalid C; along a path each is clang's error in
+  its words at its place.
 - `__builtin_types_compatible_p(T, U)` is the `int` literal of clang's answer: the two types
   compatible once their own qualifiers are dropped (`c_composite`), an array's element's at every
   level too, as clang drops them for GCC (`getUnqualifiedArrayType`): `const int[3]` and `int[3]`

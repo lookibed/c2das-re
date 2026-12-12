@@ -237,7 +237,7 @@ def private compared(name, dialect : string) : string {
     return !empty(r.builder_error) ? "{shape} {r.builder_error}" : empty(r.difference) ? shape : "{shape} {r.difference}"
 }
 
-[test(description = "the fixtures through Dumper A and the builder under both dialects: every conversion group agrees in the table, the C-IR, the census and byte for byte, an aggregate's initializer holding an `offsetof` and the constant forms with clang's `__builtin_constant_p` answers among them; declarations in branches, a loop body and an old-style parameter list, a type only an expression names, an own header's typedef and a C library function redeclared with another integer result agree", timeout = 600)]
+[test(description = "the fixtures through Dumper A and the builder under both dialects: every conversion group agrees in the table, the C-IR, the census and byte for byte, an aggregate's initializer holding an `offsetof`, `offsetof` member paths and the constant forms with clang's `__builtin_constant_p` answers among them; declarations in branches, a loop body and an old-style parameter list, a type only an expression names, an own header's typedef and a C library function redeclared with another integer result agree", timeout = 600)]
 def test_fixtures(t : T?) {
     for (dialect in ["linux", "msvc"]) {
         t |> run(dialect) @(t : T?) {
@@ -250,6 +250,7 @@ def test_fixtures(t : T?) {
             t |> equal(compared("expr_first.c", dialect), "true/true/true/true/false")
             t |> equal(compared("aggregate.c", dialect), "true/true/true/true/true")
             t |> equal(compared("constants.c", dialect), "true/true/true/true/true")
+            t |> equal(compared("offsetof_paths.c", dialect), "true/true/true/true/true")
             t |> equal(compared("differs.c", dialect), "true/true/true/true/false")
             t |> equal(compared("refused.c", dialect), "false/false/false/false/false builder: {FIXTURES}/refused.c:4:12: a wide string literal is not typed yet")
         }

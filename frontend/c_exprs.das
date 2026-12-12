@@ -329,11 +329,14 @@ def c_is_expect(x : CirExpr?) : bool => x.e == "call" && x.fn != null && x.fn.e 
 def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
     return false if (x == null || !is_int(r, x.t))
     if (x.e == "int_lit") {
-        // msvc's wrapped `ll` literal is written `-N`, its value
+        // msvc's wrapped `ll` literal is written `-N`, its value; an `offsetof` member path's is
+        // Dumper A's `0x` hexadecimal
         let negative = starts_with(x.v, "-")
+        let digits = negative ? slice(x.v, 1) : x.v
+        let hex = starts_with(digits, "0x")
         var u = 0ul
-        for (ch in negative ? slice(x.v, 1) : x.v) {
-            u = u * 10ul + uint64(ch - '0')
+        for (ch in hex ? slice(digits, 2) : digits) {
+            u = hex ? u * 16ul + uint64(ch >= 'a' ? ch - 'a' + 10 : ch - '0') : u * 10ul + uint64(ch - '0')
         }
         v = held_in(r, x.t, negative ? -int64(u) : int64(u))
         return true
