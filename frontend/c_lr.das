@@ -209,7 +209,6 @@ struct CLrBracket {
     at : int
     count : int
     specs : bool
-    either : bool
     attrs : bool
     ext : bool      //!< a block bracket that is a statement expression's body: its `}` restores the declaration state outside it
     scoped : bool   //!< a parameter list whose prototype scope the grammar's `popen` opened
@@ -1280,7 +1279,7 @@ def c_lr_declarator_level(var lx : CLrLexer; t : int) : bool => enter_at(lx, t)
 def c_lr_paren_open(var lx : CLrLexer; t : int) : bool {
     let last = length(lx.nest) - 1
     let leveled = kind_at(lx, t + 1) == int(CTok.ATTRIBUTE)
-    lx.nest |> push(CLrBracket(kind = CLrNest.PAREN_DUE, part = CLrItem.START, at = t, either = true, unnamed = lx.nest[last].unnamed, leveled = leveled))
+    lx.nest |> push(CLrBracket(kind = CLrNest.PAREN_DUE, part = CLrItem.START, at = t, unnamed = lx.nest[last].unnamed, leveled = leveled))
     return !leveled || attributed_level(lx, t)
 }
 
@@ -1291,7 +1290,7 @@ def c_lr_group_mark(var lx : CLrLexer) : bool {
     let last = length(lx.nest) - 1
     // TEMPORARY - removed in stage 5 (the nest: the DECL_PAREN bracket)
     let due = lx.nest[last]
-    lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, at = due.at, either = true, unnamed = due.unnamed)
+    lx.nest[last] = CLrBracket(kind = CLrNest.DECL_PAREN, at = due.at, unnamed = due.unnamed)
     return due.leveled || enter_at(lx, due.at)
 }
 
