@@ -3618,11 +3618,18 @@ def c_lr_idlist_redeclared(var lx : CLrLexer; head, t : int) : bool {
 // false with redefinition error `text` at declarator `d`'s name unless `text` is empty
 def private redefined(var lx : CLrLexer; d : int; text : string) : bool {
     return true if (empty(text))
+    redefinition_failed(lx, d, text)
+    return false
+}
+
+// redefinition error `text` raised at declarator `d`'s name - the missing `;` of a tag's definition before it
+// instead (`c_tag_definition_unended`) - and the constructs before it cut at the held token
+[cold_path]
+def private redefinition_failed(var lx : CLrLexer; d : int; text : string) {
     let at = c_declarator_name_tok(lx.cp.ast, d)
     let unended = c_tag_definition_unended(lx.cp, at)
     c_lr_failure(lx.cp, at, empty(unended) ? "{c_where(lx.cp.unit, at)}: {text}" : unended)
     c_lr_cut_at_held(lx)
-    return false
 }
 
 //! The constructs complete before the error end at the held token, where the RD parser's cursor
