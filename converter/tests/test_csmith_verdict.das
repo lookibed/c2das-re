@@ -101,7 +101,7 @@ def test_csmith_tier(t : T?) {
         var out : string
         let rc = run_and_capture(["bash", "-c", "PATH_TO_LIBCLANG=c2das_no_such_llvm \"$1\" -load_module dasCRuntime -load_module c_runtime suites/csmith/run.das -- --seeds 1", "csmith", get_das_root() + "/bin/daslang"], out, 120.0)
         t |> equal(rc, 2, out)
-        t |> success(out |> contains("the native reference `c2das_no_such_llvm/bin/clang` failed to run `--version`, and VERSIONS.md pins clang "), out)
+        t |> success(out |> contains("the native reference `c2das_no_such_llvm/bin/clang` failed to run `--version`, and VERSIONS.md pins `clang version 22.1.8 ("), out)
     }
     t |> run("the worker count defaults per tier, 3 under interp and 2 under jit and exe; a given --jobs wins") @(t : T?) {
         let parsed = CsmithArgs().jobs
@@ -112,17 +112,29 @@ def test_csmith_tier(t : T?) {
         t |> equal(csmith_jobs(3, "jit"), 3)
         t |> equal(csmith_jobs(1, "interp"), 1)
     }
-    t |> run("the native reference is the pinned clang build: its full version runs, another minor or no clang is refused") @(t : T?) {
-        t |> equal(native_reference_refusal("c", "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a)", "22.1.8"), "")
-        let minor = native_reference_refusal("c", "clang version 22.1.9 (x)", "22.1.8")
-        t |> success(minor |> starts_with("the native reference `c` is `clang version 22.1.9 (x)`, and VERSIONS.md pins clang 22.1.8:"), minor)
-        t |> success(!empty(native_reference_refusal("c", "Ubuntu clang version 22.1.8", "")), "no pin pins nothing")
-        let missing = native_reference("c2das_no_such_clang", "22.1.8")
+    t |> run("the native reference is the pinned clang build: its whole --version line runs; another minor, a vendor build or another build of 22.1.8 is refused") @(t : T?) {
+        let pin = "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a3451d81e72ac174dcb5aa28b59d1)"
+        t |> equal(pinned_clang_line("x: 1\nclang --version: `{pin}` (why)\n"), pin)
+        t |> equal(pinned_clang_line("x: 1\n"), "")
+        t |> equal(native_reference_refusal("c", pin, pin), "")
+        for (other in ["clang version 22.1.9 (x)", "Ubuntu clang version 22.1.8 (++20261201)", "clang version 22.1.8 (fake build, not the archive)"]) {
+            let refusal = native_reference_refusal("c", other, pin)
+            t |> success(refusal |> starts_with("the native reference `c` is `{other}`, and VERSIONS.md pins `{pin}`:"), refusal)
+        }
+        t |> success(!empty(native_reference_refusal("c", pin, "")), "no pin pins nothing")
+        let missing = native_reference("c2das_no_such_clang", pin)
         t |> equal(missing.version, "")
         t |> success(missing.refusal |> starts_with("the native reference `c2das_no_such_clang` failed to run `--version`"), missing.refusal)
-        let pinned = native_reference(default_clang(), pinned_llvm_version())
+        t |> equal(pinned_clang_line(), pin)
+        let pinned = native_reference(default_clang(), pinned_clang_line())
         t |> equal(pinned.refusal, "", pinned.version)
-        t |> equal(clang_short(pinned.version), "clang {pinned_llvm_version()}")
+    }
+    t |> run("a worker (--one) refuses a clang that is not the pin before it builds anything") @(t : T?) {
+        var out : string
+        let rc = run_and_capture(["bash", "-c", "PATH_TO_LIBCLANG=c2das_no_such_llvm \"$1\" -load_module dasCRuntime -load_module c_runtime suites/csmith/run.das -- --one 1", "csmith", get_das_root() + "/bin/daslang"], out, 120.0)
+        t |> equal(rc, 2, out)
+        t |> success(out |> contains("the native reference `c2das_no_such_llvm/bin/clang` failed to run `--version`"), out)
+        t |> equal(stat("suites/csmith/work/1/1.verdict").is_reg && fread("suites/csmith/work/1/1.verdict") |> contains("c2das_no_such_llvm"), false)
     }
     t |> run("a negative --jobs is refused, 0 or more is not; the run exits 2 naming it, before any seed") @(t : T?) {
         t |> equal(jobs_refusal(0), "")
@@ -140,6 +152,17 @@ def test_csmith_tier(t : T?) {
     t |> run("a CC in the environment is named as ignored, an unset or empty one is not") @(t : T?) {
         t |> equal(cc_ignored("", "/x/bin/clang"), "")
         t |> equal(cc_ignored("gcc-14", "/x/bin/clang"), "CC=`gcc-14` is ignored: the csmith reference is the pinned clang `/x/bin/clang` (`native_reference`), whatever CC names")
+    }
+    t |> run("reduce.sh settles its filters first: with no gcc on PATH it says which are skipped and goes on to its usage, with gcc it says nothing of them") @(t : T?) {
+        let strip_gcc = "d=$(mktemp -d); for f in /usr/bin/*; do n=$\{f##*/\}; case $n in *gcc*|cc|c89*|c99*) continue;; esac; ln -s \"$f\" \"$d/$n\"; done; PATH=\"$d\" bash suites/csmith/reduce.sh; rc=$?; rm -rf \"$\{d:?\}\"; exit $rc"
+        var out : string
+        let rc = run_and_capture(["bash", "-c", strip_gcc], out, 120.0)
+        t |> equal(rc, 1, out)
+        t |> success(out |> contains("reduce: no gcc on PATH: gcc's -Wsequence-point warnings and the gcc-vs-clang output agreement"), out)
+        t |> success(out |> contains("usage: suites/csmith/reduce.sh <seed> [reducer]"), out)
+        var with_gcc : string
+        t |> equal(run_and_capture(["bash", "suites/csmith/reduce.sh"], with_gcc, 120.0), 1, with_gcc)
+        t |> success(!(with_gcc |> contains("no gcc on PATH")) && with_gcc |> contains("usage:"), with_gcc)
     }
     t |> run("an unknown tier exits 2 naming the tiers, before any seed") @(t : T?) {
         var out : string

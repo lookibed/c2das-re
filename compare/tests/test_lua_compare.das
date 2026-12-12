@@ -230,6 +230,10 @@ def test_lua_inputs(t : T?) {
                 fwrite(path_join(release, "lua.c"), "int main(void) \{ return 0; \}\n")
                 t |> equal(lua_missing(release, false), "")
                 t |> equal(lua_missing(dir, true), "{dir} has no lua.c")
+                let saved = get_env_variable("PATH_TO_LIBCLANG")
+                set_env_variable("PATH_TO_LIBCLANG", path_join(dir, "no_llvm"))
+                t |> success(lua_missing(release, false) |> starts_with("the native reference `{path_join(dir, "no_llvm")}/bin/clang` failed to run `--version`"))
+                set_env_variable("PATH_TO_LIBCLANG", saved)
             }
         }
         t |> equal(lua_line(JV(1)), "lua:  ; gap: ")

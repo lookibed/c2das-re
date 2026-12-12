@@ -183,7 +183,7 @@ def csmith_source(seed, reuse_dir, work : string) : CsmithProgram {
 [arch(at="ARCHITECTURE.md#csmith-char")]
 def judge_csmith_program(bin, c_path, work : string; limits : Limits) : CaseVerdict {
     mkdir_rec(work)
-    let reference = native_reference(default_clang(), pinned_llvm_version())
+    let reference = native_reference(default_clang(), pinned_clang_line())
     if (!empty(reference.refusal)) {
         return CaseVerdict(status = "native", reason = reference.refusal)
     }
@@ -405,12 +405,19 @@ def write_capture_section(path, name : string; var section : JsonValue?) : strin
     return ""
 }
 
-//! Why a run over `specs` cannot start, "" when it can: the Rust translator is missing, or a
-//! suite's `input_of`.
+//! Why a run over `specs` cannot start, "" when it can: the Rust translator is missing, csmith is
+//! among them and its native reference is refused (the whole run then judges no seed, instead of
+//! every seed ending as an uncounted `native`), or a suite's `input_of`.
 def missing_inputs(specs : array<SuiteSpec>) : string {
     var reason : string
     if (!rust_available(reason)) {
         return reason
+    }
+    if (length([for (spec in specs); spec; where spec.name == CSMITH]) > 0) {
+        let refusal = native_reference(default_clang(), pinned_clang_line()).refusal
+        if (!empty(refusal)) {
+            return refusal
+        }
     }
     for (spec in specs) {
         if (!fexist(input_of(spec))) {

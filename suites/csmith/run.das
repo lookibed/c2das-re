@@ -423,14 +423,14 @@ def private night_of(args : CsmithArgs; var error : string&) : NightlyRun {
         return NightlyRun()
     }
     let count = args.seeds >= 0 ? args.seeds : NIGHTLY_SEEDS
-    return NightlyRun(date = date, start = start, count = count, tier = args.tier, compiler = native_reference(default_clang(), pinned_llvm_version()).version,
+    return NightlyRun(date = date, start = start, count = count, tier = args.tier, compiler = native_reference(default_clang(), pinned_clang_line()).version,
         csmith_commit = git_head(CSMITH_DIR), csmith_options = join(CSMITH_OPTIONS, " "), repo_commit = git_head("."), das_commit = git_head(get_das_root()),
         replay = "scripts/run_suite.sh csmith --nightly --start {start} --seeds {count} --tier {args.tier}")
 }
 
 // why the native reference cannot run (`native_reference`: the clang's full version against the
 // `libclang:` pin), "" when it can
-def private reference_refusal : string => native_reference(default_clang(), pinned_llvm_version()).refusal
+def private reference_refusal : string => native_reference(default_clang(), pinned_clang_line()).refusal
 
 [export]
 def main : int {
@@ -450,6 +450,12 @@ def main : int {
         to_log(LOG_ERROR, "{night_error}\n")
         return 2
     }
+    // a worker checks the reference too: reduce.sh starts one directly
+    let mismatch = reference_refusal()
+    if (!empty(mismatch)) {
+        to_log(LOG_ERROR, "{mismatch}\n")
+        return 2
+    }
     if (!empty(args.one)) {
         write_verdict("{WORK_DIR}/{args.one}/{args.one}.c", judge_seed(args.one, args.tier))
         return 0
@@ -457,11 +463,6 @@ def main : int {
     let cc_line = cc_ignored(get_env_variable("CC"), default_clang())
     if (!empty(cc_line)) {
         to_log(LOG_WARNING, "{cc_line}\n")
-    }
-    let mismatch = reference_refusal()
-    if (!empty(mismatch)) {
-        to_log(LOG_ERROR, "{mismatch}\n")
-        return 2
     }
     if (!empty(args.check)) {
         write_verdict(args.check, judge(args.check, args.tier, ref_time_ticks()))

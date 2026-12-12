@@ -60,9 +60,10 @@ output (`<suite>/work/`) are gitignored; only the runner and its two state files
 - `native_reference.das` - the native reference compiler every native build that judges a
   converted program runs (csmith's differential, the head-to-head's csmith judge and Lua gap,
   the ports README's native line): `native_reference` (the clang `default_clang` names, its
-  `--version` first line and the refusal unless that line names `VERSIONS.md`'s full `libclang:`
-  version), `native_reference_refusal`, `is_pinned_clang` and `clang_short`. Callers hand in the
-  path and the pin, so it needs no module folder.
+  `--version` first line and the refusal unless that line is `VERSIONS.md`'s whole
+  `clang --version:` line), `pinned_clang_line`, `native_reference_refusal`, and `is_pinned_clang`
+  with `clang_short` (the version alone, how the ports renderer marks a recorded compiler).
+  Callers hand in the path, so it needs no module folder.
 - `fetch_common.sh` - sourced by the three fetch scripts: `pin_of` (a pin out of
   `VERSIONS.md`), `at_pin` (a checkout at its pin with its build present) and
   `checkout_if_stale` (a fresh clone at the pin unless `at_pin` holds).
@@ -174,10 +175,10 @@ which both sides then build. The splice opens with `#define UNSAFE_FLOAT`, which
 The reference is the pinned clang, `default_clang` (`converter/dumper_a.das`: the libclang
 archive's `bin/clang` under `PATH_TO_LIBCLANG`, the compiler every other native reference of the
 tree runs), at `-O0 -fwrapv -w -funsigned-char`: the dialect's wrapping overflow and unsigned
-`char` (`converter/ARCHITECTURE_DUMPER.md`). Before it starts, the run refuses with exit 2 a
-clang whose `--version` does not run or whose first line names another version than the full
-`libclang:` version of `VERSIONS.md` (`native_reference`, below; a `clang` found on PATH with
-`PATH_TO_LIBCLANG` unset passes only when it is that build). A dump needs the major version
+`char` (`converter/ARCHITECTURE_DUMPER.md`). Before it starts, the run, and each `--one` worker,
+refuses with exit 2 a clang whose `--version` does not run or whose first line is not the whole
+`clang --version:` line of `VERSIONS.md`, the llvm-project commit included (`native_reference`,
+below; a `clang` found on PATH with `PATH_TO_LIBCLANG` unset passes only when it is that build). A dump needs the major version
 alone (`pinned_clang_refusal`); a reference whose output judges a converted program needs the
 pinned build itself. A night's result file names the reference by that `--version` line. `CC` is not read: a run
 with `CC` set says once that it is ignored (`cc_ignored`), so an old replay line naming
@@ -240,12 +241,16 @@ index, an unsequenced modification), its `-fsanitize=address,undefined` build ru
 10 seconds, and `run.das --check` gives the seed's verdict. When a `gcc` is on PATH (any version:
 it is a filter, not the reference), its `-O1 -Wall -Wextra` names none of those warnings either
 and its build at the reference's flags prints what the pinned clang's does; with no gcc,
-`reduce.sh` says so once and skips both, and its last line names the filters that ran. Without
-gcc the UB filter is weaker: gcc's `-Wsequence-point` reports an unsequenced modification where
-the pinned clang's `-Wunsequenced` (in `-Wall`) and `-Weverything` stay silent: on ratchet seeds
-73782890 and 798831476 gcc warns about a write repeated inside a call argument of the expression
-that writes it, which clang does not report and its `-fsanitize=address,undefined` build runs
-clean, with the same checksum as gcc's build. The gcc comparison rejects a candidate whose output
+`reduce.sh` says so once, before anything runs, and skips both; its last line names the filters
+that ran. Without gcc the reducer loses gcc's `-Wsequence-point` warnings, which the pinned
+clang's `-Wunsequenced` (in `-Wall`) and `-Weverything` do not give: gcc warns on ratchet seeds
+73782890, 798831476 and 814555564, each a write repeated inside a call argument of the expression
+that writes the same object, which C11 defines (6.5.2.2p10 puts a sequence point before the call,
+6.5.16p3 orders the outer store after its right operand's value), and clang's
+`-fsanitize=address,undefined` builds of the three run clean with gcc's checksums.
+hypothesis: gcc's `-Wsequence-point` also reports an unsequenced modification the pinned clang's
+warnings miss; probe: a set of unsequenced-write programs (`y = y++ + 1` and its variants through
+array elements, pointers and nested calls) built by both with the reducer's warning flags. The gcc comparison rejects a candidate whose output
 hangs on the order of evaluation, which gcc `-O0` takes right to left for a call's arguments; an
 unspecified order that no warning names and on which both compilers happen to agree passes
 through, and a reduced program is read with that in mind. The reducer is cvise, which is maintained, builds against the pinned LLVM and reduces C

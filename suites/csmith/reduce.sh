@@ -13,6 +13,15 @@ here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$here/../.." && pwd)"
 cd "$repo_root"
 . scripts/env.sh
+# the filters are settled before anything runs: gcc is an optional second compiler
+if command -v gcc > /dev/null; then
+    gcc_check=1
+    gcc_filters="gcc warnings: yes ($(gcc -dumpfullversion 2>/dev/null || true)), gcc-vs-clang agreement: yes"
+else
+    gcc_check=0
+    gcc_filters="gcc warnings: no, gcc-vs-clang agreement: no"
+    echo "reduce: no gcc on PATH: gcc's -Wsequence-point warnings and the gcc-vs-clang output agreement (an evaluation order the pinned clang happens to fix) are skipped" >&2
+fi
 seed="${1:?usage: suites/csmith/reduce.sh <seed> [reducer]}"
 dir="$repo_root/suites/csmith/work/$seed"
 if [ -n "${2:-}" ]; then
@@ -28,13 +37,6 @@ case "$want" in
 esac
 echo "reduce: seed $seed keeps \`$want\`"
 cp "$dir/$seed.c" "$dir/min.c"
-gcc_check=1
-gcc_filters="gcc warnings: yes ($(gcc -dumpfullversion 2>/dev/null)), gcc-vs-clang agreement: yes"
-if ! command -v gcc > /dev/null; then
-    gcc_check=0
-    gcc_filters="gcc warnings: no, gcc-vs-clang agreement: no"
-    echo "reduce: no gcc on PATH: a UB filter is skipped: gcc's -Wsequence-point (an unsequenced modification, which the pinned clang's warnings miss) and the gcc-vs-clang output agreement (an evaluation order the pinned clang happens to fix)" >&2
-fi
 printf '%s\n' "$want" > "$dir/min.want"
 cat > "$dir/interesting.sh" <<EOF
 #!/usr/bin/env bash

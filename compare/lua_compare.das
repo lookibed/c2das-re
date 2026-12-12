@@ -171,7 +171,7 @@ def program_gap(c_paths, defines : array<string>; obj_dir, translator_dir : stri
     if (!empty(error)) {
         return <- array<string>()
     }
-    let reference = native_reference(default_clang(), pinned_llvm_version())
+    let reference = native_reference(default_clang(), pinned_clang_line())
     if (!empty(reference.refusal)) {
         error = reference.refusal
         return <- array<string>()
@@ -254,11 +254,15 @@ def folder_work(folder : string) : string => path_join(folder, "work")
 
 //! Why the Lua comparison cannot start, "" when it can: the Rust translator is missing, or the
 //! program's folder lacks `lua.c`: the fetched release's sources (`SOURCES`), or the folder
-//! `--lua-from` names when `from_folder`.
+//! `--lua-from` names when `from_folder`, or the native reference the gap is built by is refused.
 def lua_missing(folder : string; from_folder : bool) : string {
     var reason : string
     if (!rust_available(reason)) {
         return reason
+    }
+    let refusal = native_reference(default_clang(), pinned_clang_line()).refusal
+    if (!empty(refusal)) {
+        return refusal
     }
     if (fexist(path_join(folder, "lua.c"))) {
         return ""
