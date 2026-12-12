@@ -50,7 +50,7 @@ valid unit, and a poisoned name in it unreported.
 the allocation tests of `tests/test_c_tokens.das` and `tests/test_c_parse_expr.das` are never
 loosened.**
 
-**A diff that makes `c_tokens.das` or `c_parser.das` reject an input ends it with one error at a
+**A diff that makes `c_tokens.das`, `c_parser.das` or `c_lr.das` reject an input ends it with one error at a
 token's place, `file:line:col: ...`: a construct it does not take as `<construct> is not parsed`,
 a missing token clang words (`ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`) as clang's text at
 clang's place, other malformed input as `expected <what>, got <token>` - never a tree built past the
