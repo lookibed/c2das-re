@@ -143,8 +143,9 @@ statement`, `after top level declarator` at file scope, `at end of declaration` 
 old-style declaration list, `at end of declaration list` after a member, `after '_Static_assert'`,
 `after top-level asm block`; a `for` header's clause is `expected ';' in 'for' statement specifier` at
 the token. The place is the one clang's `ExpectAndConsume` gives a missing token (`c_missing_place`):
-the end of the token before, across a newline too, or the end of the macro expansion that token
-ends. A `,` or `:` there is a mistyped `;` and its own place; a `)` or `]` right before a `;` that ends
+the end of the token before in its file's bytes - past the line splices inside it, on the line of its last byte
+(`pp_spliced_end`, which reads a closed file's splice table the preprocessor keeps per buffer, `closed_splices`) -,
+across a newline too, or the end of the macro expansion that token ends. A `,` or `:` there is a mistyped `;` and its own place; a `)` or `]` right before a `;` that ends
 an expression statement, a declaration or a `_Static_assert` - the constructs clang ends with
 `ExpectAndConsumeSemi` - is `extraneous ')' before ';'` at it (`c_missing_semi`).
 

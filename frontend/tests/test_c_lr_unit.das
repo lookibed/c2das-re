@@ -1694,20 +1694,48 @@ def test_lr_old_style_prefix_rows(t : T?) {
 }
 
 // units read whole with their prefix re-read, both parsers' readings equal and the RD error at clang's place (clang's
-// text in the label): a file-scope asm with no `(` after its keyword
+// text in the label): a file-scope asm with no `(` after its keyword, a missing token after a token a line splice
+// runs through
 let private CLANG_READING_ROWS = fixed_array(
+    ("int x = 1\\\n2 int y;\n", "RF31-L1-a clang 2:2: expected ';' after top level declarator", "2:2: expected ';' after top level declarator"),
+    ("void f(void) \{ int a; a = 1\\\n2 \}\n", "RF31-L1-b clang 2:2: expected ';' after expression", "2:2: expected ';' after expression"),
+    ("int ab\\\nc int y;\n", "RF31-L1-c clang 2:2: expected ';' after top level declarator", "2:2: expected ';' after top level declarator"),
+    ("int ab\\\n\\\nc int y;\n", "RF31-L1-d clang 3:2: expected ';' after top level declarator", "3:2: expected ';' after top level declarator"),
+    ("int x = 1\\\r\n2 int y;\n", "RF31-L1-e clang 2:2: expected ';' after top level declarator", "2:2: expected ';' after top level declarator"),
+    ("int x = 1 \\\n int y;\n", "RF31-L1-g clang 1:10: expected ';' after top level declarator", "1:10: expected ';' after top level declarator"),
     ("asm \"nop\";\n", "RF31-M2-a clang 1:5: expected '(' after 'asm'", "1:5: expected '(' after 'asm'"),
     ("__asm__ \"nop\";\n", "RF31-M2-b clang 1:9: expected '(' after 'asm'", "1:9: expected '(' after 'asm'"),
     ("int x; asm \"nop\";\n", "RF31-M2-c clang 1:12: expected '(' after 'asm'", "1:12: expected '(' after 'asm'"),
     ("asm volatile \"nop\";\n", "RF31-M2-d clang 1:5: meaningless 'volatile' on asm outside function", "1:5: meaningless 'volatile' on asm outside function"))
 
-[test(description = "units with clang's error in the row read whole with their prefix re-read - a file-scope asm with no `(`: both parsers' readings equal and the RD error stands at clang's place")]
+// a header `h.h` the unit includes, read through the preprocessor: a missing token after a token of the header a line
+// splice runs through - its place past the splice, read from the closed header's splice table
+let private CLANG_HEADER_ROWS = fixed_array(
+    ("#include \"h.h\"\nint z;\n", "int x = 1\\\n2 int y;\n", "RF31-L1-h1 clang ./h.h:2:2: expected ';' after top level declarator", "./h.h:2:2: expected ';' after top level declarator"),
+    ("#include \"h.h\"\n", "int ab\\\nc int y;\n", "RF31-L1-h2 clang ./h.h:2:2: expected ';' after top level declarator", "./h.h:2:2: expected ';' after top level declarator"))
+
+[test(description = "units with clang's error in the row read whole with their prefix re-read - a file-scope asm with no `(`, a missing token after a token a line splice runs through, in the unit and in a header it includes: both parsers' readings equal and the RD error stands at clang's place")]
 def test_lr_clang_reading_rows(t : T?) {
     for (row in CLANG_READING_ROWS) {
         let rd = reading_of(row._0, false)
         t |> equal(reading_of(row._0, true), rd, row._1)
         t |> success(starts_with(rd, "error: t.c:{row._2}\n"), "{row._1}: {slice(rd, 0, 200)}")
     }
+    for (row in CLANG_HEADER_ROWS) {
+        let rd = header_unit(row._0, row._1, false)
+        t |> equal(header_unit(row._0, row._1, true), rd, row._2)
+        t |> success(starts_with(rd, "error: {row._3}\n"), "{row._2}: {slice(rd, 0, 200)}")
+    }
+}
+
+// the unit `main.c` holding `text`, with `h.h` holding `header`, read through the preprocessor
+def private header_unit(text, header : string; lr : bool) : string {
+    var mem = new PpMemoryProvider()
+    mem->add("main.c", text)
+    mem->add("h.h", header)
+    var p : CLrParser
+    c_parser_open_source(p.lexer.cp, mem, "main.c", array<string>(), array<string>())
+    return unit_dump(p, lr)
 }
 
 // units the end of input cuts right after a seam token - `(`, `{`, `[`, `,`, `=`, `:`, `?`, a type keyword, a

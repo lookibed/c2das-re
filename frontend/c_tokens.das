@@ -673,12 +673,14 @@ def c_expansion_end(unit : CUnit; call : int) : string {
 }
 
 //! `file:line:col` where clang places a token missing before token `t`: at the end of the token
-//! before it, the end of the expansion that token ends (`c_expansion_end`), or `t`'s own place when
+//! before it - past the line splices inside it -, the end of the expansion that token ends (`c_expansion_end`), or `t`'s own place when
 //! the outermost expansion that made the token before made `t` too
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags"), cold_path]
 def c_missing_place(unit : CUnit; t : int) : string {
     let last = unit.toks[t - 1]
-    return (last.call < 0 ? "{c_file_name(unit, last.file)}:{last.line}:{last.col + last.len}"
+    let spliced = last.call < 0 && last.spelled == PpSpelled.source ? pp_spliced_end(unit.pp, last.buffer, last.at, last.len) : int2(0, 0)
+    return (spliced.x > 0 ? "{c_file_name(unit, last.file)}:{last.line + spliced.x}:{spliced.y}"
+        : last.call < 0 ? "{c_file_name(unit, last.file)}:{last.line}:{last.col + last.len}"
         : unit.toks[t].call == last.call ? c_where(unit, t) : c_expansion_end(unit, last.made_by))
 }
 
