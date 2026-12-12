@@ -323,7 +323,7 @@ def private text_unit(text : string; lr : bool) : string {
 // stands (S29-s), a token after a file-scope function declarator where clang wants the body (S29-f), a `case` or `default`
 // label's missing `:` (S29-l), a missing `)` (S29-p), `]` (S29-b) or builtin's `,` (S29-k), a missing expression (S29-e, S29-x), the tokens after a tag's body (S29-g, S29-h), an error at the end of
 // input past trailing blanks, comments, empty lines and splices (S29-z), an old-style definition's undeclared
-// parameter, the last first, before its declarator's redefinition (S29-r), a missing `(` (S29-q), `do`'s `while` (S29-v), conditional's `:` (S29-c) or `}` (S29-y) and a storage class or function specifier after a type name's
+// parameter, the last first, before its declarator's redefinition (S29-r), a missing `(` (S29-q), `do`'s `while` (S29-v), conditional's `:` (S29-c) or `}` (S29-y), an enumerator's value ending in a string literal before a bad byte (RF32-e) and a storage class or function specifier after a type name's
 // specifiers (S29-n); the third
 // field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:`, `)`, `]`, builtin's `,` or expression in clang's text
 // at clang's place, other missing tokens in the repo's `expected <what>, got <token>` convention
@@ -765,6 +765,8 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("enum E \{ A __attribute__((unused)) B \};\n", "S29-y18 1:35: missing ',' between enumerators", "error: t.c:1:35: missing ',' between enumerators"),
     ("enum E \{ A 1 \};\n", "S29-y19 1:12: expected '= constant-expression' or end of enumerator definition", "error: t.c:1:12: expected '= constant-expression' or end of enumerator definition"),
     ("int a[2] = \{ [0] = 1 2 \};\n", "S29-y20 1:22: expected '\}'", "error: t.c:1:22: expected '\}'"),
+    ("enum E \{ A = sizeof \"s\" @ \} x;\n", "RF32-e1 1:25: expected '\}' or ','", "error: t.c:1:25: expected '\}' or ','"),
+    ("enum E \{ A = sizeof \"s\" \"t\" @ \} x;\n", "RF32-e2 1:29: expected '\}' or ','", "error: t.c:1:29: expected '\}' or ','"),
     ("void f(int T) \{ typedef int T; \}\n", "S30-b1 1:29: redefinition of 'T' as different kind of symbol", "error: t.c:1:29: redefinition of 'T' as different kind of symbol"),
     ("void f(enum \{ A \} x) \{ typedef int A; \}\n", "S30-b2 1:36: redefinition of 'A' as different kind of symbol", "error: t.c:1:36: redefinition of 'A' as different kind of symbol"),
     ("void f(a) int a; \{ typedef int a; \}\n", "S30-b3 1:32: redefinition of 'a' as different kind of symbol", "error: t.c:1:32: redefinition of 'a' as different kind of symbol"),
