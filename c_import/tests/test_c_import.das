@@ -181,3 +181,26 @@ def test_deep_conversion(t : T?) {
     t |> equal(rc, 0, output)
     t |> success(find(output, fread(c_file + ".expected")) >= 0, output)
 }
+
+// a run of the program `root.das` of `dir` on the interpreter with the module cache on (daslang's
+// default): its output
+def private cached_run(dir : string) : string {
+    var output : string
+    run_tier(path_join(dir, "root.das"), "interp", path_join(dir, "work"), output, TIER_MODULES, 600.0)
+    return output
+}
+
+[test(description = "a header the imported C file includes is a module-cache dependency: after the header changes, the cached importing module is converted again and the program sees the new value", timeout = 1200)]
+def test_header_dependency(t : T?) {
+    let dir = "out/c_import_cache"
+    mkdir_rec(dir)
+    fwrite(path_join(dir, "hdr.c"), "#include \"hdr.h\"\nint value(void) \{ return VALUE; \}\n")
+    fwrite(path_join(dir, "hdr.h"), "#define VALUE 1\n")
+    fwrite(path_join(dir, "hdr_mod.das"), "options gen2\n\nmodule hdr_mod public\n\nrequire ../../c_import/c_import.das\n\n%c_import~ hdr.c %%\n")
+    fwrite(path_join(dir, "root.das"), "options gen2\n\nrequire hdr_mod\n\n[export]\ndef main \{\n    print(\"value=\{value()\}\\n\")\n\}\n")
+    let first = cached_run(dir)
+    t |> success(find(first, "value=1") >= 0, first)
+    fwrite(path_join(dir, "hdr.h"), "#define VALUE 2\n")
+    let second = cached_run(dir)
+    t |> success(find(second, "value=2") >= 0, second)
+}

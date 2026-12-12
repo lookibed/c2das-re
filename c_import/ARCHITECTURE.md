@@ -17,11 +17,11 @@ compiles and splices the converted das text into that module.
 
 A module writes `%c_import~ <files> [| <defines>] %%` at top level and `require`s `c_import`.
 The reader collects the body up to `%%`; its `suffix` reads the body (section 3), checks each file
-exists, names each as a module-cache dependency (`add_module_cache_dependency`: a changed named C
-file compiles the module again, an unchanged one is served from the cache without the macro
-running; a header the C file includes is no dependency, since `dumper_c_tu` returns no list of the
-files its preprocessor opened, so a cached module keeps the conversion of the header it read
-first), converts the files (section 4), strips the text (section 5) and returns it as the text spliced at the macro's line. Each failure is a `macro_error` at the macro's
+exists, converts the files (section 4), names every file the preprocessor opened for them as a
+module-cache dependency (`add_module_cache_dependency` over `dumper_c_tu_files`'s list: the named C
+files, the headers they include, nested and own ones too, a failed run's as far as it read), so a
+changed file compiles the module again and an unchanged set is served from the cache without the
+macro running, strips the text (section 5) and returns it as the text spliced at the macro's line. Each failure is a `macro_error` at the macro's
 line, its text starting `c_import: `; a failure of Dumper C or the emitter carries the C file's
 `file:line:col` the frontend or the emitter gives.
 
@@ -56,7 +56,7 @@ no file or with a second `|` is refused. A file name holds no blank.
 ## 4. The conversion {#pipeline}
 
 The converter's own steps in the compiler's process, in the single layout, for the `linux`
-target: `dumper_c_tu` per file, with no sidecar (a default `Sidecar`), no include folder and no
+target: `dumper_c_tu_files` per file, with no sidecar (a default `Sidecar`), no include folder and no
 forced include; one file's tree goes to the emitter (`tu_to_das`, the formatter included) as
 `convert` sends it, several files are linked first (`link_tus` with `reserved_das_names`) as
 `convert_program`'s single layout links them. The frontend's recursive descent needs more than

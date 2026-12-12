@@ -80,9 +80,10 @@ def public c_import_body(text : string; var error : string&) : CImportBody {
 }
 
 //! The das text the C files `paths` convert to in the single layout (Dumper C, the link when there
-//! are several, the emitter), as `convert_program` spells it; `error` names the step that failed.
+//! are several, the emitter), as `convert_program` spells it; `opened` gets every file the
+//! preprocessor opened, a failed run's too; `error` names the step that failed.
 [arch(at="ARCHITECTURE.md#pipeline")]
-def public c_import_text(paths, defines : array<string>; var error : string&) : string {
+def public c_import_text(paths, defines : array<string>; var opened : array<string>; var error : string&) : string {
     let target = target_by_name("linux")
     var inputs : DumpInputs
     inputs.defines := defines
@@ -91,7 +92,9 @@ def public c_import_text(paths, defines : array<string>; var error : string&) : 
     for (path in paths) {
         var tu : CirTu
         var dump_error : string
-        dumper_c_tu(path, target, "", inputs, tu, dump_error)
+        var inscope files : array<string>
+        dumper_c_tu_files(path, target, "", inputs, tu, files, dump_error)
+        opened |> push_from(files)
         units |> emplace(tu)
         if (!empty(dump_error)) {
             error = "dumper: {dump_error}"
@@ -188,7 +191,11 @@ class CImportReader : AstReaderMacro {
             add_module_cache_dependency(path)
             paths |> push(path)
         }
-        let text = c_import_text(paths, body.defines, error)
+        var opened : array<string>
+        let text = c_import_text(paths, body.defines, opened, error)
+        for (file in opened) {
+            add_module_cache_dependency(file)
+        }
         if (!empty(error)) {
             macro_error(prog, info, "c_import: {error}")
             return ""
