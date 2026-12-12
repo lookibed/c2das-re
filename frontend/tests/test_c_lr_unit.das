@@ -321,9 +321,9 @@ def private text_unit(text : string; lr : bool) : string {
 // where clang wants the body (S27-x) and an asm label or `=` after an old-style declarator, which clang refuses
 // after the name's checks without reading it (S27-a), a missing `;` after each construct clang names, in each place it
 // stands (S29-s), a token after a file-scope function declarator where clang wants the body (S29-f), a `case` or `default`
-// label's missing `:` (S29-l), a missing `)` (S29-p) and a storage class or function specifier after a type name's
+// label's missing `:` (S29-l), a missing `)` (S29-p) or `]` (S29-b) and a storage class or function specifier after a type name's
 // specifiers (S29-n); the third
-// field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:` or `)` in clang's text
+// field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:`, `)` or `]` in clang's text
 // at clang's place, other missing tokens in the repo's `expected <what>, got <token>` convention
 let private CLANG_UNIT_ROWS = fixed_array(
     ("_Alignas(", "B2n-1 1:10: expected expression", "error: t.c:1:10: expected an expression, got end of input"),
@@ -559,7 +559,12 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int x; int y = (int const static)x;\n", "S29-n11 1:27: type name does not allow storage class to be specified", "error: t.c:1:27: type name does not allow storage class to be specified"),
     ("int f(int); int y = f(1 static);\n", "S29-n12 1:25: expected ')'", "error: t.c:1:25: expected ')'"),
     ("int x; int y = (int * static)x;\n", "S29-n13 1:23: expected ')'", "error: t.c:1:23: expected ')'"),
-    ("int x; int y = (int __thread)x;\n", "S29-n15 1:21: type name does not allow storage class to be specified", "error: t.c:1:21: type name does not allow storage class to be specified"))
+    ("int x; int y = (int __thread)x;\n", "S29-n15 1:21: type name does not allow storage class to be specified", "error: t.c:1:21: type name does not allow storage class to be specified"),
+    ("int a[2;\n", "S29-b01 1:8: expected ']'", "error: t.c:1:8: expected ']'"),
+    ("int a[2 int b;\n", "S29-b03 1:9: expected ']'", "error: t.c:1:9: expected ']'"),
+    ("void f(int *p) \{ p[0; \}\n", "S29-b04 1:21: expected ']'", "error: t.c:1:21: expected ']'"),
+    ("int a[2\n", "S29-b05 1:8: expected ']'", "error: t.c:1:8: expected ']'"),
+    ("void f(int *p) \{ p[0\n  ; \}\n", "S29-b06 2:3: expected ']'", "error: t.c:2:3: expected ']'"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {
@@ -568,7 +573,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)`, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)` or `]`, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)

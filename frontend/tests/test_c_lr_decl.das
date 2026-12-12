@@ -803,7 +803,7 @@ let private PARAMETER_WORD_ROWS = fixed_array(
     ("void f(int (static @));", "1:13: invalid storage class specifier in function declarator", "error: t.c:1:13: expected 'register' as a parameter's storage class, got 'static'"),
     ("void f(static register int x);", "1:15: cannot combine with previous 'static' declaration specifier", "error: t.c:1:15: expected a storage class that combines with those before it, got 'register'"),
     ("void f(static int int x);", "1:19: cannot combine with previous 'int' declaration specifier", "error: t.c:1:19: expected a type specifier that combines with those before it, got 'int'"),
-    ("void f(static int [3);", "1:21: expected ']'", "error: t.c:1:21: expected ']', got ')'"),
+    ("void f(static int [3);", "1:21: expected ']'", "error: t.c:1:21: expected ']'"),
     ("void f(inline int [);", "1:20: expected expression", "error: t.c:1:20: expected an expression, got ')'"),
     ("void f(static int (*)(extern int y));", "1:23: invalid storage class specifier in function declarator", "error: t.c:1:23: expected 'register' as a parameter's storage class, got 'extern'"),
     ("void f(inline static int x);", "1:15: invalid storage class specifier in function declarator", "error: t.c:1:15: expected 'register' as a parameter's storage class, got 'static'"),

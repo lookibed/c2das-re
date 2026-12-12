@@ -242,7 +242,7 @@ def test_malformed(t : T?) {
         ("asm goto goto (\"\" : : : : L);", "t.c:1:10: duplicate asm qualifier 'goto'"),
         ("asm(\"\" : , );", "t.c:1:10: expected a string literal, got ','"),
         ("asm(\"\" : [1] \"r\"(x));", "t.c:1:11: expected an asm operand name, got '1'"),
-        ("asm(\"\" : [o \"r\"(x));", "t.c:1:13: expected ']', got '\"r\"'"),
+        ("asm(\"\" : [o \"r\"(x));", "t.c:1:13: expected ']'"),
         ("asm(\"\" : \"=r\" x);", "t.c:1:15: expected '(', got 'x'"),
         ("asm(\"\" : \"=r\"(x);", "t.c:1:17: expected ')'"),
         ("if (1) l: int x;", "t.c:1:11: expected an expression, got 'int'"),

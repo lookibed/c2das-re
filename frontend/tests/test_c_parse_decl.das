@@ -291,7 +291,7 @@ let private MALFORMED_ROWS = fixed_array(
     ("int x = \{1,", "t.c:1:12: expected an expression, got end of input"),
     ("int (x;", "t.c:1:7: expected ')'"),
     ("int *;", "t.c:1:6: expected a declarator, got ';'"),
-    ("int x[3;", "t.c:1:8: expected ']', got ';'"),
+    ("int x[3;", "t.c:1:8: expected ']'"),
     ("int f(int,);", "t.c:1:11: expected a parameter declaration, got ')'"),
     ("int f(int x", "t.c:1:12: expected ')'"),
     ("int f(a,);", "t.c:1:9: expected a parameter name, got ')'"),
@@ -365,7 +365,7 @@ let private MALFORMED_ROWS = fixed_array(
     ("int a[3;];", "t.c:1:8: unexpected ';' before ']'"),
     ("int a = (1;);", "t.c:1:11: unexpected ';' before ')'"),
     ("int a = (1; 2);", "t.c:1:11: expected ')'"),
-    ("int a[3;", "t.c:1:8: expected ']', got ';'"),
+    ("int a[3;", "t.c:1:8: expected ']'"),
     // clang 22.1.8: a parameter whose specifiers are attributes only and whose declarator is empty
     ("void f(int x, __attribute__((unused)) ,);", "t.c:1:15: expected parameter declarator"),
     ("void f(int x, __attribute__((unused)));", "t.c:1:15: expected parameter declarator"),

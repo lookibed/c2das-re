@@ -498,7 +498,8 @@ def private take(var p : CParser; k : CTok; clang : string = "") {
 
 //! the punctuator `k` refused at the cursor: a `for` header's `;` is clang's `clang` at the token, a `;`
 //! that ends the construct `clang` names (`take_ending`'s words) clang's error for it (`c_semi_missed`),
-//! a label's `:` clang's (`c_missing_label_colon`), a `)` clang's (`c_missing_rparen`); else `fail`
+//! a label's `:` clang's (`c_missing_label_colon`), a `)` clang's (`c_missing_rparen`), a `]` clang's
+//! `expected ']'` at the token; else `fail`
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
 def private take_failed(var p : CParser; k : CTok; clang : string) {
     if (k == CTok.SEMI && clang == FOR_SEMI) {
@@ -515,6 +516,8 @@ def private take_failed(var p : CParser; k : CTok; clang : string) {
         p.pos = p.last
     } elif (k == CTok.RPAREN) {
         stop(p, c_missing_rparen(p, p.pos))
+    } elif (k == CTok.RBRACKET) {
+        stop(p, "expected ']'")
     } else {
         fail(p, "'{c_kind_name(int(k))}'", clang)
     }

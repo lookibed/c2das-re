@@ -3229,7 +3229,7 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
     let got = tk.kind == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.lexer.cp.unit, idx)}'"
     let text = (tk.kind == int(CTok.UNKNOWN) || what == "';'" || !empty(labelled) ? (empty(clang) ? "expected {what}" : clang)
         : semi_before(p.lexer, idx, what) ? "unexpected ';' before {what}" : what == "')'" ? c_missing_rparen(p.lexer.cp, idx)
-        : "expected {what}, got {got}")
+        : what == "']'" ? "expected ']'" : "expected {what}, got {got}")
     return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
 }
 
