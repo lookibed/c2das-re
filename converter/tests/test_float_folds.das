@@ -75,6 +75,18 @@ def test_float_folds(t : T?) {
         tiers_native(t, work_root, "float_folds_fileexc")
         tiers_native(t, work_root, "float_folds_fnscope")
     }
+    t |> run("an operation of direct reads of a const local clang folds is clang's fold, the positive NaN of an invalid one; a volatile const and a non-constant operand compute at run time, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_const_reads")
+    }
+    t |> run("an operand clang does not evaluate holds no side effect: a sizeof or _Alignof operand, the untaken arm of a constant ?:, a decided && or ||; an evaluated call and a discarded operand that does not fold block the fold, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_uneval")
+    }
+    t |> run("an aggregate or a const scalar initialized by a compound literal of constants holds clang's fold; a compound literal assigned, passed, addressed or read by member computes at run time, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_cliteral")
+    }
+    t |> run("a constant aggregate with designators, implicit zero fill, a 1000-item array, string, function and static addresses and a null pointer among its items holds clang's fold; the address of a local leaves it to run time, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_designated")
+    }
     t |> run("const integer locals of conversions and shifts clang folds, a `_Bool` from a floating constant among them in a unit spelling FENV_ROUND, convert and read as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_int")
     }

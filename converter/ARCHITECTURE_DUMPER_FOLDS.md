@@ -66,33 +66,53 @@ math, a `FENV_ROUND` other than to nearest, or an exception mode other than `ign
 (`SpecifiedExceptionMode`: `#pragma clang fp exceptions(strict)`, `float_control(except, on)`),
 code before and after that block and an inner `FE_TONEAREST` block alike (`fn_constrained`).
 Outside a constrained function the build folds every floating operation of constant operands, in
-the default mode: das computes the same value, but for an invalid operation of operands that are
+the default mode; a constant operand is built of literals, `sizeof`, conversions, negations, the
+four operations and direct reads of a `const` scalar local that takes its fold (below: `const
+double z = 0.0; double zz = z / z;` folds), never a `volatile` one, a read through a pointer or a
+non-constant variable. das computes the same value, but for an invalid operation of operands that are
 no NaN (`0.0 / 0.0`, `inf - inf`, `0 * inf`, in a local, an argument, a return value, a compound
 literal, an arm of `?:`), which clang folds to the positive quiet NaN and the hardware computes as
 the negative one, and for an operation of a NaN operand, which clang folds to that operand (the
 left one first, sign and payload kept) and das's own folding may negate (`(0.0 / 0.0) * -1.0`). The
-dump writes such a node as clang's NaN literal (`invalid_operation_fold`); a node with a
-non-constant operand, or a call (`sqrt(-1.0)`), computes at run time on both sides.
+dump writes such a node as clang's NaN literal (`invalid_operation_fold`): a direct read das computes
+alike keeps its spelling and holds the fold for the nodes enclosing it, within its statement
+(`read_fold`); a node with a non-constant operand, or a call (`sqrt(-1.0)`), computes at run time
+on both sides.
 
 In any function two kinds of automatic variable take clang's evaluator's fold of an initializer
-holding no call, assignment, increment, comma or statement expression (`has_side_effect`), in the
-rounding mode of the initializer's block. A `const` non-volatile scalar holds its initializer's
+without a side effect as clang's evaluator meets one (`evaluated_effect`), in the rounding mode of
+the initializer's block: a call it does not fold, an assignment, `++`, `--`, a statement
+expression, or a discarded operand it does not fold (`(g, 1.0 / 3.0)` with `g` a variable, where
+`(0, 1.0 / 3.0)` folds). An operand clang does not evaluate holds none, whatever it spells: a
+`sizeof` or `_Alignof` operand, the arm of `?:` its folded condition does not take, the right
+operand of `&&` or `||` its folded left one decides; `1 ? 1.0 / 3.0 : f()` folds. A `const` non-volatile scalar holds its initializer's
 run-time value in its storage, and each direct read of it (an lvalue-to-rvalue conversion of a
 reference to it: no address, no read through a pointer) is the fold: under `FE_UPWARD`, `const
 double c = 1.0 / 3.0` reads `0x1.5555555555556p-2` and `*&c` `0x1.5555555555555p-2`, in any later
-block, inside another const's initializer too. An array or record whose every item folds is copied
-from a constant, so its memory holds the fold, read directly or through a pointer; a compound
-literal is no such object. So the libclang pass records the fold tree of each such initializer by
-the variable's instance (`register_local_folds`, counting every automatic variable with an
-initializer at its key, as the dump does) where its root, or every item of an aggregate's lists,
-folds. The dump writes a scalar's initializer as spelled and the fold at its direct reads where das
+block, inside another const's initializer too; so does a `const` scalar initialized by a scalar
+compound literal, `(const double){1.0 / 3.0}`, whose root folds. An array or record initialized by
+a list, or by a compound literal's list, whose every item is a constant is copied from a constant,
+so its memory holds the fold, read directly or through a pointer (`struct S s = (struct S){1.0 /
+3.0}` reads `0x1.5555555555556p-2` under `FE_UPWARD`). An item is a constant where clang folds it
+or it is a list or compound literal of constants, a designation of one (`[999] = 2.0 / 3.0`, `.in.y
+= ...`; the subobjects no item names are zero), a string literal, the address of a function or of
+a static-storage variable, or a conversion of a value of no arithmetic type to one of those (an
+array's or a function's decay, a null pointer); the floating items of a record beside a string or
+address member take the fold, the address of a local leaves the whole aggregate to run time
+(`constant_item`). A compound literal that is no variable's whole initializer (assigned later,
+passed, addressed, read by member) and a non-`const` scalar from one compute at run time. So the
+libclang pass records the fold tree of each such initializer by the variable's instance
+(`register_local_folds`, counting every automatic variable with an initializer at its key, as the
+dump does) where its root, or every item of an aggregate's list, folds. The dump writes a scalar's initializer as spelled and the fold at its direct reads where das
 computes the initializer to another value, or, in a unit spelling `FENV_ROUND`, reads no value of a
 floating one (`note_read_fold`, `read_fold`); it joins an aggregate's tree as [a static
 initializer's](#static-folds) (`dump_local_initializer`), and dumps it as spelled where a node needing
 a fold has none. Under `FENV_ACCESS ON` the evaluator folds no inexact operation and does fold an
 invalid one, as the build does: such a variable needs no parse with the pragma blanked, which [the
-refold](#static-folds) does for statics alone. An initializer holding a `long double` node keeps its
-expressions and its reads, as its 80-bit fold is not the dialect's `double` one.
+refold](#static-folds) does for statics alone. An initializer holding a `long double` node, or a
+`sizeof` or `_Alignof` whose operand lays one out (`reads_long_double`), keeps its expressions and
+its reads, as its 80-bit fold is not the dialect's `double` one; any other trait folds (`1.0 / 3.0 +
+0 * sizeof(f())`).
 
 ### An integer static initializer is clang's fold where das computes another value {#integer-folds}
 
