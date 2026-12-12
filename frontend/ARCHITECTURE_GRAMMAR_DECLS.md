@@ -121,8 +121,11 @@ action (`c_lr_init_declarator`) binds it as a typedef name under `typedef` - the
 declaration's specifier list, pushes on `CLrLexer.decl_specs` from the list's storage set and the
 declaration's reduce pops - else as an ordinary identifier, and a parameter's action binds its name
 in the prototype scope. Each runs before the
-next identifier is scanned: the token held when they reduce is a `,`, `;`, `=`, `)` or `{`, never an
-identifier, so no held token needs the `reclassify` hook. The function declarator's action keeps
+next identifier is scanned: the token held when they reduce is a `,`, `;`, `=`, `)` or `{` - or, at an
+old-style definition's `decl_head`, the declaration list's first token, which may be a typedef name or a
+specifier keyword. That binding is the function's own name, made only when the scope binds the name as no
+other kind (`c_old_style_bind`; the redefinition is raised after the list, `c_old_style_redefinition`), so a
+typedef name held there keeps its class and no held token needs the `reclassify` hook. The function declarator's action keeps
 the prototype scope's bindings in `prototype_bindings` and closes the scope as `parameters` does
 (`c_lr_close_params`, `D_FUNCTION`'s `c` and `d`); its state after `)` is consistent, so the
 default reduction closes the scope before the token after `)` is scanned. The `decl_head` action

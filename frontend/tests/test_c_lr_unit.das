@@ -507,7 +507,12 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("void f(static int x);\n", "S30-r17 1:8: invalid storage class specifier in function declarator", "error: t.c:1:8: expected 'register' as a parameter's storage class, got 'static'"),
     ("void f(int a, static @);\n", "S30-r18 1:15: invalid storage class specifier in function declarator", "error: t.c:1:15: expected 'register' as a parameter's storage class, got 'static'"),
     ("typedef int T; void f(void)\{ typedef int U; \{ typedef long T; \} T x; \}\n", "S30-r19 accepted", ""),
-    ("void f(void)\{ enum \{ A \}; \{ int A; \} enum \{ B = A \}; \}\n", "S30-r20 accepted", ""))
+    ("void f(void)\{ enum \{ A \}; \{ int A; \} enum \{ B = A \}; \}\n", "S30-r20 accepted", ""),
+    ("typedef int T; int T(a) T a; \{ return a; \}\n", "S30-r21 1:20: redefinition of 'T' as different kind of symbol", "error: t.c:1:20: redefinition of 'T' as different kind of symbol"),
+    ("typedef int T; int T(a) int a; \{ return a; \}\n", "S30-r22 1:20: redefinition of 'T' as different kind of symbol", "error: t.c:1:20: redefinition of 'T' as different kind of symbol"),
+    ("enum \{ T \}; int T(a) int a; \{ return a; \}\n", "S30-r23 1:17: redefinition of 'T' as different kind of symbol", "error: t.c:1:17: redefinition of 'T' as different kind of symbol"),
+    ("struct T \{ int x; \}; int T(a) struct T a; \{ return a.x; \}\n", "S30-r24 accepted", ""),
+    ("typedef int T; int T(T) int T; \{ return 0; \}\n", "S30-r25 1:20: redefinition of 'T' as different kind of symbol", "error: t.c:1:20: redefinition of 'T' as different kind of symbol"))
 
 // the unit `text` named `t.c` with no typedef name declared before it
 def private bare_unit(text : string; lr : bool) : string {

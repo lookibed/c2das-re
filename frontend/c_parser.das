@@ -156,16 +156,38 @@ def c_redefinition(var p : CParser; sym : int; binding : CBinding; enumerator : 
     return c_redefines_kind(p, sym, binding) ? c_kind_redefinition(c_symbol_text(p.unit, sym)) : ""
 }
 
-//! clang's redefinition error of the name an old-style definition binds, raised once its declaration list is read,
-//! as clang reads the list first: by the binding the name's `c_declare` replaced, logged right below the mark of the
-//! parameter scope opened after it; "" for none.
+//! An old-style definition's name `sym` bound as an ordinary identifier in the innermost scope before its parameter
+//! scope opens - unless the scope binds it already as another kind, whose binding its declaration list then reads as
+//! clang reads it, the redefinition raised after the list (`c_old_style_redefinition`).
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions"), cold_path]
-def c_old_style_redefinition(var p : CParser) : string {
-    let mark = p.scopes.marks[length(p.scopes.marks) - 1]
-    return "" if (mark == 0)
-    let was = p.scopes.undo[mark - 1]
-    let here = was.was != CBinding.NONE && was.level == length(p.scopes.marks) - 1
-    return here && (was.enumerator || was.was != CBinding.ORDINARY) ? c_kind_redefinition(c_symbol_text(p.unit, was.sym)) : ""
+def c_old_style_bind(var p : CParser; sym : int) {
+    if (!c_redefines_kind(p, sym, CBinding.ORDINARY)) {
+        c_declare(p, sym, CBinding.ORDINARY)
+    }
+}
+
+//! clang's redefinition error of an old-style definition's name `sym`, raised once its declaration list is read
+//! (clang reads the list first): the name's binding in the scope around the parameter scope - its value before the
+//! list rebound it in the parameter scope, from that scope's undo log - another kind than an ordinary identifier's,
+//! or an enumerator's; "" for none.
+[arch(at="ARCHITECTURE_PARSER.md#c-definitions"), cold_path]
+def c_old_style_redefinition(var p : CParser; sym : int) : string {
+    return "" if (sym < 0 || sym >= length(p.scopes.binding))
+    let outer = length(p.scopes.marks) - 1
+    var binding = p.scopes.binding[sym]
+    var level = p.scopes.level[sym]
+    var enumerator = p.scopes.enumerator[sym]
+    for (at in range(p.scopes.marks[outer], length(p.scopes.undo))) {
+        let entry = p.scopes.undo[at]
+        if (entry.sym == sym) {
+            binding = entry.was
+            level = entry.level
+            enumerator = entry.enumerator
+            break
+        }
+    }
+    let here = binding != CBinding.NONE && level == outer
+    return here && (enumerator || binding != CBinding.ORDINARY) ? c_kind_redefinition(c_symbol_text(p.unit, sym)) : ""
 }
 
 //! the innermost scope binds symbol `sym` already, as an enumerator or as another kind than `binding`
@@ -2366,16 +2388,20 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
         return -1
     }
     let old_style = p.ast.nodes[f].op == 2
-    if (!old_style && !redeclared(p, p.ast.nodes[id].a, CBinding.ORDINARY)) {
+    let fname = c_declarator_name(p.ast, p.ast.nodes[id].a)
+    if (old_style) {
+        c_old_style_bind(p, fname)
+    } elif (!redeclared(p, p.ast.nodes[id].a, CBinding.ORDINARY)) {
         p.pos = p.last
         return -1
+    } else {
+        c_declare(p, fname, CBinding.ORDINARY)
     }
     var param = old_style ? -1 : p.ast.nodes[f].b
     while (param >= 0) {
         array_context(p, p.ast.nodes[param].b, true, false, true)
         param = p.ast.nodes[param].next
     }
-    c_declare(p, c_declarator_name(p.ast, p.ast.nodes[id].a), CBinding.ORDINARY)
     c_scope_open(p)
     var old = CList()
     if (old_style) {
@@ -2398,7 +2424,7 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
             stop(p, FN_BODY)
         }
         if (!p.failed) {
-            let clash = c_old_style_redefinition(p)
+            let clash = c_old_style_redefinition(p, fname)
             redefined(p, p.ast.nodes[id].a, clash)
         }
         if (p.failed) {

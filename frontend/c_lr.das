@@ -3520,10 +3520,11 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
         c_lr_fail(lx.cp, lx.tok.index, "expected ';', got '\{'")
         return -1
     }
-    if (!(ids >= 0 && (body || old_style)) && !c_lr_redeclared(lx, d, c_lr_binding(lx))) {
+    if (ids >= 0 && (body || old_style)) {
+        c_old_style_bind(lx.cp, c_declarator_name(lx.cp.ast, d))
+    } elif (!c_lr_redeclared(lx, d, c_lr_binding(lx))) {
         return -1
     }
-    c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
     let n = c_lr_node(lx.cp, CNode.INIT_DECL, c_lr_start(lx.cp, d), 0, d, -1, asm_name)
     lx.cp.ast.nodes[n].d = attrs
     if (body) {
@@ -3535,6 +3536,8 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
     return n
 }
 
+    } else {
+        c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
 //! False with clang's redefinition error at its name when declarator `d`'s name, declared as
 //! `binding`, is bound as another kind in the innermost scope, as the RD parser's `redeclared` refuses it.
 def c_lr_redeclared(var lx : CLrLexer; d : int; binding : CBinding) : bool =>
@@ -3926,7 +3929,7 @@ def private old_style_bad_due(lx : CLrLexer) : bool {
 // (`c_old_style_redefinition`), the constructs before it cut at the `{`, as the RD parser's `definition` raises it
 [cold_path]
 def private old_style_redeclared(var lx : CLrLexer; f : int) : bool {
-    let text = c_old_style_redefinition(lx.cp)
+    let text = c_old_style_redefinition(lx.cp, c_declarator_name(lx.cp.ast, f))
     return true if (empty(text))
     lx.cp.body_at = lx.cp.last
     c_lr_fail(lx.cp, c_declarator_name_tok(lx.cp.ast, f), text)
