@@ -3215,10 +3215,6 @@ def c_lr_on_error(p : CLrParser; r : BisonRefusal; expected : block<() : array<i
         return BisonAnswer(text = redefinition, line = at.line, col = at.col, file = c_file_name(p.lexer.cp.unit, at.file))
     }
     let enum_body = top_nest(p.lexer) == CLrNest.ENUM_BODY
-    if (enum_body && tk.kind == int(CTok.UNKNOWN) && !key_exists(names, "IDENTIFIER") && !key_exists(names, "INT_CONSTANT")) {
-        let text = key_exists(names, "ASSIGN") ? "expected '= constant-expression' or end of enumerator definition" : "expected '\}' or ','"
-        return BisonAnswer(text = text, line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
-    }
     if (tk.kind == int(CTok.IDENTIFIER) && in_type_name_group(r)) {
         return BisonAnswer(text = "type-id cannot have a name", line = tk.line, col = tk.col, file = c_file_name(p.lexer.cp.unit, tk.file))
     } elif (tk.kind == int(CTok.IDENTIFIER) && has_value(kernel_at(r.read_states, 0), "idlist ::= idlist COMMA . IDENTIFIER")) {
