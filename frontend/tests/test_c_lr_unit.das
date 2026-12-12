@@ -1701,7 +1701,8 @@ def test_lr_old_style_prefix_rows(t : T?) {
 // an expression followed by a token its place does not take - in each place a string literal stands, the end of input
 // and a splice inside the literal included -, a redefinition another declaration follows, after which both parsers'
 // cursors stand at the end, and a token refused after a parameter declarator whose suffix holds a type name, which
-// leaves the parameter's own specifiers deciding its implicit int
+// leaves the parameter's own specifiers deciding its implicit int, and a `(` or `[` a declaration's initializer leaves
+// to a missing `;`
 let private CLANG_READING_ROWS = fixed_array(
     ("int x = \\\n", "RF31-L2-a clang 1:10: expected expression", "1:10: expected expression"),
     ("int x = 1 + \\\n", "RF31-L2-b clang 1:14: expected expression", "1:14: expected expression"),
@@ -1775,7 +1776,16 @@ let private CLANG_READING_ROWS = fixed_array(
     ("struct S \{ int (*f)(int (*a)[sizeof(int)] @); \};\n", "RF32-p18 clang 1:43: expected ')'", "1:43: expected ')'"),
     ("int f(int a[sizeof(int)]\n", "RF32-p19 clang 1:25: expected ')'", "1:25: expected ')'"),
     ("int f(const a[sizeof(int)] @);\n", "RF32-p20 clang 1:13: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "1:13: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
-    ("int f(int a[sizeof(int)], const b[sizeof(int)] @);\n", "RF32-p21 clang 1:33: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "1:33: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"))
+    ("int f(int a[sizeof(int)], const b[sizeof(int)] @);\n", "RF32-p21 clang 1:33: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "1:33: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
+    ("int x = \{1\} [2];\n", "RF32-v01 clang 1:12: expected ';' after top level declarator", "1:12: expected ';' after top level declarator"),
+    ("int x = \{1\} (2);\n", "RF32-v02 clang 1:12: expected ';' after top level declarator", "1:12: expected ';' after top level declarator"),
+    ("int x = \{1\}\n[2];\n", "RF32-v03 clang 1:12: expected ';' after top level declarator", "1:12: expected ';' after top level declarator"),
+    ("struct S \{ int a; \} s = \{1\} [2];\n", "RF32-v04 clang 1:28: expected ';' after top level declarator", "1:28: expected ';' after top level declarator"),
+    ("int x = sizeof(int)\n[1];\n", "RF32-v05 clang 1:20: expected ';' after top level declarator", "1:20: expected ';' after top level declarator"),
+    ("int x = sizeof(int)\n(1);\n", "RF32-v06 clang 1:20: expected ';' after top level declarator", "1:20: expected ';' after top level declarator"),
+    ("int x = 1, y = \{2\} [3];\n", "RF32-v07 clang 1:19: expected ';' after top level declarator", "1:19: expected ';' after top level declarator"),
+    ("int x[2] = \{1\} [1];\n", "RF32-v08 clang 1:15: expected ';' after top level declarator", "1:15: expected ';' after top level declarator"),
+    ("int x = _Alignof(int)\n[1];\n", "RF32-v09 clang 1:22: expected ';' after top level declarator", "1:22: expected ';' after top level declarator"))
 
 // a header `h.h` the unit includes, read through the preprocessor: a missing token after a token of the header a line
 // splice runs through - its place past the splice, read from the closed header's splice table
@@ -1783,7 +1793,7 @@ let private CLANG_HEADER_ROWS = fixed_array(
     ("#include \"h.h\"\nint z;\n", "int x = 1\\\n2 int y;\n", "RF31-L1-h1 clang ./h.h:2:2: expected ';' after top level declarator", "./h.h:2:2: expected ';' after top level declarator"),
     ("#include \"h.h\"\n", "int ab\\\nc int y;\n", "RF31-L1-h2 clang ./h.h:2:2: expected ';' after top level declarator", "./h.h:2:2: expected ';' after top level declarator"))
 
-[test(description = "units with clang's error in the row read whole with their prefix re-read - a file-scope asm with no `(`, a missing token after a token a line splice runs through, in the unit and in a header it includes, the end of input after a file's last line splice or `\r\n`, a run of string literals in an expression before a token its place does not take, a redefinition another declaration follows, a token refused after a parameter declarator whose suffix holds a type name: both parsers' readings equal and the RD error stands at clang's place")]
+[test(description = "units with clang's error in the row read whole with their prefix re-read - a file-scope asm with no `(`, a missing token after a token a line splice runs through, in the unit and in a header it includes, the end of input after a file's last line splice or `\r\n`, a run of string literals in an expression before a token its place does not take, a redefinition another declaration follows, a token refused after a parameter declarator whose suffix holds a type name, a `(` or `[` after a declaration's initializer: both parsers' readings equal and the RD error stands at clang's place")]
 def test_lr_clang_reading_rows(t : T?) {
     for (row in CLANG_READING_ROWS) {
         let rd = reading_of(row._0, false)

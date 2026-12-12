@@ -644,7 +644,7 @@ def private compare(t : T?; texts : array<string>; tag : string; msvc : bool = f
     to_log(LOG_INFO, "S3-COUNT {tag} {accepted + refused}/{length(texts)} accepted={accepted} refused={refused}\n")
 }
 
-[test(description = "every declaration input of test_c_parse_decl.das: the LR declaration entry's trees, cursors, typedef-name table and error equal the RD parser's")]
+[test(description = "every declaration input of test_c_parse_decl.das, and declarations whose `;` is missing before a `}`, `(` or `[`: the LR declaration entry's trees, cursors, typedef-name table and error equal the RD parser's")]
 def test_lr_decl_equals_rd(t : T?) {
     var inscope texts <- [for (text in ROWS); text]
     compare(t, texts, "rows")
@@ -652,6 +652,8 @@ def test_lr_decl_equals_rd(t : T?) {
     compare(t, msvc, "msvc", true)
     var inscope type_args <- [for (text in TYPE_ARG_ROWS); text]
     compare(t, type_args, "type-arg")
+    var inscope semi_words <- [for (text in SEMI_WORD_ROWS); text]
+    compare(t, semi_words, "semi-words")
 }
 
 [test(description = "the nesting-bound inputs test_c_parse_decl.das builds: the LR declaration entry's result equals the RD parser's")]
@@ -880,6 +882,11 @@ def test_lr_decl_scopes(t : T?) {
 
 // a type-argument attribute holding a bad byte or not closed, whose argument the attribute's error
 // path reads as a type name: well formed, malformed, with a typedef name, and with a tag
+// a declaration the declaration entry reads whose `;` is missing before a `}`, `(` or `[` the scan took: the entry's
+// words, `at end of declaration`, in both parsers
+let private SEMI_WORD_ROWS = fixed_array("int x = 1 \};", "int x = sizeof(int) \};", "int x = sizeof(int ()) \};", "int x \};",
+    "int x = \{1\} [2];", "int x = \{1\} (2);", "int x = sizeof(int)\n[1];")
+
 let private TYPE_ARG_ROWS = fixed_array(
     "int x __attribute__((vec_type_hint(int), @));", "int x __attribute__((vec_type_hint(int @)));",
     "int x __attribute__((vec_type_hint(T *), @));", "int x __attribute__((preferred_type(struct S), @));",

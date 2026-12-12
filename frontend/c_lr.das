@@ -274,6 +274,7 @@ struct CLrLexer {
     after_type : bool
     top_comma : bool
     type_entry : bool
+    file_entry : bool   //!< the entry reads an external declaration (`c_lr_unit`), not one of a declaration entry or a block
     in_parens : bool
     // kept by design - semantic state (typedef flag), maintained by grammar actions
     decl_specs : array<int>    //!< per open declaration, innermost last: `DECL_TYPEDEF` when its specifiers hold `typedef`, `DECL_UNTYPED` when no type specifier (the grammar's `dspecs`, `untyped_head`)
@@ -504,7 +505,7 @@ def private after_token(var lx : CLrLexer; t, k, prev : int; top : CLrNest) {
     lx.after_type = false
     if (k == int(CTok.LPAREN)) {
         let nest = paren_kind(lx, t, prev)
-        lx.nest |> push(CLrBracket(kind = nest))
+        lx.nest |> push(CLrBracket(kind = nest, at = t))
         if (nest == CLrNest.PAREN || nest == CLrNest.VA_ARG || (nest == CLrNest.CALL && lx.cp.unit.toks[t + 1].kind != int(CTok.RPAREN))) {
             lx.slot = CLrSlot.ASSIGN
         }
@@ -518,7 +519,7 @@ def private after_token(var lx : CLrLexer; t, k, prev : int; top : CLrNest) {
         lx.operand = k == int(CTok.RPAREN) && top == CLrNest.CAST
     } elif (k == int(CTok.LBRACKET)) {
         let desig = top == CLrNest.OFFSETOF || (top == CLrNest.INIT && part == CLrItem.DESIGNATORS)
-        lx.nest |> push(CLrBracket(kind = desig ? CLrNest.DESIGNATOR : CLrNest.INDEX))
+        lx.nest |> push(CLrBracket(kind = desig ? CLrNest.DESIGNATOR : CLrNest.INDEX, at = t))
         lx.slot = desig ? CLrSlot.CONSTANT : CLrSlot.ASSIGN
     } elif (k == int(CTok.LBRACE)) {
         lx.nest |> push(CLrBracket(kind = CLrNest.INIT, at = t))
@@ -736,12 +737,18 @@ def private label_words(lx : CLrLexer; t : int) : string {
 
 // the words after `expected ';'` of the declaration whose `;` is missing, by its bracket - `FOR_SEMI_TEXT` whole in a
 // `for` header; a `}` the scan took before the refusal popped that bracket, which stood in a block or the entry's
-// statement, else at file scope
+// statement, else at file scope when the entry reads an external declaration; a `(` or `[` refused there pushed its
+// bracket on it, which is passed by
 def private decl_semi_words(lx : CLrLexer) : string {
-    if (empty(lx.nest) || top_nest(lx) != CLrNest.DECL) {
-        return !empty(lx.nest) || lx.statement || lx.cp.body_at >= 0 ? "at end of declaration" : "after top level declarator"
+    var last = length(lx.nest) - 1
+    if (last > 0 && lx.nest[last].at == lx.tok.index && lx.nest[last - 1].kind == CLrNest.DECL) {
+        let k = kind_at(lx, lx.tok.index)
+        last -= k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) ? 1 : 0
     }
-    let top = lx.nest[length(lx.nest) - 1]
+    if (last < 0 || lx.nest[last].kind != CLrNest.DECL) {
+        return last >= 0 || lx.statement || lx.cp.body_at >= 0 || !lx.file_entry ? "at end of declaration" : "after top level declarator"
+    }
+    let top = lx.nest[last]
     return FOR_SEMI_TEXT if (top.for_init)
     return top.assert ? "after '_Static_assert'" : top.member ? "at end of declaration list" : top.file ? "after top level declarator" : "at end of declaration"
 }

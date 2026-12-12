@@ -1588,6 +1588,7 @@ def private lr_entry(var p : CLrParser; lead : int; file_place : bool = false) :
     p.lexer.top_comma = lead == 0 || lead == int(CLrTok.STMT_START)
     p.lexer.statement = lead == int(CLrTok.STMT_START)
     p.lexer.type_entry = lead == int(CLrTok.TYPE_START)
+    p.lexer.file_entry = file_place
     p.lexer.decl_specs |> clear()
     p.lexer.untyped_name = -1
     p.lexer.decl_index = 0
