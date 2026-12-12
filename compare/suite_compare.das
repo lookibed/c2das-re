@@ -413,7 +413,7 @@ def missing_inputs(specs : array<SuiteSpec>) : string {
     if (!rust_available(reason)) {
         return reason
     }
-    if (length([for (spec in specs); spec; where spec.name == CSMITH]) > 0) {
+    if (!empty([for (spec in specs); spec; where spec.name == CSMITH])) {
         let refusal = native_reference(default_clang(), pinned_clang_line()).refusal
         if (!empty(refusal)) {
             return refusal

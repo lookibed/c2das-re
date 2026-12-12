@@ -112,6 +112,10 @@ def test_csmith_tier(t : T?) {
         t |> equal(csmith_jobs(3, "jit"), 3)
         t |> equal(csmith_jobs(1, "interp"), 1)
     }
+}
+
+[test]
+def test_csmith_reference(t : T?) {
     t |> run("the native reference is the pinned clang build: its whole --version line runs; another minor, a vendor build or another build of 22.1.8 is refused") @(t : T?) {
         let pin = "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a3451d81e72ac174dcb5aa28b59d1)"
         t |> equal(pinned_clang_line("x: 1\nclang --version: `{pin}` (why)\n"), pin)
