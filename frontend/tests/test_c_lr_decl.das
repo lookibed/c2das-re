@@ -690,13 +690,17 @@ def test_lr_decl_attribute_depth(t : T?) {
 }
 
 // parameter lists that fail after a parameter's name was read - after its declarator, inside its array
-// size or attribute, in a nested parameter list, in an old-style declaration list: the names the RD parser
+// size or attribute, in a statement expression's block or statement inside an array size, in a nested parameter
+// list, in an old-style declaration list: the names the RD parser
 // has bound by its error are kept in `prototype_bindings` (the side tables), so the LR reading binds them too
 let private FAILED_PARAMETER_ROWS = fixed_array(
     "void f(int a, int b +);", "void f(int a +);", "void f(int a, int b, +);",
     "void f(int (*g)(int x, int y +), int z);", "void f(int (*g)(int x +));", "void f(int a[3 +]);",
     "void f(int a, int b __attribute__((aligned(+))));", "void f(int a, int (b) +);", "void f(int a, int *b +);",
-    "void f(T T, int b +); T x;", "int f(a, b) int a; int b +; \{ return a; \}")
+    "void f(T T, int b +); T x;", "int f(a, b) int a; int b +; \{ return a; \}",
+    "void h(int a[(\{ int q; q + ; \})]);", "void h(int a[(\{ int q; if (q) \{ int r; r + ; \} 0; \})]);",
+    "void h(int (*p)(int b[(\{ int q; q + ; \})]), int c);", "void h(int a[(\{ int q; for (int i = 0; i < q; i +) ; 0; \})]);",
+    "void h(int a[(\{ int q; while (q) q + ; 0; \})], int T);")
 
 // a declarator's name against the attributes after it, `T` a typedef name: the input, clang 22.1.8's first
 // diagnostic with `typedef int T ;` before the input (logs_db/s17, its column less that prefix's 16), and

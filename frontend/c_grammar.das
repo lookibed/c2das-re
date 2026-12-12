@@ -161,8 +161,8 @@ def c_lr_parse(var p : CLrParser) : int {  // nolint:STYLE038 - a grammar is one
     rule("for_step", "expr RPAREN") <| $(e : int; t : CLrToken) => e
     rule("for_step", "END_CUT") <| $(t : CLrToken) => -1
     rule("statement", "compound")
-    rule("compound", "LBRACE RBRACE") <| $(l : CLrToken; r : CLrToken) => c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.COMPOUND, l.index, 0, -1), r)
-    rule("compound", "LBRACE block_items RBRACE") <| $(l : CLrToken; items : int2; r : CLrToken) => c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.COMPOUND, l.index, 0, items.x), r)
+    rule("compound", "LBRACE RBRACE") <| $(l : CLrToken; r : CLrToken) => c_lr_block_closed(p.lexer, c_lr_node(p.lexer.cp, CNode.COMPOUND, l.index, 0, -1), r)
+    rule("compound", "LBRACE block_items RBRACE") <| $(l : CLrToken; items : int2; r : CLrToken) => c_lr_block_closed(p.lexer, c_lr_node(p.lexer.cp, CNode.COMPOUND, l.index, 0, items.x), r)
     rule("block_items", "statement") <| $(n : int) => c_lr_append(p.lexer.cp, int2(-1, -1), n)
     rule("block_items", "block_items statement") <| $(l : int2; n : int) => c_lr_append(p.lexer.cp, l, n)
     rule("statement", "SWITCH LPAREN expr RPAREN statement") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int) => c_lr_node(p.lexer.cp, CNode.SWITCH, k.index, 0, e, s)

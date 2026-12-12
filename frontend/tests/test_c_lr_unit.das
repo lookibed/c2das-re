@@ -895,6 +895,25 @@ def test_lr_semi_closer_rows(t : T?) {
     }
 }
 
+// a parameter list or declarator around a statement expression whose block holds an error: the block's and its
+// statements' scopes close before the list's, which keeps its bindings, on the error's way out and in the prefix re-read
+let private SCOPE_UNWIND_ROWS = fixed_array(
+    "void g(void) \{\n  void h(int a[(\{ int q; q + ; \})]);\n\}",
+    "void g(void) \{ void h(int a[(\{ int q; if (q) \{ int r; r + ; \} 0; \})]); \}",
+    "void g(void) \{ void h(int (*p)(int b[(\{ int q; q + ; \})]), int c); \}",
+    "void g(void) \{ void h(int a[(\{ int q; while (q) q + ; 0; \})], int T); \}",
+    "void g(void) \{ void h(int a[(\{ int q; for (int i = 0; i < q; i +) ; 0; \})]); \}",
+    "void g(void) \{ typedef int X[(\{ int X; 1 + ; \})]; \}",
+    "void g(void) \{ int a = (\{ int T; T + ; \}); \}",
+    "typedef int T; void g(void) \{ void h(int T, int a[(\{ T + ; \})]); \}")
+
+[test(description = "a statement expression's block holding an error inside a parameter list's array size or a declarator's: both parsers close the block's and its statements' scopes before the parameter list's - which keeps its bindings in prototype_bindings - on the error's way out and in the prefix re-read, the readings equal")]
+def test_lr_scope_unwind_rows(t : T?) {
+    for (text in SCOPE_UNWIND_ROWS) {
+        t |> equal(reading_of(text, true), reading_of(text, false), text)
+    }
+}
+
 // units the end of input cuts right after a seam token - `(`, `{`, `[`, `,`, `=`, `:`, `?`, a type keyword, a
 // typedef name, a label, `case`, `default`, an attribute, `typeof(`, `_Alignas(`, `;` - in a for statement
 // with a statement expression, a record and an enum, an old-style definition, an asm goto, pointer attributes

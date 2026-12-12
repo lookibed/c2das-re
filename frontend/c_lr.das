@@ -3218,6 +3218,51 @@ def c_lr_failure(var cp : CParser; t : int; text : string) {
     cp.cut = int2(empty(cp.items) ? cp.decl_start : cp.items[length(cp.items) - 1], t)
 }
 
+//! Compound statement `n` ended at its closer `r` (`c_lr_closed`); when `r` is a prefix's end, the block it stands
+//! for closed first unless it is a function body - its open statements and brackets popped with their scopes, then
+//! its own scope - so a parameter list or declarator reduced after it keeps and binds in the scopes the RD parser's
+//! `compound` has returned to (`#c-lr-prefix`).
+[arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
+def c_lr_block_closed(var lx : CLrLexer; n : int; r : CLrToken) : int {
+    if (c_lr_at_prefix_end(lx.cp, r)) {
+        prefix_block_closed(lx)
+        lx.cp.ast.nodes[n].last = r.index - 1
+    } else {
+        lx.cp.ast.nodes[n].last = r.index
+    }
+    return n
+}
+
+// the innermost block, not a function body, whose `}` a prefix's end stands for, closed with what is open above it
+[cold_path]
+def private prefix_block_closed(var lx : CLrLexer) {
+    var at = length(lx.nest) - 1
+    while (at >= 0 && lx.nest[at].kind != CLrNest.BLOCK) {
+        at--
+    }
+    return if (at < 0 || lx.nest[at].fn)
+    while (!empty(lx.frames) && lx.frames[length(lx.frames) - 1].level > at) {
+        for (_ in range(frame_scopes(lx.frames[length(lx.frames) - 1]))) {
+            c_scope_close(lx.cp)
+        }
+        lx.frames |> pop()
+    }
+    let b = lx.nest[at]
+    lx.nest |> resize(at)
+    lx.cp.fp = b.fp
+    lx.cp.fp_state = b.fp_state
+    lx.cp.fp_eval_set = b.fp_eval
+    if (lx.cp.body_at >= 0 && !empty(lx.cp.items)) {
+        lx.cp.items |> pop()
+    }
+    if (b.ext) {
+        lx.decl_index = b.outer_index
+        lx.idlist_at = b.outer_idlist
+        lx.decl_floor = b.at
+    }
+    c_scope_close(lx.cp)
+}
+
 //! The blocks and scopes a prefix's end left open closed as the closers its end stood for close
 //! them (`#c-lr-prefix`): a closer the end stands for is never scanned, so the block-close effects
 //! of `block_brace` and the scopes above `marks` run here once the read is complete, innermost
@@ -3284,14 +3329,34 @@ def c_lr_error_token(lx : CLrLexer; err : string) : int {
     return min(lx.tok.index, lx.cp.last)
 }
 
+// the scopes an open selection or iteration statement holds: its own, and its substatement's once begun
+def private frame_scopes(f : CLrFrame) : int => f.secondary && (f.state == CLrFrameState.BODY || f.state == CLrFrameState.ELSE_BODY) ? 2 : 1
+
 //! The prototype scopes a failed declaration left open above `marks` closed innermost first, each
 //! scope's bindings kept in `prototype_bindings` as the RD parser's `parameters` keeps and closes them
-//! on its way out of an error.
+//! on its way out of an error - the statement scopes of a statement expression inside a parameter list
+//! closed before that list's, unkept, as the RD parser's `compound` and `secondary` close them first.
 [arch(at="ARCHITECTURE_GRAMMAR_DECLS.md#c-lr-decls")]
 def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
+    var above = 0
+    var closed = 0
+    var frame = length(lx.frames) - 1
     for (back in range(length(lx.nest))) {
-        let b = lx.nest[length(lx.nest) - 1 - back]
+        let at = length(lx.nest) - 1 - back
+        let b = lx.nest[at]
+        if (b.kind == CLrNest.BLOCK) {
+            above++
+        }
         continue if (b.kind != CLrNest.PARAMS || !b.scoped || length(lx.cp.scopes.marks) <= marks)
+        while (frame >= 0 && lx.frames[frame].level > at) {
+            above += frame_scopes(lx.frames[frame])
+            frame--
+        }
+        for (_ in range(above)) {
+            c_scope_close(lx.cp)
+        }
+        closed += above
+        above = 0
         if (b.name >= 0) {
             c_declare(lx.cp, lx.cp.unit.toks[b.name].sym, CBinding.ORDINARY)
         }
@@ -3302,12 +3367,12 @@ def c_lr_close_scopes(var lx : CLrLexer; marks : int) {
     if (lx.kr_f >= 0 || (lx.kr_at >= 0 && !at_name)) {
         lx.cp.body_at = lx.cp.last
     }
-    var statement_scopes = lx.kr_f >= 0 ? 1 : 0
+    var statement_scopes = (lx.kr_f >= 0 ? 1 : 0) - closed
     for (b in lx.nest) {
         statement_scopes += b.kind != CLrNest.BLOCK ? 0 : 1
     }
     for (f in lx.frames) {
-        statement_scopes += f.secondary && (f.state == CLrFrameState.BODY || f.state == CLrFrameState.ELSE_BODY) ? 2 : 1
+        statement_scopes += frame_scopes(f)
     }
     while (length(lx.cp.scopes.marks) > marks + statement_scopes) {
         keep_scope_bindings(lx.cp)

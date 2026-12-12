@@ -141,7 +141,8 @@ still binds the name of the parameter it was reading and keeps each open prototy
 bindings as it unwinds - observable in `prototype_bindings`; the name actions of `pdirect` and `qdirect`
 (`c_lr_param_named`) hold that name on the parameter list's bracket (`CLrBracket.name`, cleared by the
 parameter's action, `c_lr_param_bound`) and the entry closes the
-open scopes innermost first the same way (`c_lr_close_scopes`).
+open scopes innermost first the same way (`c_lr_close_scopes`) - a statement expression's block and statements inside
+a parameter list before the list's own scope, unkept.
 
 `typeof` and `_Alignas` among the specifiers are their own terminals; the adapter hands the `(` after
 one on as itself, on the keyword before it alone: past the specifiers the declarator path hands the same `(` on. The unit productions `tof_kw ::= TYPEOF`, `record_kw ::= STRUCT | UNION` and
