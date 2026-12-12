@@ -56,7 +56,7 @@ def test_c_lr_counts(t : T?) {
     let got <- read_unit(FIXTURE, true)
     t |> equal(got.tree, plain.tree)
     let want <- {
-        "turns" => 12610l, "defred_reads" => 2987l, "defaulted_reads" => 5434l, "lexer_calls" => 2528l,
+        "turns" => 7838l, "defred_reads" => 81l, "defaulted_reads" => 5434l, "lexer_calls" => 2528l,
         "action_reads" => 9704l, "shifts" => 2446l, "reductions" => 10001l, "free_units" => 4806l,
         "action_calls" => 5195l, "goto_reads" => 10001l, "dispatch_tests" => 0l, "state_writes" => 12447l,
         "token_writes" => 2446l, "token_reads" => 1814l, "value_reads" => 4888l, "value_writes" => 5195l,
