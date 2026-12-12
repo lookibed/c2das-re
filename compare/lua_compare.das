@@ -9,6 +9,8 @@ require daslib/json_boost
 require ../converter/cir.das
 require ../converter/sidecar.das
 require ../suites/suite_files.das
+require ../suites/native_reference.das
+require ../converter/dumper_a.das
 require rust_translator
 require suite_compare
 
@@ -161,7 +163,7 @@ def private nm_into(args : array<string>; objects : array<string>; var text : st
 }
 
 //! The gap of the program whose C files are `c_paths`, compiled with `defines` into `obj_dir` by
-//! `GAP_CFLAGS`, against the names `translator_dir`'s tables know; none, with `error` set, when it
+//! the native reference (`native_reference`, the pinned clang) at `GAP_CFLAGS`, against the names `translator_dir`'s tables know; none, with `error` set, when it
 //! is not known.
 [arch(at="ARCHITECTURE.md#lua-gap")]
 def program_gap(c_paths, defines : array<string>; obj_dir, translator_dir : string; var error : string&) : array<string> {
@@ -169,16 +171,21 @@ def program_gap(c_paths, defines : array<string>; obj_dir, translator_dir : stri
     if (!empty(error)) {
         return <- array<string>()
     }
+    let reference = native_reference(default_clang(), pinned_llvm_version())
+    if (!empty(reference.refusal)) {
+        error = reference.refusal
+        return <- array<string>()
+    }
     mkdir_rec(obj_dir)
     var objects : array<string>
     objects |> reserve(length(c_paths))
     for (c_path in c_paths) {
         let obj = path_join(obj_dir, "{file_stem(c_path)}.o")
-        var inscope argv <- ["gcc"]
+        var inscope argv <- [reference.path]
         argv |> push_from(GAP_CFLAGS, [for (d in defines); "-D{d}"], [c_path, "-o", obj])
         var out : string
         if (run_and_capture(argv, out, 300.0) != 0) {
-            error = "gcc refused {c_path}: {first_line(out)}"
+            error = "the native reference refused {c_path}: {first_line(out)}"
             return <- array<string>()
         }
         objects |> push(obj)
@@ -194,7 +201,7 @@ def program_gap(c_paths, defines : array<string>; obj_dir, translator_dir : stri
 //! How the gap is derived, the text the capture carries beside it.
 def gap_method : string {
     let tables = join([for (t in KNOWN_NAME_TABLES); "{t._1} ({t._0})"], ", ")
-    return "gcc {join(GAP_CFLAGS, " ")} of the program's units with the sidecar's defines; nm's undefined symbols ({join(UNDEFINED_TYPES, ", ")}) less those any unit defines, glibc's redirected names mapped to the C names; less the names the match arms of the Rust translator's {tables} lower, each libm_function stem also in its f form"
+    return "clang {join(GAP_CFLAGS, " ")} of the program's units with the sidecar's defines; nm's undefined symbols ({join(UNDEFINED_TYPES, ", ")}) less those any unit defines, glibc's redirected names mapped to the C names; less the names the match arms of the Rust translator's {tables} lower, each libm_function stem also in its f form"
 }
 
 //! The `lua` section of the program whose C files are `c_paths` (`program_sources("lua")`): a

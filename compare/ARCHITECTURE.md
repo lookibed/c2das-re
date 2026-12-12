@@ -177,7 +177,7 @@ within its limit, or no module defines `main`; the reason is the translation's `
 compile check exited non-zero; the reason is its first `error[` line), `timeout` (the translator
 past 300 s, the compile check past 120 s, the run past the suite's timeout), `exit` (the run exited non-zero), `output` (the run printed other
 than the oracle), `pass`. A csmith seed whose reference fails is `native`, which judges no translator: csmith
-refuses the seed or runs past 120 s, gcc refuses the program, or the native run exits non-zero or
+refuses the seed or runs past 120 s, the native reference is not the pinned clang or refuses the program, or the native run exits non-zero or
 runs past 2 s. A worker that exits without a verdict is `crash`, and one the driver kills past the
 sum of its children's limits and a 60 s margin is `timeout`; csmith's and the native run's limits
 enter that sum for csmith alone. The compile check is its own step because a `daslang` run that
@@ -194,7 +194,9 @@ re-proves it, so the comparison never reruns this repository's suites.
 
 A seed's program is the one the csmith suite's own run left in `suites/csmith/work/<seed>/<seed>.c`
 when present, else `csmith_program` writes it into the case's folder; the program depends on the
-seed alone (`suites/ARCHITECTURE.md`). The reference is gcc at `-O0 -fwrapv -w`, the suite's flags
+seed alone (`suites/ARCHITECTURE.md`). The reference is the pinned clang (`native_reference` of
+`suites/native_reference.das`, refused unless its `--version` names the full `libclang:` version
+of `VERSIONS.md`) at `-O0 -fwrapv -w`, the suite's flags
 without `-funsigned-char`, with the suite's 2 s native limit. The Rust translator's `char` is
 `int8` whatever clang is told: `char c = 200; printf("%d", c)` translated and run prints `-56`,
 with and without `-funsigned-char` among the clang arguments, while this repository's `linux`
@@ -239,7 +241,7 @@ numbers are. `doom` is `{status: "pending", reason: "P6"}`.
 ### 9.1 The gap {#lua-gap}
 
 The gap lists every C library function Lua calls that the Rust translator lowers in no mode. Each
-unit is compiled by `gcc -c -O0 -fno-builtin -fno-stack-protector` with the sidecar's defines, so
+unit is compiled by the pinned clang (`native_reference`) with `-c -O0 -fno-builtin -fno-stack-protector` and the sidecar's defines, so
 every call stays a call and the compiler adds none; the symbols `nm` lists undefined (`U`) or weak
 undefined (`w`, `v`) over the objects, less every symbol one defines, is what Lua calls outside
 itself, glibc's redirected names (`fopen64`, `freopen64`, `tmpfile64`, `__sysv_signal`,

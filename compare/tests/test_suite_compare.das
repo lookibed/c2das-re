@@ -136,7 +136,7 @@ def test_csmith_program(t : T?) {
             t |> equal(v.reason, "the native run exited 1")
             v = invoke(csmith_of, "broken", LIMITS)
             t |> equal(v.status, "native")
-            t |> success(v.reason |> starts_with("gcc refused it:"), v.reason)
+            t |> success(v.reason |> starts_with("the native reference refused it:"), v.reason)
             v = invoke(csmith_of, "loop", Limits(translate = 60.0, compile = 60.0, run = 30.0, native = 0.3))
             t |> equal(v.status, "native")
             t |> success(v.reason |> starts_with("the native run took longer"), v.reason)

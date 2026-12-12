@@ -92,7 +92,7 @@ def test_gap(t : T?) {
         let known <- {"fopen", "sscanf"}
         t |> equal(join(libc_gap(undefined, defined, known), " "), "ldexp signal weak weak_object")
     }
-    t |> run("two C files compiled and listed; a file gcc refuses, and no Rust sources, are errors") @(t : T?) {
+    t |> run("two C files compiled and listed; a file the native reference refuses, and no Rust sources, are errors") @(t : T?) {
         t |> with_sources("cmp_lua_gap") $(dir) {
             let a = path_join(dir, "a.c")
             let b = path_join(dir, "b.c")
@@ -105,7 +105,7 @@ def test_gap(t : T?) {
             let bad = path_join(dir, "bad.c")
             fwrite(bad, "this is not C\n")
             t |> equal(length(program_gap([bad], array<string>(), path_join(dir, "obj"), translator, error)), 0)
-            t |> success(error |> starts_with("gcc refused {bad}"), error)
+            t |> success(error |> starts_with("the native reference refused {bad}"), error)
             error = ""
             t |> equal(length(program_gap([a], array<string>(), path_join(dir, "obj"), path_join(dir, "absent"), error)), 0)
             t |> success(error |> starts_with("no Rust source at"), error)
@@ -173,7 +173,7 @@ def test_lua_section(t : T?) {
                 t |> equal(lua_line(section), "lua: refused translation failed: unsupported external call: ldexp; gap: ldexp")
                 t |> equal(section?["ours"] ?? "", "see ports")
                 t |> equal(section?["speed"] ?? "", "refused on the Rust side")
-                t |> success((section?["gap_method"] ?? "") |> contains("gcc -c -O0 -fno-builtin -fno-stack-protector"))
+                t |> success((section?["gap_method"] ?? "") |> contains("clang -c -O0 -fno-builtin -fno-stack-protector"))
                 t |> success(fread(path_join(work, "compile_commands.json")) |> contains("-DHELPER_VALUE=3"))
             }
         }
