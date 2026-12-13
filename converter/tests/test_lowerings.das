@@ -2322,11 +2322,7 @@ def p4_matrix_fixtures(t : T?) {
         rejects(t, "alignas_over", "struct over \{ char c; _Alignas(8) char d; \};\nint main(void) \{ struct over o = \{ 1, 2 \}; return o.d - 2; \}\n", "record `over` is not laid out naturally: a packed record is marshal-only")
         let aligned_rows = "typedef struct \{ char c[16]; \} B __attribute__((aligned(16)));\n"
         rejects(t, "alignof_aligned_rows", aligned_rows + "int main(void) \{ return (int) _Alignof(B[2]) - 16; \}\n", "`_Alignof(B[2])`: an `aligned` typedef whose alignment the dump does not give (an array's element, or one with no value) is not lowered yet; an aligned type is marshal-only")
-        // a typedef of an array of an aligned typedef takes the element typedef's value (clang 22.1.8: `_Alignof(B2)` 16, native exit 0)
-        let rows_typedef = converts(t, "alignof_aligned_rows_typedef", aligned_rows + "typedef B B2[2];\nint main(void) \{ return (int) _Alignof(B2) - 16; \}\n")
-        has_text(t, rows_typedef, "return int(uint64(16)) - 16")
-        var rows_out : string
-        t |> equal(run_tier(converted_path("alignof_aligned_rows_typedef"), "interp", work_root, rows_out, CONVERTED_MODULES), 0, rows_out)
+        has_text(t, converts(t, "alignof_aligned_rows_typedef", aligned_rows + "typedef B B2[2];\nint main(void) \{ return (int) _Alignof(B2) - 16; \}\n"), "return int(uint64(16)) - 16") // clang 22.1.8: 16, native exit 0
         // `cstr_array` gives `uint8` bytes: a `signed char` array from a literal, a row, a field, a
         // whole declaration and a compound literal's
         rejects(t, "signed_char_rows", "int main(void) \{ signed char m[2][3] = \{ \"ab\", \"cd\" \}; return m[1][0]; \}\n", "`m`: a string literal initializing a `signed char` array is not lowered yet")

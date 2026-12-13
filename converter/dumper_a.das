@@ -9010,8 +9010,10 @@ def private gnu_aligned_value(var d : Dumper; js : JsonValue?) : int {
     }
     let text = d.source_texts?[file] ?? ""
     var word = offset
-    while (word < length(text) && is_word_byte(character_at(text, word))) {
-        word++
+    peek_data(text) $(bytes) {
+        while (word < length(bytes) && is_word_byte(int(bytes[word]))) {
+            word++
+        }
     }
     let spelling = slice(text, offset, word)
     return -1 if (spelling != "aligned" && spelling != "__aligned__")

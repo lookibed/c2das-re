@@ -881,7 +881,8 @@ def private raised_alignment(var r : CIr; var p : CParser; specs, after, d, base
     }
     return -2 if (failed)
     let natural = c_type_align(r, t)
-    let what = object_alignment_refusal(c_spelling(p.unit, name), max(own, c_typedef_alignment(r, p, specs, base, t, 0).x), natural, automatic)
+    let spelled = c_typedef_alignment(r, p, specs, base, t, 0).x
+    let what = object_alignment_refusal(c_spelling(p.unit, name), max(own, spelled), natural, automatic)
     return -1 if (empty(what))
     let at = !empty(object_alignment_refusal("", own, natural, automatic)) && at_attribute ? own_at : name
     r.aligned_names[at] = what

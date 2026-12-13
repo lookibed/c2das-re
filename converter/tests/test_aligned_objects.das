@@ -25,6 +25,7 @@ def test_aligned_objects(t : T?) {
     t |> equal(native.built, true, native.output)
     t |> equal(length([for (ln in split(native.output, "\n")); ln; where ends_with(ln, ": 0 0 0 0 0 0 0 0")]), 12, native.output)
     var cirs : array<string>
+    cirs |> reserve(2)
     for (dumper in ["a", "c"]) {
         let res <- convert(FIXTURE, path_join(work_root, dumper), "linux", "", "", dumper = dumper)
         t |> equal(res.error, "", dumper)
