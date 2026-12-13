@@ -59,11 +59,13 @@ An enum named before its one file-scope definition (`typedef enum foo E;` first)
 way; any other enum named before its definition is refused. A tag defined again in another scope
 (two blocks' `union D`, or a block's definition shadowing a file-scope one) names a record of its
 own. Names are given over the whole unit before the walk (`c_tag_names`), as Dumper A gives them:
-the definitions of one `struct T` or `union T` in source order, the first keeping `T` and each
+the definitions of one `struct T`, `union T` or `enum T`, by its tag or by the typedef name of one
+with no tag (below), in source order, the records first, the first keeping `T` and each
 later one taking the first `T<n>` from 1 that no record or enum definition's tag, typedef name (the
 own headers' too) or variable or function name of the unit spells (a parameter, an enumerator and
-a tag only declared do not count; `struct S` and `union S` are two spellings); an enum defined
-again is refused, as Dumper A binds its constants by place. A definition is built where a
+a tag only declared do not count; `struct S` and `union S` are two spellings); an enum tag defined
+again is refused, as Dumper A binds its constants by place, while a typedef name naming another
+enum with no tag in another block numbers it. A definition is built where a
 declaration, a member or the walk stands; one in a parameter list or a type name, a member's array
 size among them, is refused, and
 so are a tag defined again in its own scope, a tag of another kind, and a tag declared in a block
@@ -87,7 +89,9 @@ specifiers: the definitions among its members first, each interned and anchored,
 entry and its `record` or `enumdef` declaration at its tag, its keyword when it has none. A
 block's definition is anchored where the block stands, before its function's declaration. An own
 header's record or enum is anchored where the unit first interns it, at the declaration or
-statement being read; one never defined is anchored nowhere.
+statement being read, or, when a member of a record the unit defines first needs it, at that
+record's tag, as Dumper A anchors it at the record whose field needs it; one never defined is
+anchored nowhere.
 
 ## 63. Members {#c-records-members}
 

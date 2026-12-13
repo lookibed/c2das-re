@@ -6,6 +6,8 @@ require daslib/fio
 require ../../suites/csmith/verdict.das
 require ../../suites/suite_runner.das
 require ../../suites/csmith/run.das
+require ../../suites/native_reference.das
+require ../dumper_a.das
 
 //! The csmith driver's reading of a worker that ended: its verdict, `timeout` when killed,
 //! `crash` when it exited on its own without a verdict file.
@@ -22,6 +24,9 @@ def test_csmith_verdict(t : T?) {
         let crash = worker_outcome("7", false, 3, 900.0, none)
         t |> equal(crash.status, "crash")
         t |> equal(crash.reason, "the worker exited 3 without a verdict")
+        let oom = worker_outcome("7", false, 137, 900.0, none)
+        t |> equal(oom.status, "crash")
+        t |> equal(oom.reason, "the worker exited 137 without a verdict: killed (out of memory?)")
         let killed = worker_outcome("7", true, -1, 900.0, none)
         t |> equal(killed.status, "timeout")
         t |> equal(killed.reason, "the worker took longer than 900 s")
@@ -66,7 +71,7 @@ def test_csmith_verdict(t : T?) {
         let killed = audit_row("f", worker_outcome("9", true, -1, 900.0, Verdict()))
         t |> equal(killed.status, "timeout")
         // the driver's own statuses pass through: a native side that failed, a worker with no verdict
-        write_verdict(c_path, Verdict(status = "native", signature = "native", reason = "gcc exited 1"))
+        write_verdict(c_path, Verdict(status = "native", signature = "native", reason = "clang exited 1"))
         t |> equal(audit_row("f", worker_outcome("9", false, 0, 900.0, read_verdict(c_path))).status, "native")
         t |> equal(audit_row("f", worker_outcome("9", false, 3, 900.0, Verdict())).status, "crash")
         if (!empty(dir)) {
@@ -92,19 +97,76 @@ def test_csmith_tier(t : T?) {
             rmdir_rec(dir)
         }
     }
-    t |> run("the reference compiler is CC, gcc when CC is unset or empty") @(t : T?) {
-        let saved = get_env_variable("CC")
-        set_env_variable("CC", "gcc-14")
-        t |> equal(reference_compiler(), "gcc-14")
-        set_env_variable("CC", "")
-        t |> equal(reference_compiler(), "gcc")
-        set_env_variable("CC", saved)
-    }
-    t |> run("the version check runs CC: a CC that is no compiler exits 2 naming it, before any seed") @(t : T?) {
+    t |> run("the version check runs the pinned clang: a PATH_TO_LIBCLANG with no clang exits 2 naming it, before any seed") @(t : T?) {
         var out : string
-        let rc = run_and_capture(["bash", "-c", "CC=c2das_no_such_cc \"$1\" -load_module dasCRuntime -load_module c_runtime suites/csmith/run.das -- --seeds 1", "csmith", get_das_root() + "/bin/daslang"], out, 120.0)
+        let rc = run_and_capture(["bash", "-c", "PATH_TO_LIBCLANG=c2das_no_such_llvm \"$1\" -load_module dasCRuntime -load_module c_runtime suites/csmith/run.das -- --seeds 1", "csmith", get_das_root() + "/bin/daslang"], out, 120.0)
         t |> equal(rc, 2, out)
-        t |> success(out |> contains("c2das_no_such_cc is ``, VERSIONS.md pins gcc `"), out)
+        t |> success(out |> contains("the native reference `c2das_no_such_llvm/bin/clang` failed to run `--version`, and VERSIONS.md pins `clang version 22.1.8 ("), out)
+    }
+    t |> run("the worker count defaults per tier, 3 under interp and 2 under jit and exe; a given --jobs wins") @(t : T?) {
+        let parsed = CsmithArgs().jobs
+        t |> equal(parsed, 0)
+        t |> equal(csmith_jobs(parsed, "interp"), 3)
+        t |> equal(csmith_jobs(parsed, "jit"), 2)
+        t |> equal(csmith_jobs(parsed, "exe"), 2)
+        t |> equal(csmith_jobs(3, "jit"), 3)
+        t |> equal(csmith_jobs(1, "interp"), 1)
+    }
+}
+
+[test]
+def test_csmith_reference(t : T?) {
+    t |> run("the native reference is the pinned clang build: its whole --version line runs; another minor, a vendor build or another build of 22.1.8 is refused") @(t : T?) {
+        let pin = "clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a3451d81e72ac174dcb5aa28b59d1)"
+        t |> equal(pinned_clang_line("x: 1\nclang --version: `{pin}` (why)\n"), pin)
+        t |> equal(pinned_clang_line("x: 1\n"), "")
+        t |> equal(native_reference_refusal("c", pin, pin), "")
+        for (other in ["clang version 22.1.9 (x)", "Ubuntu clang version 22.1.8 (++20261201)", "clang version 22.1.8 (fake build, not the archive)"]) {
+            let refusal = native_reference_refusal("c", other, pin)
+            t |> success(refusal |> starts_with("the native reference `c` is `{other}`, and VERSIONS.md pins `{pin}`:"), refusal)
+        }
+        t |> success(!empty(native_reference_refusal("c", pin, "")), "no pin pins nothing")
+        let missing = native_reference("c2das_no_such_clang", pin)
+        t |> equal(missing.version, "")
+        t |> success(missing.refusal |> starts_with("the native reference `c2das_no_such_clang` failed to run `--version`"), missing.refusal)
+        t |> equal(pinned_clang_line(), pin)
+        let pinned = native_reference(default_clang(), pinned_clang_line())
+        t |> equal(pinned.refusal, "", pinned.version)
+    }
+    t |> run("a worker (--one) refuses a clang that is not the pin before it builds anything") @(t : T?) {
+        var out : string
+        let rc = run_and_capture(["bash", "-c", "PATH_TO_LIBCLANG=c2das_no_such_llvm \"$1\" -load_module dasCRuntime -load_module c_runtime suites/csmith/run.das -- --one 1", "csmith", get_das_root() + "/bin/daslang"], out, 120.0)
+        t |> equal(rc, 2, out)
+        t |> success(out |> contains("the native reference `c2das_no_such_llvm/bin/clang` failed to run `--version`"), out)
+        t |> equal(stat("suites/csmith/work/1/1.verdict").is_reg && fread("suites/csmith/work/1/1.verdict") |> contains("c2das_no_such_llvm"), false)
+    }
+    t |> run("a negative --jobs is refused, 0 or more is not; the run exits 2 naming it, before any seed") @(t : T?) {
+        t |> equal(jobs_refusal(0), "")
+        t |> equal(jobs_refusal(1), "")
+        t |> equal(jobs_refusal(-1), "--jobs -1 runs no worker: give a count of one or more, or 0 for the tier's default")
+        var out : string
+        let rc = run_and_capture(["bash", "-c", "\"$1\" -load_module dasCRuntime -load_module c_runtime suites/csmith/run.das -- --jobs -2", "csmith", get_das_root() + "/bin/daslang"], out, 120.0)
+        t |> equal(rc, 2, out)
+        t |> success(out |> contains("--jobs -2 runs no worker"), out)
+    }
+    t |> run("a converted run's reason carries the 137 note, any other exit code none") @(t : T?) {
+        t |> equal(converted_run_reason("exited 137", 137), "exited 137 (137: killed, out of memory?)")
+        t |> equal(converted_run_reason("exited 1", 1), "exited 1")
+    }
+    t |> run("a CC in the environment is named as ignored, an unset or empty one is not") @(t : T?) {
+        t |> equal(cc_ignored("", "/x/bin/clang"), "")
+        t |> equal(cc_ignored("gcc-14", "/x/bin/clang"), "CC=`gcc-14` is ignored: the csmith reference is the pinned clang `/x/bin/clang` (`native_reference`), whatever CC names")
+    }
+    t |> run("reduce.sh settles its filters first: with no gcc on PATH it says which are skipped and goes on to its usage, with gcc it says nothing of them") @(t : T?) {
+        let strip_gcc = "d=$(mktemp -d); for f in /usr/bin/*; do n=$\{f##*/\}; case $n in *gcc*|cc|c89*|c99*) continue;; esac; ln -s \"$f\" \"$d/$n\"; done; PATH=\"$d\" bash suites/csmith/reduce.sh; rc=$?; rm -rf \"$\{d:?\}\"; exit $rc"
+        var out : string
+        let rc = run_and_capture(["bash", "-c", strip_gcc], out, 120.0)
+        t |> equal(rc, 1, out)
+        t |> success(out |> contains("reduce: no gcc on PATH: gcc's -Wsequence-point warnings and the gcc-vs-clang output agreement"), out)
+        t |> success(out |> contains("usage: suites/csmith/reduce.sh <seed> [reducer]"), out)
+        var with_gcc : string
+        t |> equal(run_and_capture(["bash", "suites/csmith/reduce.sh"], with_gcc, 120.0), 1, with_gcc)
+        t |> success(!(with_gcc |> contains("no gcc on PATH")) && with_gcc |> contains("usage:"), with_gcc)
     }
     t |> run("an unknown tier exits 2 naming the tiers, before any seed") @(t : T?) {
         var out : string

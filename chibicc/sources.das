@@ -17,6 +17,10 @@ let SIDECAR = "chibicc/chibicc.c2das"
 //! The native compiler `fetch.sh` builds from the same sources, the converted one's oracle.
 let NATIVE = "chibicc/fetch/chibicc/chibicc"
 
+//! The stamp `fetch.sh` writes beside `NATIVE` after it builds it: the `--version` first line of
+//! the clang that built it (`ARCHITECTURE.md` section 4).
+let NATIVE_STAMP = "chibicc/fetch/chibicc/chibicc.clang-version"
+
 //! The C files of the program in link order, the unit holding `main` last.
 let UNITS <- ["codegen", "hashmap", "parse", "preprocess", "strarray", "tokenize", "type", "unicode", "host", "main"]
 

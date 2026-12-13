@@ -32,7 +32,7 @@ compile      fast   -compile-only of every .das outside fixtures/
 ast-verify   fast   -dry-run --ast-verify of every changed .das (a verify line or a crash fails)
 md-ascii     fast   no em-dash, arrow or ellipsis added to a rule document (docs/ is exempt: authored elsewhere)
 review-md    fast   the REVIEW.das gates of every folder the diff touches
-pp-oracle    fast   the token oracle's fast set, `compare/pp/run.das -- --pp6 --fast` (the fixtures, the own headers, c-testsuite, fetched by its fetch.sh, and the oracle's fixture lists): no unit differs from clang -E, every clang/gcc disagreement where the preprocessor gives gcc's answer is listed in compare/pp/implementation_defined.txt with its difference
+pp-oracle    fast   the token oracle's fast set, `compare/pp/run.das -- --pp6 --fast` (the fixtures, the own headers, c-testsuite, fetched by its fetch.sh, and the oracle's fixture lists): no unit differs from clang -E but those compare/pp/known_differences.txt lists with their difference and cause, each printed with its cause
 criteria     fast   a report: the readability criteria of metrics/criteria_linux.json, the delta against the base's and the sample's freshness; red only when the capture is missing or unreadable
 pp-oracle-full lane the token oracle's full set, `--pp6 --full` (the fast set, gcc-torture, Lua, PureDOOM, chibicc, the Rust checkout's projects, every list of compare/pp/corpus/), each corpus fetched by its fetch.sh first, every list line naming a unit of the set (--check-lists); budget 1800 s
 parser-ab    lane   the RD parser and the LR grammar over one preprocessing per unit, `compare/parse/ab.das -- --quiet --corpus <c>` for fixtures, types-fixtures, converter-fixtures, c-testsuite, gcc-torture, lua, doom, chibicc, chibicc-tests, projects (the Rust checkout's) and csmith (the ratchet's seeds, generated) under linux, each unit under its lane's flags, and `--dialect msvc` for types-fixtures, c-testsuite and gcc-torture, each fetched first and run 200 units (csmith 50) to a das process: every unit's tree, end cursor, typedef table, side tables, error and prefix alike, every unit not EQUAL listed with its message; budget 3600 s
@@ -67,6 +67,7 @@ gate_env() {
     if { [ $full = 1 ] || [ ${#only[@]} -gt 0 ]; } && wants tests; then
         lua/fetch.sh >/dev/null || { fail env "lua/fetch.sh cannot put Lua at the VERSIONS.md pin, which lua/tests and compare/tests read"; return 1; }
         scripts/fetch_unicode.sh >/dev/null || { fail env "scripts/fetch_unicode.sh cannot put the Unicode data at the VERSIONS.md pin, which compare/tests reads"; return 1; }
+        chibicc/fetch.sh >/dev/null || { fail env "chibicc/fetch.sh cannot put chibicc at the VERSIONS.md pin and build it, which chibicc/tests reads"; return 1; }
     fi
     pass env
 }
@@ -185,12 +186,12 @@ pp_oracle_run() {
         [ $SECONDS -lt $deadline ] || { fail "$name" "the run passed its $budget s budget before corpus $c"; return 1; }
         out=$(timeout $((deadline - SECONDS)) bash -c '. scripts/env.sh; das compare/pp/run.das -- --pp6 --corpus "$1"' _ "$c" 2>&1); crc=$?
         if [ $crc = 0 ]; then
-            echo "$out" | grep -E '\(pp6|drop its line'
+            echo "$out" | grep -E '\(pp6|drop its line|differs \(known\)'
         else
             echo "$out" | tail -60; rc=1
         fi
     done
-    [ $rc = 0 ] && pass "$name" || fail "$name" "a unit differs from clang -E, a clang/gcc disagreement, a known difference or a reference failure is unlisted or listed with another difference, a listed unit is clean, a corpus is missing or empty, or a corpus passed the $budget s budget"
+    [ $rc = 0 ] && pass "$name" || fail "$name" "a unit differs from clang -E, a known difference or a reference failure is unlisted or listed with another difference, a listed unit is clean, a corpus is missing or empty, or a corpus passed the $budget s budget"
 }
 # The tests lane. suite_order is the order the suites' output prints in. A test_groups entry is the
 # suites that run one after another because they write the same paths (the collision map,
@@ -204,37 +205,109 @@ iso_threads=2
 # the per_file_suites run one dastest per test file, one after another, so each file has the suite's
 # whole-run budget to itself; PREFLIGHT_PER_FILE_SUITES replaces the list (a space between suites)
 read -ra per_file_suites <<< "${PREFLIGHT_PER_FILE_SUITES-lua/tests}"
-# a suite's whole-run budget in seconds where dastest's default (1200) is too short on a loaded box:
-# compare/tests converts real projects in test_projects.das (13 minutes alone under load) and shares a
-# work folder, so it cannot run isolated; converter/tests runs past 1200 s on two isolated workers under
-# the full lane; ports/tests runs whole stand-in publishes in test_publish.das (15 minutes alone, past
-# 1200 s under the full lane); PREFLIGHT_SUITE_TIMEOUTS replaces the list, `suite=seconds`
-read -ra suite_timeouts <<< "${PREFLIGHT_SUITE_TIMEOUTS-compare/tests=3600 converter/tests=2400 ports/tests=2400}"
+# a suite's whole-run budget in seconds where dastest's default (1200) is too short on a loaded box.
+# A limit is about twice the suite's wall time under load, the wall read from the
+# `[tests] <suite> <wall> s of <limit> s` line every run of the lane prints. compare/tests converts real
+# projects in test_projects.das (13 minutes alone under load) and shares a work folder, so it cannot run
+# isolated. converter/tests (36 test files, about 1100 tests, on two isolated workers) ran past the old
+# 2400 s limit in two full runs; its only measured walls are 1810 s beside one other job (a whole-folder
+# run at 974f8e35, 2026-12-12) and about 1310 s alone, so 4800 s is twice that old limit, and its margin
+# is read from the `[tests] converter/tests ... s of 4800 s` line of each full run. ports/tests runs whole
+# stand-in publishes in test_publish.das and took 1560 to 1650 s under the full lane, so 3300 s. perf/tests
+# and metrics/tests took about 600 s of dastest's 1200 under the full lane, exactly twice: the next to
+# watch. PREFLIGHT_SUITE_TIMEOUTS replaces the list, `suite=seconds`, each a suite of the lane and a
+# positive count (check_suite_timeouts)
+read -ra suite_timeouts <<< "${PREFLIGHT_SUITE_TIMEOUTS-compare/tests=3600 converter/tests=4800 ports/tests=3300}"
 suite_timeout() {
     local e
     for e in "${suite_timeouts[@]}"; do [ "${e%%=*}" = "$1" ] && { echo "${e#*=}"; return; }; done
 }
+# refuses, before any gate runs, a suite_timeouts entry that is no `suite=seconds` with a positive count
+# (dastest reads 0 or a negative number as no limit at all) or that names no suite of the lane
+# (suite_order, or the suites PREFLIGHT_TEST_GROUPS names)
+check_suite_timeouts() {
+    local e d name value known groups="${PREFLIGHT_TEST_GROUPS:-}"
+    for e in "${suite_timeouts[@]}"; do
+        name="${e%%=*}"; value="${e#*=}"
+        case "$e" in *=*) ;; *) value="" ;; esac
+        case "$value" in
+            ""|*[!0-9]*|0*) fail tests "PREFLIGHT_SUITE_TIMEOUTS entry '$e': the limit is not a positive count of seconds"; return 1 ;;
+        esac
+        known=0
+        for d in "${suite_order[@]}" ${groups//;/ }; do [ "$d" = "$name" ] && known=1; done
+        [ $known = 1 ] || { fail tests "PREFLIGHT_SUITE_TIMEOUTS entry '$e': no suite of the lane is named $name"; return 1; }
+    done
+}
+# dastest's own whole-run --timeout, the limit of a suite suite_timeouts does not list
+dastest_timeout=1200
+suite_limit() { local t; t=$(suite_timeout "$1"); echo "${t:-$dastest_timeout}"; }
+is_per_file() { local s; for s in "${per_file_suites[@]}"; do [ "$s" = "$1" ] && return 0; done; return 1; }
+is_isolated() { local s; for s in "${isolated_suites[@]}"; do [ "$s" = "$1" ] && return 0; done; return 1; }
 # the test files dastest collects under a suite: every .das outside a name starting `_`; a .das_test
 # filter is not read
 suite_test_files() { find "$1" -name '_*' -prune -o -type f -name '*.das' -print | sort; }
-# one suite's dastest run; `serial` (the --jobs 1 lane) runs an isolated suite single-threaded
+# dastest's exit code for a suite that ran past its --timeout
+timeout_rc=124
+# one suite's dastest run; `serial` (the --jobs 1 lane) runs an isolated suite single-threaded. dastest
+# runs at DAS_LOG_LEVEL=info, where a test's skip reason prints: the lane reads those lines. An isolated
+# suite runs without --failures-only: under it dastest prints a worker's log only for a failing file
+# (dastest.das, the isolated result loop, `if (!log::failuresOnly || !isoPassed)`), and a skip passes, so
+# its reason would never reach the lane. A per-file suite prints `[tests] <suite> red file: <file>` for
+# each red file and exits timeout_rc when a file ran past the limit, else 1 when a file is red
 run_suite() {
-    local opts=(--failures-only) s t f files rc=0
-    if [ "${2:-}" != serial ]; then
-        for s in "${isolated_suites[@]}"; do [ "$s" = "$1" ] && opts+=(--isolated-mode --isolated-mode-threads "$iso_threads"); done
+    local opts=() s t f files rc=0 frc
+    if [ "${2:-}" != serial ] && is_isolated "$1"; then
+        opts+=(--isolated-mode --isolated-mode-threads "$iso_threads")
+    else
+        opts+=(--failures-only)
     fi
     t=$(suite_timeout "$1"); [ -n "$t" ] && opts+=(--timeout "$t")
-    for s in "${per_file_suites[@]}"; do
-        [ "$s" = "$1" ] || continue
+    if is_per_file "$1"; then
         # an unlisted or empty file list is a red suite, never a green one that ran nothing
         files=$(suite_test_files "$1") || { echo "preflight: per-file suite $1: listing its test files failed"; return 1; }
         [ -n "$files" ] || { echo "preflight: per-file suite $1 holds no test file"; return 1; }
         while IFS= read -r f; do
-            das "$DASLANG_ROOT/dastest/dastest.das" -- --test "$f" "${opts[@]}" || rc=1
+            DAS_LOG_LEVEL=info das "$DASLANG_ROOT/dastest/dastest.das" -- --test "$f" "${opts[@]}"; frc=$?
+            if [ $frc = $timeout_rc ]; then
+                rc=$timeout_rc
+            elif [ $frc != 0 ]; then
+                echo "[tests] $1 red file: $f"
+                [ $rc = 0 ] && rc=1
+            fi
         done <<< "$files"
         return $rc
-    done
-    das "$DASLANG_ROOT/dastest/dastest.das" -- --test "$1" "${opts[@]}"
+    fi
+    DAS_LOG_LEVEL=info das "$DASLANG_ROOT/dastest/dastest.das" -- --test "$1" "${opts[@]}"
+}
+# run_suite with its wall time and limit printed after its output, `[tests] <suite> <wall> s of <limit> s`,
+# and a timeout line when it ran past the limit
+timed_suite() {
+    local start=$SECONDS rc limit per=""
+    run_suite "$@"; rc=$?
+    limit=$(suite_limit "$1"); is_per_file "$1" && per=" per file"
+    echo "[tests] $1 $((SECONDS - start)) s of $limit s$per"
+    [ $rc = $timeout_rc ] && echo "[tests] $1 timeout: ran past its limit of $limit s$per"
+    return $rc
+}
+# a skip line naming a fetch script (`<x>/fetch.sh`, `scripts/fetch_<x>.sh`): a test whose fetched input
+# is missing skips with the script that makes it, and the lane fails on such a skip, since the env gate
+# fetches every input the lane reads. A skip by design (an opt-in toolchain, no C2DAS_INTERP, no node)
+# names no fetch script and passes
+fetch_skip_lines() { grep -E 'skipped: .*fetch[[:alnum:]_]*\.sh' "$1"; }
+# records suite $1's verdict from its exit code $2 and its output file $3 into the lane's lists: a
+# timeout, and red when it exited otherwise nonzero or a per-file suite's file is red beside a timeout
+judge_suite() {
+    local line per=""
+    is_per_file "$1" && per=" per file"
+    if [ "$2" = $timeout_rc ]; then
+        tests_timeouts+=("$1 ran past its limit of $(suite_limit "$1") s$per")
+        grep -qF "[tests] $1 red file: " "$3" && tests_reds+=("$1")
+    elif [ "$2" != 0 ]; then
+        tests_reds+=("$1")
+    fi
+    while IFS= read -r line; do
+        [ -n "$line" ] && tests_fetch_skips+=("$1:${line#*skipped: }")
+    done < <(fetch_skip_lines "$3")
 }
 suite_file() { echo "$tests_logs/${1//\//_}.$2"; }
 # prints, in suite_order, every suite whose run has ended and that no unfinished suite precedes; with
@@ -246,11 +319,11 @@ print_ended_suites() {
         if [ -d "$d" ]; then
             if [ -f "$(suite_file "$d" rc)" ]; then
                 cat "$(suite_file "$d" log)"
-                [ "$(cat "$(suite_file "$d" rc)")" = 0 ] || tests_rc=1
+                judge_suite "$d" "$(cat "$(suite_file "$d" rc)")" "$(suite_file "$d" log)"
             elif [ "${1:-}" = final ]; then
                 [ -f "$(suite_file "$d" log)" ] && cat "$(suite_file "$d" log)"
                 echo "preflight: suite $d ended without a status"
-                tests_rc=1
+                tests_reds+=("$d")
             else
                 return 0
             fi
@@ -260,8 +333,8 @@ print_ended_suites() {
 }
 remove_tests_logs() { [ -n "${tests_logs:-}" ] && [ -d "$tests_logs" ] && find "$tests_logs" -mindepth 1 -delete && rmdir "$tests_logs"; tests_logs=""; }
 gate_tests() {
-    local groups d g running=0 next=0
-    tests_rc=0; tests_printed=0
+    local groups d g running=0 next=0 rc reasons=() e
+    tests_printed=0; tests_timeouts=(); tests_reds=(); tests_fetch_skips=()
     if [ -n "${PREFLIGHT_TEST_GROUPS:-}" ]; then
         # named groups replace the lane's: `;` between groups, a space between the suites of one, in
         # print order; a named folder that does not exist is a red lane (the default list skips one)
@@ -273,22 +346,25 @@ gate_tests() {
     else
         groups=("${test_groups[@]}"); tests_order=("${suite_order[@]}")
     fi
+    tests_logs=$(mktemp -d) || { fail tests "no scratch folder for the suites' output"; return 1; }
+    trap remove_tests_logs EXIT
     if [ "$jobs" = 1 ]; then
-        # one suite after another in print order, each single-threaded, its output streamed
+        # one suite after another in print order, each single-threaded, its output streamed and kept
         for d in "${tests_order[@]}"; do
             [ -d "$d" ] || continue
-            run_suite "$d" serial || tests_rc=1
+            timed_suite "$d" serial 2>&1 | tee "$(suite_file "$d" log)"; rc=${PIPESTATUS[0]}
+            judge_suite "$d" "$rc" "$(suite_file "$d" log)"
         done
+        remove_tests_logs
+        trap - EXIT
     else
-        tests_logs=$(mktemp -d) || { fail tests "no scratch folder for the suites' output"; return 1; }
-        trap remove_tests_logs EXIT
         trap 'kill $(jobs -p) 2>/dev/null; remove_tests_logs; exit 130' INT TERM
         while [ $next -lt ${#groups[@]} ] || [ $running -gt 0 ]; do
             while [ $running -lt "$jobs" ] && [ $next -lt ${#groups[@]} ]; do
                 (
                     for d in ${groups[$next]}; do
                         [ -d "$d" ] || continue
-                        run_suite "$d" > "$(suite_file "$d" log)" 2>&1
+                        timed_suite "$d" > "$(suite_file "$d" log)" 2>&1
                         echo $? > "$(suite_file "$d" rc.tmp)" && mv "$(suite_file "$d" rc.tmp)" "$(suite_file "$d" rc)"
                     done
                 ) &
@@ -301,10 +377,18 @@ gate_tests() {
         remove_tests_logs
         trap - EXIT INT TERM
     fi
-    [ $tests_rc = 0 ] && pass tests || fail tests "a suite is red"
+    for e in "${tests_timeouts[@]}"; do reasons+=("timeout: $e"); done
+    for e in "${tests_fetch_skips[@]}"; do reasons+=("a test skipped for a missing fetch, ${e%%:*}: ${e#*:}"); done
+    [ ${#tests_reds[@]} -gt 0 ] && reasons+=("a suite is red: ${tests_reds[*]}")
+    [ ${#reasons[@]} = 0 ] && { pass tests; return 0; }
+    local msg; msg=$(printf '%s; ' "${reasons[@]}")
+    fail tests "${msg%; }"
 }
 fast=(env native untracked format lint shortcut compile ast-verify md-ascii review-md pp-oracle criteria)
 red=0
+if { [ $full = 1 ] || [ ${#only[@]} -gt 0 ]; } && wants tests; then
+    check_suite_timeouts || { echo "preflight: red"; exit 1; }
+fi
 for g in "${fast[@]}"; do
     wants "$g" || continue
     "gate_${g//-/_}" || { red=1; break; }

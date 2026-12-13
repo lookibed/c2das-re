@@ -7,6 +7,12 @@
 
 typedef struct _IO_FILE FILE;
 
+struct _G_fpos_t {
+    __INT64_TYPE__ __pos;
+    __INT64_TYPE__ __state;
+};
+typedef struct _G_fpos_t fpos_t;
+
 #define _IOFBF 0
 #define _IOLBF 1
 #define _IONBF 2
@@ -35,9 +41,11 @@ int fclose(FILE *);
 int fflush(FILE *);
 FILE *fopen(const char *, const char *);
 FILE *freopen(const char *, const char *, FILE *);
+void setbuf(FILE *, char *);
 int setvbuf(FILE *, char *, int, size_t);
 int fprintf(FILE *, const char *, ...);
 int printf(const char *, ...);
+int scanf(const char *, ...);
 int sprintf(char *, const char *, ...);
 int snprintf(char *, size_t, const char *, ...);
 int vfprintf(FILE *, const char *, __gnuc_va_list);
@@ -47,19 +55,28 @@ int vsnprintf(char *, size_t, const char *, __gnuc_va_list);
 int fscanf(FILE *, const char *, ...);
 int sscanf(const char *, const char *, ...);
 int vfscanf(FILE *, const char *, __gnuc_va_list);
+int vscanf(const char *, __gnuc_va_list);
 int vsscanf(const char *, const char *, __gnuc_va_list);
 int fgetc(FILE *);
 char *fgets(char *, int, FILE *);
 int fputc(int, FILE *);
 int fputs(const char *, FILE *);
 int getc(FILE *);
+int getchar(void);
+int putc(int, FILE *);
+int putchar(int);
+int puts(const char *);
 int ungetc(int, FILE *);
 size_t fread(void *, size_t, size_t, FILE *);
 size_t fwrite(const void *, size_t, size_t, FILE *);
 int fseek(FILE *, long, int);
+int fgetpos(FILE *, fpos_t *);
+int fsetpos(FILE *, const fpos_t *);
 long ftell(FILE *);
+void rewind(FILE *);
 void clearerr(FILE *);
 int feof(FILE *);
 int ferror(FILE *);
+void perror(const char *);
 
 #endif

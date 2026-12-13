@@ -618,10 +618,11 @@ def private typedef_hint(var p : CParser; decl : int) : string {
     return ""
 }
 
-// what `c_tag_names` gathers over the unit: the record definitions with a tag in source order,
-// the names a numbered tag avoids, each untagged definition's typedef name
+// what `c_tag_names` gathers over the unit: the record definitions with a tag or a typedef name in
+// source order, the enum definitions so named, the names a numbered tag avoids
 struct private TagNaming {
     records : array<int>
+    enums : array<int>
     taken : table<string>
 }
 
@@ -637,10 +638,19 @@ def private gather_names(var b : CTypes; var p : CParser; n : int; var naming : 
                 naming.taken |> insert(b.tag_names_of[n])
                 if (node.kind == CNode.SPEC_RECORD) {
                     naming.records |> push(n)
+                } else {
+                    naming.enums |> push(n)
                 }
             }
         } elif (!key_exists(b.tag_names_of, n)) {
             b.tag_names_of[n] = ""
+        } elif (!library && !empty(b.tag_names_of[n])) {
+            // a typedef names it: numbered with the tags it spells as
+            if (node.kind == CNode.SPEC_RECORD) {
+                naming.records |> push(n)
+            } else {
+                naming.enums |> push(n)
+            }
         }
     } elif (node.kind == CNode.DECL || node.kind == CNode.FUNC_DEF) {
         let typedef_decl = node.kind == CNode.DECL && c_declares_typedef(p, node.a)
@@ -688,17 +698,24 @@ def private gather_names(var b : CTypes; var p : CParser; n : int; var naming : 
 }
 
 //! The name each record and enum definition of unit node `u` takes, as Dumper A names them
-//! (`converter/dumper_a.das`'s `name_shared_tags`): a tagged one its tag, but the second and later
-//! definitions of one `struct T` or `union T` in source order the first `T<n>` from 1 that no
-//! record or enum definition's tag, typedef name (the own headers' too) or variable or function name
-//! of the unit spells; one with no tag the name a typedef gives it for linkage (`typedef_hint`),
-//! else "".
+//! (`converter/dumper_a.das`'s `name_shared_tags`): a tagged one its tag, one with no tag the name a
+//! typedef gives it for linkage (`typedef_hint`), else ""; but the second and later definitions of
+//! one `struct T`, `union T` or `enum T` so named, in source order, the records first, the first
+//! `T<n>` from 1 that no record or enum definition's tag, typedef name (the own headers' too) or
+//! variable or function name of the unit spells.
 [arch(at="ARCHITECTURE_RECORDS.md#c-records-definitions")]
 def c_tag_names(var b : CTypes; var p : CParser; u : int) {
     var naming : TagNaming
     gather_names(b, p, u, naming)
+    number_shared(b, p, naming.records, naming.taken)
+    number_shared(b, p, naming.enums, naming.taken)
+}
+
+// each definition of `defs` whose spelling an earlier one of them took the first numbered name
+// `taken` lacks, taken from then on
+def private number_shared(var b : CTypes; p : CParser; defs : array<int>; var taken : table<string>) {
     var first : table<string>
-    for (n in naming.records) {
+    for (n in defs) {
         let tag = b.tag_names_of?[n] ?? ""
         let spelling = "{tag_kind(p, n)} {tag}"
         if (!key_exists(first, spelling)) {
@@ -706,10 +723,10 @@ def c_tag_names(var b : CTypes; var p : CParser; u : int) {
             continue
         }
         var k = 1
-        while (key_exists(naming.taken, "{tag}{k}")) {
+        while (key_exists(taken, "{tag}{k}")) {
             k++
         }
-        naming.taken |> insert("{tag}{k}")
+        taken |> insert("{tag}{k}")
         b.tag_names_of[n] = "{tag}{k}"
     }
 }
@@ -874,14 +891,19 @@ def c_tag_definitions(var b : CTypes; var p : CParser; specs : int; library : bo
                 }
                 // glibc's `struct __jmp_buf_tag` defined here is the opaque `jmp_buf`, which Dumper A
                 // adds where a type names it and anchors nowhere
+                // an own header's record its members first use is anchored where this one is, at its
+                // tag, as Dumper A anchors it at the record whose field needs it
+                let place = p.unit.toks[tag_tok(p, at)]
+                let tag_at = CirLoc(file = c_file_name(p.unit, place.read_file), line = place.read_line, col = place.col)
+                let outer = b.anchor_at
+                b.anchor_at = tag_at
                 let idx = key_exists(b.opaque, pt) ? -1 : c_types_use(b, pt)
+                b.anchor_at = outer
                 return false if (!empty(b.err))
                 if (idx >= 0) {
                     b.anchored[pt] = true
-                    let tok = tag_tok(p, at)
-                    let place = p.unit.toks[tok]
                     let name = b.pool[pt].name
-                    b.tu.decls |> push(new CirDecl(k = n.kind == CNode.SPEC_ENUM ? "enumdef" : "record", name = name, c_name = name, t = idx, loc = CirLoc(file = c_file_name(p.unit, place.read_file), line = place.read_line, col = place.col)))
+                    b.tu.decls |> push(new CirDecl(k = n.kind == CNode.SPEC_ENUM ? "enumdef" : "record", name = name, c_name = name, t = idx, loc = tag_at))
                 }
             }
         }

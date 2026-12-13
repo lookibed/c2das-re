@@ -50,7 +50,10 @@ no C name covers keep a `c_` name: `c_strtol32`, `c_strtoul32`, `c_atol32` and `
 `i8 u8 i16 u16 i32 u32 i64 u64 f32 f64`, one access through a `volatile` pointer each, for
 `c_runtime/c_volatile.das`, which moves a pointer or a function value through `u64`; and
 `c_monotonic_ns()`, the steady clock's nanoseconds (`std::chrono::steady_clock`, CLOCK_MONOTONIC
-on linux), which the perf harness's dasProfile method times by (`perf/ARCHITECTURE.md` section 2).
+on linux), which the perf harness's dasProfile method times by (`perf/ARCHITECTURE.md` section 2);
+`c_dupfd(fd, low)`, POSIX's `fcntl(fd, F_DUPFD, low)`, the duplicate of its stdin `converter/main.das`
+hands the program `--run` runs; and `c_exit_unflushed(code)`, POSIX's `_exit`, through which
+`c_runtime/c_exit.das`'s `c_abort` leaves with no stream flushed.
 
 The binds are the malloc family; `mem*`; string.h; POSIX's `strcasecmp`, `strncasecmp` and
 `strdup` (its copy malloc'd, released by `free`); ctype.h; the `strto*` and `ato*` conversions;
@@ -59,8 +62,10 @@ libm's exotica; errno; `getenv`, `rand`, `srand`, `system`; time.h (`time`, `clo
 `CLOCK_REALTIME` (0, the system clock) and `CLOCK_MONOTONIC` (1, the steady clock
 `c_monotonic_ns` reads), any other id -1 with `EINVAL`, its `struct timespec *` a `void *` the
 program lays out as `<time.h>` does); locale.h (`setlocale`, `localeconv`); stdio (`fopen`,
-`freopen`, `fclose`, `fread`, `fwrite`, `fgets`, `fputs`, `getc`, `fgetc`, `fputc`, `ungetc`, `feof`,
-`ferror`, `clearerr`, `fflush`, `fseek`, `ftell`, `setvbuf`, `tmpfile`, `tmpnam`, `remove`, `rename`,
+`freopen`, `fclose`, `fread`, `fwrite`, `fgets`, `fputs`, `puts`, `getc`, `getchar`, `fgetc`, `fputc`,
+`putc`, `putchar`, `ungetc`, `feof`, `ferror`, `clearerr`, `perror`, `fflush`, `fseek`, `ftell`,
+`fgetpos` and `fsetpos` (the own header's 16-byte record read as the host's `fpos_t`, equal in
+size and alignment), `rewind`, `setbuf`, `setvbuf`, `tmpfile`, `tmpnam`, `remove`, `rename`,
 POSIX's `mkdir` (its `mode_t` the `unsigned int` glibc gives it on linux, `uint32` in das), and
 `fwrite_stdout`/`fflush_stdout` for the printf family); and the per-directive `snprintf` and
 `sscanf` families (section 5). Every stdio entry a program calls binds here, none through daslib
