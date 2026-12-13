@@ -295,14 +295,28 @@ struct Dumper {
     fold_trees : table<string; array<FoldNode>>
     node_folds : table<uint64; PairedFold>
     fold_pending : int
-    // the value each node the dump keeps or writes in the initializer being dumped holds, by its
-    // address (`static_fold`)
+    // the value each node the dump keeps or writes in the initializer being dumped, or in the
+    // function statement being dumped (a direct read of a `const` scalar local, `read_fold`), holds,
+    // by its address (`static_fold`)
     static_values : table<uint64; ContextValue>
     static_vars_met : table<string; int>
     // the instances of `fold_trees` in the order the unit's walk registered them
     fold_order : array<string>
     static_vars_dumped : table<string; int>
     static_var : string
+    // the automatic variables with an initializer each walk has met at each key, and the instances
+    // whose initializer clang emits as its fold (`register_local_folds`)
+    local_vars_met : table<string; int>
+    local_vars_dumped : table<string; int>
+    local_constants : table<string>
+    // clang's fold of each direct read of a `const` scalar local, by the variable's declaration id,
+    // where das computes its initializer to another value (`note_read_fold`)
+    local_read_folds : table<string; ContextValue>
+    // clang's fold of each direct read of every `const` scalar local whose initializer clang emits
+    // as its fold, by the variable's declaration id: a constant operand (`invalid_operation_fold`)
+    local_const_values : table<string; ContextValue>
+    // the function being dumped computes in constrained floating point (`fn_constrained`)
+    fp_constrained : bool
     fenv_round : bool
     // a fold the evaluator refused, as it does any under `#pragma STDC FENV_ACCESS ON`
     static_fold_missed : bool
@@ -1819,6 +1833,9 @@ struct FoldNode {
     // a `__builtin_types_compatible_p` or a `__builtin_classify_type` call, whose value clang gives
     // by the instance (`register_trait_value`)
     valued_trait : bool
+    // a reference to a function or a static-storage array, or the address of a function or of a
+    // static-storage variable: an address constant (`constant_item`)
+    static_address : bool
 }
 
 // the fold a dump node is paired with (`pair_folds`): the cursor's type tag and clang's value
@@ -1934,6 +1951,7 @@ def private fold_tag(var d : Dumper; var t : CXType) : string {
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#static-folds")]
 def private register_static_folds(var d : Dumper; var c : CXCursor) {
     if (!is_static_initialized(c)) {
+        register_local_folds(d, c)
         return
     }
     note_fenv_round(d, cursor_loc(d, c).file)
@@ -1946,6 +1964,170 @@ def private register_static_folds(var d : Dumper; var c : CXCursor) {
     }
     d.fold_trees[instance] <- nodes
     d.fold_order |> push(instance)
+}
+
+// clang's folds of the initializer of automatic variable `c`, by its instance, where clang's -O0
+// build emits that initializer as its fold: a `const` non-volatile scalar whose initializer clang's
+// evaluator folds (a read of it is the fold) and an array or record whose every item folds (copied
+// from a constant); every other automatic initializer computes at run time (`local_fold_tree`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
+def private register_local_folds(var d : Dumper; var c : CXCursor) {
+    if (clang_Cursor_hasVarDeclGlobalStorage(c) == 1 || clang_Cursor_hasVarDeclExternalStorage(c) == 1 || clang_Cursor_isNull(clang_Cursor_getVarDeclInitializer(c)) == 1) {
+        return
+    }
+    let var_key = cursor_key(d, c)
+    let instance = "{var_key}#L{d.local_vars_met?[var_key] ?? 0}"
+    d.local_vars_met[var_key] = (d.local_vars_met?[var_key] ?? 0) + 1
+    var t = clang_getCursorType(c)
+    let k = clang_getCanonicalType(t).kind
+    let aggregate = k == CXTypeKind.ConstantArray || k == CXTypeKind.Record
+    if (!aggregate && (clang_isConstQualifiedType(t) == 0u || clang_isVolatileQualifiedType(t) != 0u)) {
+        return
+    }
+    note_fenv_round(d, cursor_loc(d, c).file)
+    var nodes : array<FoldNode>
+    var init <- expr_kids(c)
+    if (local_fold_tree(d, c, nodes) && constant_initializer(nodes, aggregate) && !evaluated_effect(init.back())) {
+        d.fold_trees[instance] <- nodes
+        d.local_constants |> insert(instance)
+    }
+}
+
+// whether expression cursor `c` has a side effect where clang's evaluator meets one: a call it
+// does not fold, an assignment, `++`, `--`, a statement expression, or a discarded operand (a
+// comma's left one) it does not fold; an operand clang does not evaluate holds none: a `sizeof` or
+// `_Alignof` operand, the arm of `?:` its folded condition does not take, the right operand of
+// `&&` or `||` its folded left one decides (`register_local_folds`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
+def private evaluated_effect(var c : CXCursor) : bool {
+    let kind = clang_getCursorKind(c)
+    var v : ContextValue
+    if (kind == CXCursorKind.UnaryExpr) {
+        return false
+    } elif (kind == CXCursorKind.StmtExpr || kind == CXCursorKind.CompoundAssignOperator || (kind == CXCursorKind.CallExpr && !evaluated_value(c, v))) {
+        return true
+    }
+    var kids <- expr_kids(c)
+    if (kind == CXCursorKind.UnaryOperator) {
+        let op = clang_getCursorUnaryOperatorKind(c)
+        if (op == CXUnaryOperatorKind.CXUnaryOperator_PostInc || op == CXUnaryOperatorKind.CXUnaryOperator_PostDec || op == CXUnaryOperatorKind.CXUnaryOperator_PreInc || op == CXUnaryOperatorKind.CXUnaryOperator_PreDec) {
+            return true
+        }
+    } elif (kind == CXCursorKind.BinaryOperator && length(kids) == 2) {
+        let op = clang_getCursorBinaryOperatorKind(c)
+        if (op == CXBinaryOperatorKind.CXBinaryOperator_Comma) {
+            return !evaluated_value(kids[0], v) || evaluated_effect(kids[0]) || evaluated_effect(kids[1])
+        } elif (int(op) >= int(CXBinaryOperatorKind.CXBinaryOperator_Assign)) {
+            return true
+        } elif (op == CXBinaryOperatorKind.CXBinaryOperator_LAnd || op == CXBinaryOperatorKind.CXBinaryOperator_LOr) {
+            let decided = evaluated_value(kids[0], v) && v.k != CV_STRING && is_true(v) == (op == CXBinaryOperatorKind.CXBinaryOperator_LOr)
+            return evaluated_effect(kids[0]) || (!decided && evaluated_effect(kids[1]))
+        }
+    } elif (kind == CXCursorKind.ConditionalOperator && length(kids) == 3 && evaluated_value(kids[0], v) && v.k != CV_STRING) {
+        return evaluated_effect(kids[0]) || evaluated_effect(is_true(v) ? kids[1] : kids[2])
+    }
+    for (k in kids) {
+        if (evaluated_effect(k)) {
+            return true
+        }
+    }
+    return false
+}
+
+// the fold tree of automatic variable `c`'s initializer into `nodes`, false where it reads a value
+// or the layout of `long double` (`reads_long_double`), whose folds the dialect takes as `double`'s
+// from the static refold alone: the static folds' flags stay as the unit's statics set them
+def private local_fold_tree(var d : Dumper; var c : CXCursor; var nodes : array<FoldNode>) : bool {
+    let missed = d.static_fold_missed
+    let long_double = d.static_long_double
+    let recorded = record_initializer(d, c, nodes)
+    d.static_fold_missed = missed
+    d.static_long_double = long_double
+    var init <- expr_kids(c)
+    return recorded && !reads_long_double(init.back())
+}
+
+// whether expression cursor `c` reads a value or the layout of `long double` (`local_fold_tree`):
+// a node of that type, or a `sizeof` or `_Alignof` whose operand's type lays one out
+// (`holds_long_double`); a builtin type operand, which libclang exposes no cursor of, by clang's
+// value of the trait: a multiple of 16, as `long double`'s size and alignment are
+def private reads_long_double(var c : CXCursor) : bool {
+    if (clang_getCanonicalType(clang_getCursorType(c)).kind == CXTypeKind.LongDouble) {
+        return true
+    }
+    var found = false
+    if (clang_getCursorKind(c) == CXCursorKind.UnaryExpr) {
+        var operands = 0
+        clang_visitChildren(c) $(var kid, _parent) {
+            operands++
+            found = holds_long_double(clang_getCursorType(kid), 0)
+            return found ? CXChildVisitResult.Break : CXChildVisitResult.Recurse
+        }
+        var v : ContextValue
+        return found || (operands == 0 && (!evaluated_value(c, v) || v.k != CV_INT || v.i % 16l == 0l))
+    }
+    clang_visitChildren(c) $(var kid, _parent) {
+        found = clang_isExpression(clang_getCursorKind(kid)) != 0u && reads_long_double(kid)
+        return found ? CXChildVisitResult.Break : CXChildVisitResult.Continue
+    }
+    return found
+}
+
+// whether type `t` lays out a `long double`: that type, a complex or an array of one, or a record
+// with a member that does, `depth` records down (`reads_long_double`)
+def private holds_long_double(var t : CXType; depth : int) : bool {
+    var ct = clang_getCanonicalType(t)
+    if (ct.kind == CXTypeKind.LongDouble) {
+        return true
+    } elif (ct.kind == CXTypeKind.ConstantArray || ct.kind == CXTypeKind.IncompleteArray || ct.kind == CXTypeKind.VariableArray) {
+        return holds_long_double(clang_getArrayElementType(ct), depth)
+    } elif (ct.kind == CXTypeKind.Complex) {
+        return holds_long_double(clang_getElementType(ct), depth)
+    } elif (ct.kind != CXTypeKind.Record) {
+        return false
+    }
+    var found = depth > MAX_RECORD_DEPTH
+    clang_visitChildren(clang_getTypeDeclaration(ct)) $(var field, _parent) {
+        found = found || (clang_getCursorKind(field) == CXCursorKind.FieldDecl && holds_long_double(clang_getCursorType(field), depth + 1))
+        return found ? CXChildVisitResult.Break : CXChildVisitResult.Continue
+    }
+    return found
+}
+
+// the records `holds_long_double` reads down before it counts one as holding `long double`
+let private MAX_RECORD_DEPTH = 32
+
+// whether the initializer tree `nodes` is one clang emits as its fold: its root folds, or, for an
+// aggregate initialized by a list or a compound literal's list, every item does (`constant_item`)
+def private constant_initializer(nodes : array<FoldNode>; aggregate : bool) : bool {
+    var root = 0
+    while (aggregate && (nodes[root].kind == "CompoundLiteralExpr" || is_fold_wrapper(nodes[root])) && !empty(nodes[root].kids)) {
+        root = nodes[root].kids.back()
+    }
+    if (!aggregate || nodes[root].kind != "InitListExpr") {
+        return !aggregate && nodes[0].folded
+    }
+    return constant_item(nodes, root)
+}
+
+// whether item `n` of a constant aggregate's list is a constant: a value clang folds, a list or a
+// compound literal of such items, a designation of one, a string literal, the address of a
+// function or of a static-storage variable, or a conversion of a value of no arithmetic type
+// (an array's or a function's decay, a null or integer pointer) to one of those
+def private constant_item(nodes : array<FoldNode>; n : int) : bool {
+    let node & = unsafe(nodes[n])
+    if (node.folded || node.static_address || node.kind == "StringLiteral") {
+        return true
+    } elif (node.kind == "InitListExpr") {
+        for (k in node.kids) {
+            if (!constant_item(nodes, k)) {
+                return false
+            }
+        }
+        return true
+    }
+    let descends = node.kind == "CompoundLiteralExpr" || (is_designation(node) && node.type_name == "void") || (empty(node.tag) && (is_fold_wrapper(node) || node.kind == "ParenExpr" || node.kind == "CStyleCastExpr"))
+    return descends && !empty(node.kids) && constant_item(nodes, node.kids.back())
 }
 
 // the fold tree of variable `c`'s initializer into `nodes`, false where it has none: the initializer
@@ -1993,6 +2175,7 @@ def private record_fold_node(var d : Dumper; var c : CXCursor; var nodes : array
         nodes[at].value = x
     }
     nodes[at].valued_trait = (kind == CXCursorKind.UnexposedExpr && spells_types_compatible(d, c) && !wraps_own_location(c)) || (kind == CXCursorKind.CallExpr && string(clang_getCursorSpelling(c)) == CLASSIFY_TYPE)
+    nodes[at].static_address = (kind == CXCursorKind.UnaryOperator || kind == CXCursorKind.DeclRefExpr) && static_address(c)
     var kids : array<int>
     var others = 0
     clang_visitChildren(c) $(var kid, _parent) {
@@ -2013,6 +2196,36 @@ def private record_fold_node(var d : Dumper; var c : CXCursor; var nodes : array
     nodes[at].kids <- kids
     nodes[at].shape = cursor_shape(nodes, at, folded && kind == CXCursorKind.IntegerLiteral ? "={x.i}" : "")
     return at
+}
+
+// whether expression cursor `c` is an address constant of a declaration (`FoldNode`): a reference
+// to a function or a static-storage array, which decays to its address, or `&` of a reference to a
+// function or a static-storage variable, through parentheses
+def private static_address(var c : CXCursor) : bool {
+    let kind = clang_getCursorKind(c)
+    let kids <- expr_kids(c)
+    if (kind == CXCursorKind.UnaryOperator && clang_getCursorUnaryOperatorKind(c) == CXUnaryOperatorKind.CXUnaryOperator_AddrOf && length(kids) == 1) {
+        var operand = kids[0]
+        while (clang_getCursorKind(operand) == CXCursorKind.ParenExpr) {
+            var inner = clang_getNullCursor()
+            clang_visitChildren(operand) $(var kid, _parent) {
+                inner = kid
+                return CXChildVisitResult.Break
+            }
+            operand = inner
+        }
+        return clang_getCursorKind(operand) == CXCursorKind.DeclRefExpr && static_declaration(clang_getCursorReferenced(operand), false)
+    }
+    return kind == CXCursorKind.DeclRefExpr && static_declaration(clang_getCursorReferenced(c), true)
+}
+
+// whether declaration `decl` is a function or a static-storage variable, an array where `of_array`
+def private static_declaration(var decl : CXCursor; of_array : bool) : bool {
+    let kind = clang_getCursorKind(decl)
+    if (kind == CXCursorKind.FunctionDecl) {
+        return true
+    }
+    return kind == CXCursorKind.VarDecl && clang_Cursor_hasVarDeclGlobalStorage(decl) == 1 && (!of_array || clang_getCanonicalType(clang_getCursorType(decl)).kind == CXTypeKind.ConstantArray)
 }
 
 // the shape of fold node `n`: its kind, operator, integer literal's value `value` and its operands'
@@ -2404,6 +2617,57 @@ def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?; pendi
     }
     lit.macro = x.macro
     return held_value(d, lit, folded)
+}
+
+// clang's `ConstRoundingMode` of a block in round-to-nearest (`dump_compound`)
+let private ROUND_TO_NEAREST = 1l
+
+// node `x` of a function's expression outside constrained floating point (`dump_compound`), or
+// clang's fold of it where it is a floating operation of constant operands that computes a NaN:
+// the -O0 build folds it, as every floating operation of constant operands there, an invalid
+// operation to the positive quiet NaN, where the hardware's (and das's) gives the negative one, and
+// an operation of a NaN operand to that operand, which das's own folding may negate (`NaN * -1.0`);
+// every other such fold is the default mode's value das computes alike
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
+def private invalid_operation_fold(var d : Dumper; var x : CirExpr?) : CirExpr? {
+    if (x.e != "bin" || !is_floating_node(d, x) || !(x.op == "add" || x.op == "sub" || x.op == "mul" || x.op == "div")) {
+        return x
+    }
+    var budget = CONSTANT_OPERAND_NODES
+    if (!constant_operand(d, x.a, budget) || !constant_operand(d, x.b, budget)) {
+        return x
+    }
+    var a, b, v : ContextValue
+    if (!default_value(d, x.a, a) || !default_value(d, x.b, b) || !default_value(d, x, v) || v.k != CV_FLOAT || !is_nan(v.f)) {
+        return x
+    }
+    // a NaN operand is the result, the left one first, its sign and payload kept
+    let folded = a.k == CV_FLOAT && is_nan(a.f) ? a.f : b.k == CV_FLOAT && is_nan(b.f) ? b.f : unsafe(reinterpret<double>(DEFAULT_NAN_BITS))
+    var lit = new CirExpr(e = "float_lit", t = x.t, v = hex_of(folded))
+    lit.macro = x.macro
+    return lit
+}
+
+// the most nodes `constant_operand` reads under one operand, which keeps the check linear
+let private CONSTANT_OPERAND_NODES = 64
+
+// clang's fold of an invalid floating operation: the positive quiet NaN, payload zero
+let private DEFAULT_NAN_BITS = 0x7ff8000000000000ul
+
+// whether operand `x` is built of literals, `sizeof`, direct reads of a `const` scalar local
+// clang folds (`read_fold`), negations, conversions and the four operations alone
+// (`invalid_operation_fold`), within `budget` nodes
+def private constant_operand(d : Dumper; x : CirExpr?; var budget : int&) : bool {
+    budget--
+    if (x == null || budget < 0) {
+        return false
+    }
+    if (x.e == "float_lit" || x.e == "int_lit" || x.e == "sizeof_v" || x.e == "alignof_v" || key_exists(d.static_values, unsafe(reinterpret<uint64>(x)))) {
+        return true
+    } elif (x.e == "un" && (x.op == "neg" || x.op == "plus") || x.e == "cast") {
+        return constant_operand(d, x.a, budget)
+    }
+    return x.e == "bin" && constant_operand(d, x.a, budget) && constant_operand(d, x.b, budget)
 }
 
 // whether node `x` of a static initializer, which `pair_folds` paired with no fold, may compute
@@ -6719,15 +6983,135 @@ def private dump_initializer(var d : Dumper; js : JsonValue?; object_t : int) : 
 // walk does, in the unit's order, so a file included twice gives each inclusion its own
 def private dump_static_initializer(var d : Dumper; decl : JsonValue?; init : int; object_t : int) : CirExpr? {
     let var_key = node_key(d, decl)
-    d.static_var = "{var_key}#{d.static_vars_dumped?[var_key] ?? 0}"
+    let instance = "{var_key}#{d.static_vars_dumped?[var_key] ?? 0}"
     d.static_vars_dumped[var_key] = (d.static_vars_dumped?[var_key] ?? 0) + 1
+    return dump_folded_initializer(d, decl, init, object_t, instance)
+}
+
+// the initializer of automatic variable `decl`: clang's folds where its -O0 build emits the
+// initializer as its fold (`register_local_folds`), else as spelled; the instance counts every
+// automatic variable with an initializer at its key, as the libclang walk does
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
+def private dump_local_initializer(var d : Dumper; decl : JsonValue?; init : int; object_t : int) : CirExpr? {
+    let var_key = node_key(d, decl)
+    let instance = "{var_key}#L{d.local_vars_dumped?[var_key] ?? 0}"
+    d.local_vars_dumped[var_key] = (d.local_vars_dumped?[var_key] ?? 0) + 1
+    let root = (decl?["inner"] as _array)[init]
+    if (!key_exists(d.local_constants, instance)) {
+        return dump_initializer(d, root, object_t)
+    }
+    let k = d.tu.types[object_t].k
+    if (k != "array" && k != "struct" && k != "union") {
+        // a scalar holds its initializer's run-time value: its direct reads are the fold
+        var x = dump_initializer(d, root, object_t)
+        if (x != null) {
+            note_read_fold(d, decl, x, instance)
+        }
+        return x
+    }
+    var x = dump_folded_initializer(d, decl, init, object_t, instance, true)
+    if (x == null && empty(d.error)) {
+        // a node needing a fold that has none: the aggregate computes as spelled
+        x = dump_initializer(d, root, object_t)
+    }
+    return x
+}
+
+// the fold of direct reads of `const` scalar `decl` (`local_read_folds`), whose initializer the
+// dump gave as `x`, where clang's fold of it is not the value das computes: das computes another,
+// or reads no value of an integer initializer of constants (`1 << 40`, `(long long)1e30`), or, in
+// a unit spelling `FENV_ROUND`, of a floating one
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
+def private note_read_fold(var d : Dumper; decl : JsonValue?; x : CirExpr?; instance : string) {
+    let ty & = unsafe(d.tu.types[x.t])
+    if (ty.k != "float" && ty.k != "int") {
+        return
+    }
+    var folded : ContextValue
+    var tagged = false
+    get(d.fold_trees, instance) $(nodes) {
+        tagged = nodes[0].folded && !empty(nodes[0].tag)
+        folded = nodes[0].value
+    }
+    var own : ContextValue
+    let computed = default_value(d, x, own)
+    var budget = CONSTANT_OPERAND_NODES
+    let differs = computed ? own.k != folded.k || (own.k == CV_INT ? own.i != folded.i : bits_of(own.f) != bits_of(folded.f)) : ty.k == "float" ? d.fenv_round : constant_operand(d, x, budget)
+    if (!tagged || (ty.k == "float") != (folded.k == CV_FLOAT)) {
+        return
+    }
+    d.local_const_values[decl?["id"] ?? ""] = folded
+    if (differs) {
+        d.local_read_folds[decl?["id"] ?? ""] = folded
+    }
+}
+
+// node `x` the dump gives for `js`, or the fold of a direct read of a `const` scalar local where
+// its reads are clang's fold (`note_read_fold`): an lvalue-to-rvalue conversion of a reference
+// to it, through parentheses; an address or a read through a pointer reads its storage. A direct
+// read das computes alike keeps its spelling and holds the fold, a constant operand of the
+// operations enclosing it (`invalid_operation_fold`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
+def private read_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?) : CirExpr? {
+    if (empty(d.local_const_values) || node_kind(js) != "ImplicitCastExpr" || (js?["castKind"] ?? "") != "LValueToRValue" || child_count(js) != 1) {
+        return x
+    }
+    let id = referenced_id((js?["inner"] as _array)[0])
+    if (!key_exists(d.local_read_folds, id)) {
+        return key_exists(d.local_const_values, id) ? held_value(d, x, d.local_const_values?[id] ?? ContextValue()) : x
+    }
+    let folded = d.local_read_folds?[id] ?? ContextValue()
+    let ty & = unsafe(d.tu.types[x.t])
+    var lit = folded.k == CV_FLOAT ? new CirExpr(e = "float_lit", t = x.t, v = hex_of(folded.f)) : new CirExpr(e = "int_lit", t = x.t, v = ty.is_signed ? "{folded.i}" : "{uint64(folded.i)}")
+    lit.macro = x.macro
+    return lit
+}
+
+// the declaration id a reference `js` names below its parentheses, "" for any other node
+// (`read_fold`)
+def private referenced_id(js : JsonValue?) : string {
+    let kind = node_kind(js)
+    if (kind == "ParenExpr" && child_count(js) == 1) {
+        return referenced_id((js?["inner"] as _array)[0])
+    }
+    return kind == "DeclRefExpr" ? js?["referencedDecl"]?["id"] ?? "" : ""
+}
+
+// whether function `js` computes in constrained floating point, as clang's -O0 build decides for
+// the whole function: a block of it (its body, under a file-scope pragma) holds `FENV_ACCESS ON`,
+// rounding math, a `FENV_ROUND` other than to nearest, or an exception mode other than `ignore`
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
+def private fn_constrained(js : JsonValue?) : bool {
+    let fp = js?["fpoptions"]
+    if (fp != null && ((fp?["AllowFEnvAccess"] ?? 0l) != 0l || (fp?["RoundingMath"] ?? 0l) != 0l || (fp?["ConstRoundingMode"] ?? ROUND_TO_NEAREST) != ROUND_TO_NEAREST || (fp?["SpecifiedExceptionMode"] ?? EXCEPTIONS_IGNORED) != EXCEPTIONS_IGNORED)) {
+        return true
+    }
+    for (i in range(child_count(js))) {
+        if (fn_constrained((js?["inner"] as _array)[i])) {
+            return true
+        }
+    }
+    return false
+}
+
+// clang's `SpecifiedExceptionMode` of `ignore` (`fn_constrained`)
+let private EXCEPTIONS_IGNORED = 0l
+
+// initializer `init` of variable `decl`, its nodes joined to the fold tree of `instance`
+// (`static_fold`)
+def private dump_folded_initializer(var d : Dumper; decl : JsonValue?; init : int; object_t : int; instance : string; local : bool = false) : CirExpr? {
+    d.static_var = instance
     let root = (decl?["inner"] as _array)[init]
     get(d.fold_trees, d.static_var) $(nodes) {
         pair_folds(d, root, nodes, 0)
     }
     d.fold_pending = 0
     var x = dump_initializer(d, root, object_t)
-    if (d.fold_pending > 0) {
+    if (d.fold_pending > 0 && local) {
+        // an automatic aggregate is dumped again as spelled (`dump_local_initializer`)
+        delete_expr(x)
+        x = null
+    } elif (d.fold_pending > 0) {
         fail(d, "a static initializer node clang folds where das computes another value, joined to no fold of clang's", loc_of(d, decl))
     }
     d.static_var = ""
@@ -7182,6 +7566,11 @@ def dump_expr(var d : Dumper; js : JsonValue?) : CirExpr? {
     var x = dump_expr_node(d, js)
     if (x != null && !empty(d.static_var)) {
         x = static_fold(d, js, x, pending)
+    } elif (x != null && !empty(d.current_fn)) {
+        x = read_fold(d, js, x)
+        if (!d.fp_constrained) {
+            x = invalid_operation_fold(d, x)
+        }
     }
     d.macro_in = outer
     d.parent_begin = outer_begin
@@ -7585,7 +7974,7 @@ def private dump_var(var d : Dumper; js : JsonValue?; at : CirLoc) : CirStmt? {
         return null
     }
     if (init >= 0) {
-        st.init = dump_initializer(d, (js?["inner"] as _array)[init], t)
+        st.init = dump_local_initializer(d, js, init, t)
         if (st.init == null) {
             delete_stmt(st)
             return null
@@ -8697,6 +9086,10 @@ def private dump_switch(var d : Dumper; js : JsonValue?; at : CirLoc) : CirStmt?
 }
 
 def dump_stmt(var d : Dumper; js : JsonValue?) : CirStmt? {
+    if (empty(d.static_var)) {
+        // a held direct read lives in its own statement's expressions (`read_fold`)
+        d.static_values |> clear()
+    }
     var st = dump_stmt_node(d, js)
     // an expression statement's marks are its expression's (`dump_expr`)
     if (st != null && st.s != "expr") {
@@ -9149,6 +9542,10 @@ def dump_decl(var d : Dumper; js : JsonValue?) : CirDecl? {
         let defines = has_child_kind(js, "CompoundStmt")
         if (defines) {
             d.current_fn = c_name
+            d.fp_constrained = fn_constrained(js)
+            d.local_read_folds |> clear()
+            d.local_const_values |> clear()
+            d.static_values |> clear()
             d.fn_all_locals <- local_names(js)
             d.fn_extern_names |> clear()
             collect_block_externs(js, d.fn_extern_names)

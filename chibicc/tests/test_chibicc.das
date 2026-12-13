@@ -6,10 +6,12 @@ require ../sources.das
 require ../../converter/tiers.das
 require ../../perf/perf_lanes.das
 require ../../frontend/c_defines.das
+require ../../suites/native_reference.das
 
 //! The converted chibicc against the native one over the fetched sources: `-S` and `-E` of one C
 //! file give the same bytes. The test skips without the fetch (`chibicc/fetch.sh`) and with a
-//! checkout at another commit than `VERSIONS.md` pins; it fails while `chibicc.h` includes a header
+//! checkout at another commit than `VERSIONS.md` pins; it fails on an oracle whose stamp does not
+//! name the pinned clang (`ARCHITECTURE.md` section 4) and while `chibicc.h` includes a header
 //! outside the own libc header set (`ARCHITECTURE.md` section 5).
 
 let SAMPLE = "#include <stdarg.h>\n#define TWICE(x) ((x) + (x))\nstruct P \{ int x; char tag[3]; double d; \};\nstatic int total(int n, ...) \{\n    va_list ap;\n    va_start(ap, n);\n    int sum = 0;\n    for (int i = 0; i < n; i++) sum += va_arg(ap, int);\n    va_end(ap);\n    return sum;\n\}\nint main(void) \{\n    struct P p = \{TWICE(2), \"ab\", 1.5\};\n    switch (p.x) \{\n    case 4: return total(2, p.tag[0], (int)p.d) - 'a' - 1;\n    default: return 1;\n    \}\n\}\n"
@@ -36,6 +38,18 @@ def private fetch_refusal : string {
         return "{SOURCES} is at `{strip(head)}`, VERSIONS.md pins `{pin}`: run chibicc/fetch.sh"
     }
     return ""
+}
+
+// why the oracle whose stamp is the file `stamp` is not the build of the clang whose `--version`
+// first line is `pinned`, "" when it is
+def private stamp_refusal(stamp, pinned : string) : string {
+    let stamped = stat(stamp).is_reg
+    let line = stamped ? version_first_line(fread(stamp)) : ""
+    if (!empty(pinned) && line == pinned) {
+        return ""
+    }
+    let built = stamped ? "was built by `{line}`" : "has no stamp {stamp} naming the clang that built it"
+    return "the oracle {NATIVE} {built}, and VERSIONS.md pins `{pinned}`: run chibicc/fetch.sh"
 }
 
 //! The `#include <...>` headers of `text` the own libc header set (`frontend/include/`, the only
@@ -93,6 +107,12 @@ def test_converted_equals_native(t : T?) {
         t |> skip(refusal)
         return
     }
+    // an oracle another compiler built is stale: a failure of the test, never a skip
+    let stale = stamp_refusal(NATIVE_STAMP, pinned_clang_line())
+    if (!empty(stale)) {
+        t |> failure(stale)
+        return
+    }
     // every unit includes `chibicc.h`, and a header it includes outside the own set stops Dumper A
     // in each (ARCHITECTURE.md section 5)
     let outside <- outside_own_headers(fread(path_join(SOURCES, "chibicc.h")))
@@ -108,6 +128,41 @@ def test_converted_equals_native(t : T?) {
     }
     compare_in(t, root)
     rmdir_rec(root)
+}
+
+[test(description = "an oracle is refused unless its stamp holds the pinned clang's line: no stamp, an empty one, gcc's, another clang's")]
+def test_stamp_refusal(t : T?) {
+    var error : string
+    let root = create_temp_directory("chibicc_stamp", error)
+    if (!empty(error)) {
+        t |> failure(error)
+        return
+    }
+    let pinned = pinned_clang_line()
+    t |> success(!empty(pinned), "VERSIONS.md has no `clang --version:` line")
+    let stamp = path_join(root, "chibicc.clang-version")
+    t |> success(find(stamp_refusal(stamp, pinned), "run chibicc/fetch.sh") >= 0, "no stamp")
+    for (line in ["", "gcc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0\n", "clang version 22.1.9 (https://github.com/llvm/llvm-project ca7933e47d3a3451d81e72ac174dcb5aa28b59d1)\n"]) {
+        fwrite(stamp, line)
+        t |> success(find(stamp_refusal(stamp, pinned), "run chibicc/fetch.sh") >= 0, "stamp `{line}`")
+    }
+    // what fetch.sh writes for the pinned clang, and that line with white space around it
+    for (line in ["{pinned}\n", " {pinned} \t\r\nTarget: x86_64-unknown-linux-gnu\n"]) {
+        fwrite(stamp, line)
+        t |> equal(stamp_refusal(stamp, pinned), "", "stamp `{line}`")
+    }
+    rmdir_rec(root)
+}
+
+[test(description = "fetch.sh reads a `--version` first line by `version_line` (suites/fetch_common.sh), the rule of native_reference's `version_first_line`")]
+def test_version_line_rule(t : T?) {
+    for (out in [" \tclang version 22.1.8 (x) \r\nTarget: x86_64\n", "clang version 22.1.8\n", "gcc 11.4.0"]) {
+        var got : string
+        // read as fetch.sh reads it, a command substitution
+        let rc = run_and_capture(["bash", "-c", ". suites/fetch_common.sh && printf '%s' \"$(printf '%s' \"$1\" | version_line)\"", "bash", out], got, 30.0)
+        t |> equal(rc, 0, got)
+        t |> equal(got, version_first_line(out), out)
+    }
 }
 
 [test(description = "the headers outside the own set: a POSIX header is, a C library header and a quoted include are not")]

@@ -136,7 +136,7 @@ def test_csmith_program(t : T?) {
             t |> equal(v.reason, "the native run exited 1")
             v = invoke(csmith_of, "broken", LIMITS)
             t |> equal(v.status, "native")
-            t |> success(v.reason |> starts_with("gcc refused it:"), v.reason)
+            t |> success(v.reason |> starts_with("the native reference refused it:"), v.reason)
             v = invoke(csmith_of, "loop", Limits(translate = 60.0, compile = 60.0, run = 30.0, native = 0.3))
             t |> equal(v.status, "native")
             t |> success(v.reason |> starts_with("the native run took longer"), v.reason)
@@ -334,6 +334,14 @@ def test_missing_inputs(t : T?) {
             with_env(bin, "") {
                 t |> equal(missing_inputs([present]), "")
                 t |> equal(missing_inputs([present, absent]), "{path_join(dir, "absent")} is missing: run suites/gcc_torture/fetch.sh")
+            }
+            with_env(bin, "") {
+                let saved = get_env_variable("PATH_TO_LIBCLANG")
+                set_env_variable("PATH_TO_LIBCLANG", path_join(dir, "no_llvm"))
+                let csmith = SuiteSpec(name = "csmith", tests_dir = dir)
+                t |> success(missing_inputs([present, csmith]) |> starts_with("the native reference `{path_join(dir, "no_llvm")}/bin/clang` failed to run `--version`"))
+                t |> equal(missing_inputs([present]), "", "only a run with csmith needs the native reference")
+                set_env_variable("PATH_TO_LIBCLANG", saved)
             }
             t |> equal(input_of(SuiteSpec(name = "csmith", tests_dir = dir)), "{CSMITH_DIR}/build/src/csmith")
             t |> equal(input_of(present), dir)
