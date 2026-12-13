@@ -324,19 +324,26 @@ def private held_in(r : CIr; t : int; v : int64) : int64 {
 //! Whether C-IR call `x` is `__builtin_expect(v, e)`, whose value is `v`.
 def c_is_expect(x : CirExpr?) : bool => x.e == "call" && x.fn != null && x.fn.e == "cast" && x.fn.a != null && x.fn.a.e == "ref" && x.fn.a.name == "__builtin_expect" && length(x.args) == 2
 
+//! The value of C-IR `int_lit` text `text`, its bits as `int64`: msvc's wrapped `ll` literal is
+//! written `-N`, an `offsetof` member path's Dumper A's `0x` hexadecimal.
+def c_int_lit_value(text : string) : int64 {
+    let negative = starts_with(text, "-")
+    let digits = negative ? slice(text, 1) : text
+    let hex = starts_with(digits, "0x")
+    var u = 0ul
+    for (ch in hex ? slice(digits, 2) : digits) {
+        u = hex ? u * 16ul + uint64(ch >= 'a' ? ch - 'a' + 10 : ch - '0') : u * 10ul + uint64(ch - '0')
+    }
+    return negative ? -int64(u) : int64(u)
+}
+
 //! The value of integer constant expression `x` (C11 6.6) into `v`: literals, integer casts, the
 //! unary, binary, logical and conditional operators, `sizeof`, `__builtin_expect`; false for any other node.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-constants")]
 def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
     return false if (x == null || !is_int(r, x.t))
     if (x.e == "int_lit") {
-        // msvc's wrapped `ll` literal is written `-N`, its value
-        let negative = starts_with(x.v, "-")
-        var u = 0ul
-        for (ch in negative ? slice(x.v, 1) : x.v) {
-            u = u * 10ul + uint64(ch - '0')
-        }
-        v = held_in(r, x.t, negative ? -int64(u) : int64(u))
+        v = held_in(r, x.t, c_int_lit_value(x.v))
         return true
     } elif (x.e == "sizeof_v" || x.e == "alignof_v" || x.e == "offsetof") {
         v = int64(x.trait_v)
@@ -1895,6 +1902,36 @@ def private referenced_name(r : CIr; sym : int; id : CId; name : string; callee 
     return !callee && key_exists(r.library_results, sym) ? r.library_wrappers?[sym] ?? own : own
 }
 
+// a call of `sym`, named at token `tok`, that no declaration in scope binds, `undeclared` when the
+// unit declares it nowhere, or a C library function only after the call (else a libc header of its
+// name may, after an own header): where clang's
+// `-Wimplicit-function-declaration` is an error at the name, clang's error, a C library function
+// clang knows given with its type, or the own header's refusal; elsewhere a C library function
+// clang knows bound to its type for the rest of the unit, as clang's implicit declaration is, and
+// any other name refused; true when bound
+[arch(at="ARCHITECTURE_CLANG_ERRORS.md#c-exprs-implicit-call")]
+def private implicit_declaration(var r : CIr; var p : CParser; sym, tok : int; undeclared : bool) : bool {
+    let name = c_symbol_text(p.unit, sym)
+    let lib = key_exists(r.pending, sym) ? -1 : c_library_function(r, p, sym)
+    let what = lib >= 0 ? "library function '{name}' with type {c_library_type_text(r, name)}" : "function '{name}'"
+    if (undeclared && c_clang_warning_error(r, p.unit, IMPLICIT_CALL, tok, "call to undeclared {what}; ISO C99 and later do not support implicit function declarations")) {
+        return false
+    } elif (!undeclared && c_warning_state(p.unit, IMPLICIT_CALL, tok, CDiagState.error) == CDiagState.error) {
+        c_refuse(r, p, tok, "the identifier '{name}', which no own header declares,")
+        return false
+    } elif (lib >= 0) {
+        // clang's implicit declaration of a library function is the unit's, past every block: no
+        // undo; it has external linkage, so a later `static` one is refused as after a declaration
+        r.ids[sym] = CId(t = lib, is_function = true, proto = true, old_style = -1)
+        r.external_names |> insert(name)
+        return true
+    }
+    c_refuse(r, p, tok, "a call of '{name}', which clang declares implicitly as 'int ()' here,")
+    return false
+}
+
+let private IMPLICIT_CALL = "implicit-function-declaration"
+
 // a reference to identifier `sym` at token `tok`: the variable or function it names, its declared
 // type; a builtin of `BUILTIN_FUNCTIONS` or `VA_BUILTINS`, typed `<builtin fn type>`, only as a `callee`
 def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : bool = false) : CirExpr? {
@@ -1910,13 +1947,15 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     }
     // an unbound name the unit declares is one a library declaration left untyped, a `__` one may be
     // a builtin clang knows, and after an own header one the libc header of its name may declare
+    // except a C library function clang knows called before the unit declares it, which clang
+    // declares implicitly at the call as for a name declared nowhere
     let unbound = !starts_with(name, "__") && !key_exists(r.file_scope_names, name)
-    let undeclared = unbound && !r.library_read || key_exists(r.pending, sym)
+    let library_call = callee && !unbound && !key_exists(r.ids, sym) && !key_exists(r.pending, sym) && c_library_function(r, p, sym) >= 0
+    let undeclared = (unbound || library_call) && !r.library_read || key_exists(r.pending, sym)
     if (!key_exists(r.ids, sym) && (r.attribute_argument || undeclared && !callee)) {
         c_clang_error(r, c_where(p.unit, tok), "use of undeclared identifier '{name}'")
         return null
-    } elif (!key_exists(r.ids, sym) && undeclared) {
-        c_clang_error(r, c_where(p.unit, tok), "call to undeclared function '{name}'; ISO C99 and later do not support implicit function declarations")
+    } elif (!key_exists(r.ids, sym) && callee && (undeclared || unbound || library_call) && !implicit_declaration(r, p, sym, tok, undeclared)) {
         return null
     } elif (!key_exists(r.ids, sym) && unbound) {
         c_refuse(r, p, tok, "the identifier '{name}', which no own header declares,")
