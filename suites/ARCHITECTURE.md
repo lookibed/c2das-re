@@ -125,7 +125,7 @@ output (`<suite>/work/`) are gitignored; only the runner and its two state files
 - `<suite>/expected_pass.txt` - the ratchet: the sorted ids that pass.
 - `<suite>/dumper_c_identical.txt` - the ratchet of Dumper C (c-testsuite and gcc-torture): the
   sorted `<dialect> <id>` lines whose Dumper C C-IR is Dumper A's byte for byte, which
-  `compare/types/run.das --ratchet` holds and `--update-ratchet` writes
+  `compare/types/run.das` holds for every suite unit it compares and `--update-ratchet` writes
   (`compare/types/ARCHITECTURE.md`). `suite_runner.das`'s `--dumper c` converts with Dumper C;
   `dumper_refusal` refuses another value and `--update` or `--audit-skips` with it, since
   `expected_pass.txt` is Dumper A's.

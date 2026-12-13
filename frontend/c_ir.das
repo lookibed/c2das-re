@@ -738,7 +738,7 @@ def private pragma_section(p : CParser; kind : string; tok : int) : string {
 def private zero_initializer(x : CirExpr?) : int {
     return 1 if (x == null)
     if (x.e == "int_lit") {
-        return x.v == "0" ? 1 : 0
+        return c_int_lit_value(x.v) == 0l ? 1 : 0
     } elif (x.e == "un" && x.op == "addr") {
         return 0
     } elif (x.e == "cast") {
