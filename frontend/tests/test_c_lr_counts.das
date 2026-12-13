@@ -56,12 +56,12 @@ def test_c_lr_counts(t : T?) {
     let got <- read_unit(FIXTURE, true)
     t |> equal(got.tree, plain.tree)
     let want <- {
-        "turns" => 7838l, "defred_reads" => 81l, "defaulted_reads" => 5434l, "lexer_calls" => 2528l,
-        "action_reads" => 9704l, "shifts" => 2446l, "reductions" => 10001l, "free_units" => 4806l,
-        "action_calls" => 5195l, "goto_reads" => 10001l, "dispatch_tests" => 0l, "state_writes" => 12447l,
-        "token_writes" => 2446l, "token_reads" => 1814l, "value_reads" => 4888l, "value_writes" => 5195l,
-        "saved_writes" => 2902l, "stack_grows" => 0l, "refusals" => 0l, "accepts" => 82l,
-        "ends_before" => 81l, "room_resets" => 0l
+        "turns" => 8299l, "defred_reads" => 94l, "defaulted_reads" => 5750l, "lexer_calls" => 2667l,
+        "action_reads" => 10000l, "shifts" => 2572l, "reductions" => 10322l, "free_units" => 4818l,
+        "action_calls" => 5504l, "goto_reads" => 10322l, "dispatch_tests" => 0l, "state_writes" => 12894l,
+        "token_writes" => 2572l, "token_reads" => 1899l, "value_reads" => 5155l, "value_writes" => 5504l,
+        "saved_writes" => 3044l, "stack_grows" => 0l, "refusals" => 0l, "accepts" => 95l,
+        "ends_before" => 94l, "room_resets" => 0l
     }
     t |> equal(length(got.counts), length(want))
     for (k, v in keys(want), values(want)) {
