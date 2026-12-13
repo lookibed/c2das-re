@@ -97,6 +97,8 @@ scope depth that bound it and whether an enumerator did. `c_declare` logs what i
 restores the log to the scope's mark: one step per name bound. A prototype's parameter list is a scope. A name
 its scope binds again as another kind - typedef and ordinary, an enumerator and anything - or as a parameter at
 all is clang's redefinition error at it (`c_redefinition`, `c_parameter_redefinition`).
+The RD parser checks a declaration's name and binds it in one read of the entries the bind logs (`declare_checked`):
+a name its check refuses is not bound, and a declaration it accepts pays no call for the check.
 
 The table decides each ambiguity at the token where it arises. A `(` opens a cast, a compound
 literal or a `sizeof`/`_Alignof` type operand when the token after it starts a type name: a type
