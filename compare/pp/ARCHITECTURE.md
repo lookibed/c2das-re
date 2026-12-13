@@ -85,9 +85,10 @@ It starts clang, so it lives outside `frontend/`, whose code starts no process
   6.10.3.5 examples and macro tricks (`std/`), the hide-set tests (`hideset/`, `hideset2/`), the
   pragmas whose operands come from a macro, clang's `-E` stream and its refusals
   (`pragma_operands/`), the macro libraries' units (`macrolibs/`), and the oracle's own units: `impl_line.c`
-  (`__LINE__` in a call over two lines), which the preprocessor reads as clang, and `impl_colons.c`
-  (a colon an argument puts beside a colon of the body), a known difference (both in
-  `corpus/pp6.txt`), and `impl_ucn.c` (a named UCN in a name), which it reads as clang (a test's unit).
+  (`__LINE__` in a call over two lines), `impl_colons.c` (a colon an argument puts beside a colon
+  of the body) and `impl_prefixes.c` (a literal beside a name that prefixes one in C++), whose `-E`
+  text reads back otherwise than clang's own tokens, all three in `corpus/pp6.txt`, and
+  `impl_ucn.c` (a named UCN in a name), a test's unit; the preprocessor reads each as clang.
 - The tests are `compare/tests/test_pp_oracle.das`.
 
 ## 2. What is compared {#flags}

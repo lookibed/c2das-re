@@ -21,8 +21,21 @@ nothing.
 A unit the preprocessor reads as clang does is clean; one it reads otherwise differs. The clang
 is Dumper A's (`default_clang`, `$PATH_TO_LIBCLANG/bin/clang`), and nothing here checks its
 version against `VERSIONS.md`'s pin yet (queue row 272b). No other preprocessor votes: where clang
-and the preprocessor disagree the difference is the preprocessor's defect or the oracle's reading of
-clang, each a line of `known_differences.txt` whose cause names the queue row that closes it.
+and the preprocessor disagree the difference is the preprocessor's defect, a line of
+`known_differences.txt` whose cause names the queue row that closes it.
+
+clang's side is clang's own token stream, the one its preprocessor hands out. Its `-E -P` text,
+re-lexed by `-dump-tokens` (`ARCHITECTURE.md#flags`), gives each token its printed line, `at_bol`
+and the pragma lines, but the printer sets two tokens side by side where its rule for C sees no
+paste and the lexer reads one: two colons print as `::`, and a name `u`, `U`, `u8`, `R` or `LR`
+beside a literal as one prefixed literal - prefixes the rule knows only in C++ (`L` gets its
+blank). So every unit is also token-dumped itself under the same flags at `ORACLE_EPOCH`
+(`clang_unit_tokens`, three clang processes a unit), and where the two part the same bytes
+otherwise the printed run takes the own stream's tokens, placed at their bytes (`clang_as_own`).
+Elsewhere the printed tokens stand, as `-E` is the stream the preprocessor's print view follows: a
+name the printer writes otherwise (a UCN as UTF-8), and a stretch where the two streams differ -
+`#embed`'s list, which the own stream holds as one annotation, or a pragma `-E` prints and leaves
+unrun - up to the next pair of tokens they spell alike.
 
 In a corpus list, a unit clang refuses is no reference failure. It is refused by both only when
 the preprocessor's first error stands where clang's first error does, the same presumed file base
@@ -40,8 +53,8 @@ A unit's difference line is the preprocessor's part alone (`pp_answer`, `pp6_dif
 first difference from clang, `clang [...] | pp [...]`; on a unit clang refuses, `pp accepts what
 clang refuses at <file>:<line>: <clang's error text>` - clang's first error place and text, so a
 change in clang's refusal changes the line - or where both first errors stand; its first error; or
-its pragma count. `known_differences.txt` - the preprocessor's own differences on the corpus lists
-and the oracle's misreadings of clang, its debt - holds a path suffix, the line and its cause,
+its pragma count. `known_differences.txt` - the preprocessor's own differences on the corpus lists,
+its debt - holds a path suffix, the line and its cause,
 tab-separated (`--known-differences` reads another file in its place, the way a test pins the class
 with no debt committed). It pins the line: an entry passes its unit only when the run gives that
 line (`count_pp6`), so a listed unit whose difference changed fails, printed with the line that
