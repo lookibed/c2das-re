@@ -250,12 +250,13 @@ def c_take_marks(var lit : CirExpr?; var x : CirExpr?) {
     lit.macro_args <- x.macro_args
 }
 
-//! The C-IR node of folded value `f` of pool type `t`: a literal, negated for a negative value.
+//! The C-IR node of folded value `f` of pool type `t`: one literal, as `docs/c-ir-spec.md` spells a
+//! floating value clang folds - `-` before a negative one, `inf`, `nan(0x0)`.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-special-values")]
 def c_float_node(r : CIr; f : CFloatValue; t : int) : CirExpr? {
     let u = unq(r, t)
     let text = c_float_text(f, c_float_kind(r, u))
-    var lit = new CirExpr(e = "float_lit", t = u, v = text.text)
-    return text.neg ? new CirExpr(e = "un", op = "neg", t = u, a = lit) : lit
+    return new CirExpr(e = "float_lit", t = u, v = text.neg ? "-{text.text}" : text.text)
 }
 
 // the pool type `int`
@@ -843,7 +844,7 @@ def private fold_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
 def private fold_cast(r : CIr; x : CirExpr?; var v : int64&) : bool {
     var inner = 0l
     if (x.a != null && x.a.e == "float_lit" && is_bool(r, x.t)) {
-        v = x.a.v != "0x0p+0" ? 1l : 0l
+        v = x.a.v != "0x0p+0" && x.a.v != "-0x0p+0" ? 1l : 0l
         return true
     } elif (x.a != null && x.a.e == "float_lit" && c_float_integer(x.a.v, inner)) {
         // a floating constant's value the integer type does not hold is no integer constant (C11 6.3.1.4p1)
@@ -1612,49 +1613,19 @@ def c_fn_constrained(p : CParser; body : CNodeRec) : bool {
     return false
 }
 
-//! Floating operation `x` negated where clang folds it to a NaN from operands that are none
-//! (`0/0`, `inf - inf`, `0 * inf`): clang's NaN is positive, das's run-time one on x86-64 negative;
-//! else `x`.
+//! Floating operation `x` as the literal of clang's NaN fold (`c_float_node`) where its operands fold
+//! and it folds to a NaN: an invalid one (`0/0`, `inf - inf`, `0 * inf`) clang's positive NaN, das's
+//! run-time one on x86-64 negative; one of a NaN operand that operand, the left one first, whose
+//! sign das's folding flips (`NaN * -1.0` read as a negation); else `x`.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
 def c_nan_signed(var r : CIr; var x : CirExpr?) : CirExpr? {
     return x if (!is_float(r, x.t))
     var v, a, b : CFloatValue
-    return x if (!c_fold_float(r, x, v) || !v.nan || !c_fold_float(r, x.a, a) || a.nan || !c_fold_float(r, x.b, b) || b.nan)
-    return new CirExpr(e = "un", op = "neg", t = x.t, a = x)
-}
-
-//! Expression `x` with each floating literal whose value is an infinity or a NaN replaced by the
-//! expression das evaluates to that value - das has no literal for either: `1.0 / 0.0` of the
-//! literal's type for an infinity, `-(0.0 / 0.0)` for a NaN, positive as clang's.
-[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-special-values")]
-def c_special_values_built(var r : CIr; var x : CirExpr?) : CirExpr? {
-    return x if (x == null)
-    if (x.e == "float_lit") {
-        return x if (x.v != "inf" && x.v != "nan")
-        let u = x.t
-        let nan = x.v == "nan"
-        let kind = c_float_kind(r, u)
-        let one = c_float_text(c_float_of_int(nan ? 0l : 1l, false), kind).text
-        let zero = c_float_text(c_float_of_int(0l, false), kind).text
-        r.float_spellings |> erase(intptr(x))
-        delete_expr(x)
-        var q = new CirExpr(e = "bin", op = "div", t = u, a = new CirExpr(e = "float_lit", t = u, v = one), b = new CirExpr(e = "float_lit", t = u, v = zero))
-        return nan ? new CirExpr(e = "un", op = "neg", t = u, a = q) : q
-    }
-    x.a = c_special_values_built(r, x.a)
-    x.b = c_special_values_built(r, x.b)
-    x.c = c_special_values_built(r, x.c)
-    x.fn = c_special_values_built(r, x.fn)
-    x.base = c_special_values_built(r, x.base)
-    x.i = c_special_values_built(r, x.i)
-    x.init = c_special_values_built(r, x.init)
-    for (k in range(length(x.args))) {
-        x.args[k] = c_special_values_built(r, x.args[k])
-    }
-    for (item in x.init_items) {
-        item.v = c_special_values_built(r, item.v)
-    }
-    return x
+    return x if (!c_fold_float(r, x, v) || !v.nan || !c_fold_float(r, x.a, a) || !c_fold_float(r, x.b, b))
+    var lit = c_float_node(r, v, x.t)
+    c_take_marks(lit, x)
+    delete_expr(x)
+    return lit
 }
 
 //! The floating kind of pool type `t` as `c_floats.das` reads it: `float`, `double`, or `long double`,

@@ -20,9 +20,7 @@ let FIXTURES = "converter/tests/fixtures"
 // the lines of a tier's output a daslang defect parts from the native build on the AOT tier alone:
 // a negative NaN das folds to a constant is written `NAN`, the positive one
 // TEMPORARY: lookibed/daScript#115
-let AOT_NAN_SIGN <- ["u_nan fff8000000000000 -nan", "a_nan fff8000000000000 -nan", "ap_local fff8000000000000 -nan", "ap_arg fff8000000000000 -nan", "p_sqrt fff8000000000000 -nan", "a_n_ptr fff8000000000000", "x_exc_local fff8000000000000 -nan", "x_fc_except fff8000000000000 -nan", "x_inner_local fff8000000000000 -nan", "x_after_local fff8000000000000 -nan", "x_acc_inner fff8000000000000 -nan", "x_acc_after fff8000000000000 -nan", "x_up_arg fff8000000000000 -nan", "fe_local fff8000000000000 -nan", "fe_arg fff8000000000000 -nan", "s_before fff8000000000000 -nan", "s_after_arg fff8000000000000 -nan",
-    // Dumper C writes these negative NaN folds as das expressions (frontend section 118), which das folds to a constant
-    "p_neg fff8000000000000 -nan", "nm_mul fff8000000000000", "nm_rmul fff8000000000000", "nm_div fff8000000000000", "nm_rdiv fff8000000000000", "nm_add fff8000000000000", "nm_radd fff8000000000000", "nm_sub fff8000000000000", "nm_rsub fff8000000000000", "nn_mul fff8000000000000", "nn_add fff8000000000000", "sg_zn fff8000000000000"]
+let AOT_NAN_SIGN <- ["u_nan fff8000000000000 -nan", "a_nan fff8000000000000 -nan", "ap_local fff8000000000000 -nan", "ap_arg fff8000000000000 -nan", "p_sqrt fff8000000000000 -nan", "a_n_ptr fff8000000000000", "x_exc_local fff8000000000000 -nan", "x_fc_except fff8000000000000 -nan", "x_inner_local fff8000000000000 -nan", "x_after_local fff8000000000000 -nan", "x_acc_inner fff8000000000000 -nan", "x_acc_after fff8000000000000 -nan", "x_up_arg fff8000000000000 -nan", "fe_local fff8000000000000 -nan", "fe_arg fff8000000000000 -nan", "s_before fff8000000000000 -nan", "s_after_arg fff8000000000000 -nan"]
 
 // `out` without the log's `[I] ` lines
 def private program_lines(out : string) : string => join([for (ln in split(out, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n")

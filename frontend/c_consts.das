@@ -628,8 +628,8 @@ def private holds_floating_op(r : CIr; x : CirExpr?) : bool {
 
 // scalar item `x` replaced by its value folded in the rounding direction in force, where clang's
 // code generation writes that value and das's arithmetic, nearest, would not: under a directed
-// rounding - an infinite or NaN value too, its literal handed on as the expression das evaluates to
-// it (`c_special_values_built`)
+// rounding - an infinite or NaN value too, one literal (`c_float_node`) - and a NaN value in any
+// direction
 def private fold_item(var r : CIr; var x : CirExpr?&) {
     return if (x == null)
     x = wide_shifts_folded(r, x)
@@ -639,7 +639,9 @@ def private fold_item(var r : CIr; var x : CirExpr?&) {
     var folded : CirExpr?
     if (is_float(r, x.t)) {
         var f : CFloatValue
-        if (directed && c_fold_float(r, x, f)) {
+        // a NaN value is one literal in any direction: das's arithmetic signs an invalid operation's
+        // NaN apart from clang's fold, and the C-IR spells a fold once (`c_float_node`)
+        if (c_fold_float(r, x, f) && (directed || f.nan)) {
             folded = c_float_node(r, f, x.t)
         }
     } elif (is_int(r, x.t)) {
@@ -659,7 +661,7 @@ def private fold_item(var r : CIr; var x : CirExpr?&) {
 }
 
 // item `x` with each floating operation clang's evaluator folds to a NaN from operands that are none
-// negated (`c_nan_signed`), innermost first: under constrained floating point the builder leaves
+// its positive NaN literal (`c_nan_signed`), innermost first: under constrained floating point the builder leaves
 // them for the item, the one place clang folds them
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
 def private nan_signed_item(var r : CIr; var x : CirExpr?) : CirExpr? {
