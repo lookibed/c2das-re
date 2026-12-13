@@ -3851,7 +3851,7 @@ def private untyped_typed_order(lx : CLrLexer) : bool {
 // name's function declarator holds no identifier list, and token kind `k` after it - a prefix's end among them - is
 // none a declarator ends at, as the RD parser's `typed_order` decides: no implicit-int error at its reduce
 def private untyped_typed_end(lx : CLrLexer; d, k : int) : bool {
-    return false if (lx.untyped_name < 0 || k == int(CTok.SEMI) || k == int(CTok.COMMA) || k == int(CTok.ASSIGN) || k == int(CTok.ASM)
+    return false if (k == int(CTok.SEMI) || k == int(CTok.COMMA) || k == int(CTok.ASSIGN) || k == int(CTok.ASM)
         || k == int(CTok.ATTRIBUTE) || k == int(CTok.LBRACE))
     return untyped_typed_order(lx) && c_lr_identifier_list(lx.cp, d) != c_name_function(lx.cp.ast, d)
 }
