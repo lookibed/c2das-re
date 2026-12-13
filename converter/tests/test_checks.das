@@ -17,8 +17,8 @@ require ../dumper_a.das
 //! a fixed array panics in the checked module and reads the next field in the unchecked one.
 
 let FIXTURE = "converter/tests/fixtures/p7_unchecked.c"
-let SAFE_SHA = "d98e44fcb895fccf92fb58c66973380d49aee16e27630961e47f24160b5e04ce"
-let OFF_SHA = "4ade977a791e4e75a9fca8bfc9b82833ac8223244e8a29e93493a009571183f6"
+let SAFE_SHA = "530745341d065ba38185b976cfc840d735d0d81c3d1bb8fcc554232018f8ff41"
+let OFF_SHA = "63104199ec5e1c4b0f88c6f657f8e382c0a3e925a28b9e61046b7723cc8544ab"
 
 var work_root : string
 var safe : ConvertResult

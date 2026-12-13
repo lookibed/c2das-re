@@ -337,3 +337,32 @@ def test_embed_items(t : T?) {
     t |> equal(embed_inits_of("int f[] = \{\n#\\\nembed \"hi.bin\"\n\};\n"), "error: t.c:2:1: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
     t |> equal(embed_inits_of("int f[] = \{\n# \\\n  embed \"hi.bin\"\n\};\n"), "error: t.c:2:1: an #embed of more than one byte among initializer items (an EmbedExpr) is not typed yet")
 }
+
+// An anonymous member of a union in an initializer: clang 22.1.8 accepts each form with no diagnostic.
+
+let ANONYMOUS_UNION = "union UV \{ struct \{ int a, b; \}; int s; \}; "
+
+[test(description = "a union whose first member is an anonymous struct takes its initializer through that member, as clang's semantic form holds it: a braced value, positional items with elided braces, a designator naming a field of the anonymous member, two such designators, a designator naming another member; the union inside a struct with elided braces; a struct's anonymous union reached positionally and through designators (clang 22.1.8 accepts each: probes f8/u01-u08)")]
+def test_anonymous_union_member(t : T?) {
+    t |> run("braced, positional, designated") @(t : T?) {
+        t |> equal(inits_of(ANONYMOUS_UNION + "union UV g = \{\{6, 5\}\};"), "g:union UV=\{0:\{0:6, 1:5\}\}")
+        t |> equal(inits_of(ANONYMOUS_UNION + "union UV g = \{1, 2\};"), "g:union UV=\{0:\{0:1, 1:2\}\}")
+        t |> equal(inits_of(ANONYMOUS_UNION + "union UV h = \{.b = 8\};"), "h:union UV=\{0:\{1:8\}\}")
+        t |> equal(inits_of(ANONYMOUS_UNION + "union UV h = \{.b = 8, .a = 7\};"), "h:union UV=\{0:\{0:7, 1:8\}\}")
+        t |> equal(inits_of(ANONYMOUS_UNION + "union UV k = \{.s = 4\};"), "k:union UV=\{1:4\}")
+    }
+    t |> run("inside a struct") @(t : T?) {
+        t |> equal(inits_of(ANONYMOUS_UNION + "struct W \{ union UV u; int z; \} w = \{1, 2, 3\};"), "w:struct W=\{0:\{0:\{0:1, 1:2\}\}, 1:3\}")
+        let s = "struct S \{ int x; union \{ struct \{ int a, b; \}; long l; \}; int y; \}; "
+        t |> equal(inits_of(s + "struct S s1 = \{1, 2, 3, 4\};"), "s1:struct S=\{0:1, 1:\{0:\{0:2, 1:3\}\}, 2:4\}")
+        t |> equal(inits_of(s + "struct S s2 = \{.a = 5, 6, .y = 7\};"), "s2:struct S=\{1:\{0:\{0:5, 1:6\}\}, 2:7\}")
+        t |> equal(inits_of(s + "struct S s3 = \{.x = 9, .l = 10, 11\};"), "s3:struct S=\{0:9, 1:\{1:IntegralCast<long>(10)\}, 2:11\}")
+    }
+    t |> run("automatic") @(t : T?) {
+        t |> equal(inits_of(ANONYMOUS_UNION + "void f(void) \{ union UV u = \{1, 2\}; union UV v = \{.b = 8\}; \}"), "u:union UV=\{0:\{0:1, 1:2\}\} ; v:union UV=\{0:\{1:8\}\}")
+    }
+    t |> run("character arrays of pr87053") @(t : T?) {
+        t |> equal(inits_of("const union \{ struct \{ char x[4]; char y[4]; \}; struct \{ char z[8]; \}; \} u = \{\{\"1234\", \"567\"\}\};"),
+                   "u:union =\{0:\{0:str<char[4]>, 1:str<char[4]>\}\}")
+    }
+}
