@@ -7,7 +7,13 @@ struct Cell { short s; int x; };
 struct T { char c; struct Cell cells[5]; };
 enum E { E0, E1 };
 #define P(i, m) printf("%zu\n", offsetof(struct T, cells[i].m));
-int main(void) {
+/* indices clang's evaluator folds and no integer constant expression gives: a `const` object with a
+   constant initializer, at file scope, a local one, a comma whose discarded operand is a run-time read */
+static const int k = 2;
+unsigned long g = offsetof(struct T, cells[k].x);
+int main(int argc, char **argv) {
+  const int lk = 3;
+  printf("%lu\n", g); P(k, x) P(lk, x) P((argc, 2), x)
   P((unsigned char)200, x) P((unsigned char)127, x) P((unsigned char)128, s) P((unsigned char)-1, s)
   P((unsigned short)65535, s) P((unsigned short)32767, s) P((unsigned short)32768, s)
   P(0x80000000u, s) P(0x7fffffffu, s) P(-1u, x) P(-1ul, x) P(200u, s) P(0xffffffffffffffffull, x)

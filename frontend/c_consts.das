@@ -79,7 +79,7 @@ def private offsetof_node(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
     } elif (length(path) > 1 || desig.next >= 0) {
         return offsetof_path(r, p, rec, node.b, node.tok)
     } elif (r.pool[rec].fields[path[0]].is_bitfield) {
-        c_reject(r, p, desig.tok, "an offsetof of a bit-field")
+        c_clang_error(r, c_where(p.unit, desig.tok), "cannot compute offset of bit-field '{name}'")
         return null
     }
     return new CirExpr(e = "offsetof", t = c_size_t(r), of_t = rec, field = path[0], trait_v = uint64(field_bytes(r, rec, path[0])))
@@ -135,9 +135,9 @@ def private offsetof_path(var r : CIr; var p : CParser; rec, d, tok : int) : Cir
             }
             var v = 0l
             var index_t = -1
-            if (!c_fold_node_type(r, p, dn.a, v, index_t)) {
+            if (!folded_index(r, p, dn.a, v, index_t)) {
                 if (empty(r.err)) {
-                    c_refuse(r, p, tok, "an offsetof of a member path whose index is not an integer constant expression", ", which Dumper A does not lower")
+                    c_refuse(r, p, tok, "an offsetof of a member path whose index clang's evaluator does not fold (a run-time offset)", ", which Dumper A does not lower")
                 }
                 return null
             }
@@ -148,6 +148,20 @@ def private offsetof_path(var r : CIr; var p : CParser; rec, d, tok : int) : Cir
         at = dn.next
     }
     return new CirExpr(e = "int_lit", t = c_size_t(r), v = "{uint64(bytes)}")
+}
+
+// the value of `offsetof` index node `n` into `v` and its pool type into `t`, folded as clang's
+// evaluator folds the whole `offsetof` (`clang_Cursor_Evaluate`): a `const` integer object with a
+// constant initializer read as its value, a comma's discarded operand unread
+def private folded_index(var r : CIr; var p : CParser; n : int; var v : int64&; var t : int&) : bool {
+    let folds_consts = r.folds_consts
+    let ignores_discarded = r.ignores_discarded
+    r.folds_consts = true
+    r.ignores_discarded = true
+    let folded = c_fold_node_type(r, p, n, v, t)
+    r.folds_consts = folds_consts
+    r.ignores_discarded = ignores_discarded
+    return folded
 }
 
 // clang's error that pool record `rec` has no member `name`, at the builtin's token `tok`: a record

@@ -114,7 +114,7 @@ def test_offsetof_refusals(t : T?) {
     t |> equal(consts_of("unsigned long g = __builtin_offsetof(int, x);"), "error: t.c:1:19: an offsetof of other than a complete struct or union is invalid C, which clang rejects")
     t |> equal(consts_of("struct Z; unsigned long g = __builtin_offsetof(struct Z, x);"), "error: t.c:1:29: an offsetof of other than a complete struct or union is invalid C, which clang rejects")
     t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, zz);"), "error: t.c:1:159: no member named 'zz' in 'S'")
-    t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, bits);"), "error: t.c:1:188: an offsetof of a bit-field is invalid C, which clang rejects")
+    t |> equal(consts_of(RECORD + "unsigned long g = __builtin_offsetof(struct S, bits);"), "error: t.c:1:188: cannot compute offset of bit-field 'bits'")
     t |> equal(consts_of("struct S \{ int a; \}; unsigned long g = __builtin_offsetof(typeof(yy), a);"), "error: t.c:1:66: use of undeclared identifier 'yy'")
 }
 
@@ -148,7 +148,36 @@ def test_offsetof_path_errors(t : T?) {
     t |> equal(consts_of(RECORD + PATHS + "unsigned long g = __builtin_offsetof(struct P, c.x);"), "error: t.c:1:266: offsetof requires struct, union, or class type, 'char' invalid")
     t |> equal(consts_of(RECORD + PATHS + "unsigned long g = __builtin_offsetof(struct P, s[1]);"), "error: t.c:1:267: offsetof requires array type, 'struct S' invalid")
     // queue row 249: Dumper A refuses an index clang's evaluator does not fold (converter/dumper_a.das:6863)
-    t |> equal(consts_of(RECORD + PATHS + "int f(int i) \{ return __builtin_offsetof(struct P, arr[i]); \}"), "error: t.c:1:239: an offsetof of a member path whose index is not an integer constant expression is not typed yet, which Dumper A does not lower")
+    t |> equal(consts_of(RECORD + PATHS + "int f(int i) \{ return __builtin_offsetof(struct P, arr[i]); \}"), "error: t.c:1:239: an offsetof of a member path whose index clang's evaluator does not fold (a run-time offset) is not typed yet, which Dumper A does not lower")
+}
+
+[test(description = "offsetof of a member path whose index clang's evaluator folds and no integer constant expression gives: a `const` integer object with a constant initializer, at file scope, a block's static or automatic one, of a wider or a narrower type, a member of a `const` struct object, an element of a `const` array, a comma whose discarded operand is a parameter's read or a call - clang's offset, as Dumper A writes it (clang 22.1.8 native: p/i_*.c of the record row249-auditfix-bada99fd)")]
+def test_offsetof_folded_index(t : T?) {
+    t |> equal(consts_of(RECORD + PATHS + "static const int k = 2; unsigned long g = __builtin_offsetof(struct P, arr[k]);"),
+               "t__k:int=2<int> ; g:unsigned long=0x28<unsigned long>")
+    t |> equal(consts_of(RECORD + PATHS + "int f(void) \{ const int k = 3; static const char n = 1; return __builtin_offsetof(struct P, arr[k]) + __builtin_offsetof(struct P, arr[n]); \}"),
+               "f_n:char=IntegralCast<char>(1<int>) ; return IntegralCast<int>(binadd<unsigned long>(0x2c<unsigned long>, 0x24<unsigned long>))")
+    t |> equal(consts_of(RECORD + PATHS + "static const long long k = 2; static const struct \{ int m; \} ks = \{ 1 \}; static const int ka[] = \{ 0, 3 \}; unsigned long g1 = __builtin_offsetof(struct P, arr[k]); unsigned long g2 = __builtin_offsetof(struct P, arr[ks.m]); unsigned long g3 = __builtin_offsetof(struct P, arr[ka[1]]);"),
+               "t__k:long long=IntegralCast<long long>(2<int>) ; t__ks:struct =\{1<int>\} ; t__ka:int[2]=\{0<int>, 3<int>\} ; g1:unsigned long=0x28<unsigned long> ; g2:unsigned long=0x24<unsigned long> ; g3:unsigned long=0x2c<unsigned long>")
+    t |> equal(consts_of(RECORD + PATHS + "int g(void); int f(int argc) \{ return __builtin_offsetof(struct P, arr[(argc, 2)]) + __builtin_offsetof(struct P, arr[(g(), 1)]); \}"),
+               "return IntegralCast<int>(binadd<unsigned long>(0x28<unsigned long>, 0x24<unsigned long>))")
+}
+
+[test(description = "offsetof of a member path whose index clang's evaluator does not fold is refused at the builtin, as Dumper A refuses it: a `const volatile` object, an `extern const` one with no initializer, a `const` one with a run-time initializer, a `const` parameter, a conditional choosing by a run-time value (clang 22.1.8: a static initializer of each is not a compile-time constant, p/i_*.c of the record row249-auditfix-bada99fd; queue row 254)")]
+def test_offsetof_unfolded_index(t : T?) {
+    for (form in ["const volatile int k = 2; int f(void) \{ return __builtin_offsetof(struct P, arr[k]); \}",
+                  "extern const int k; int f(void) \{ return __builtin_offsetof(struct P, arr[k]); \}",
+                  "int f(int a) \{ const int k = a; return __builtin_offsetof(struct P, arr[k]); \}",
+                  "int f(const int k) \{ return __builtin_offsetof(struct P, arr[k]); \}",
+                  "int f(int a) \{ return __builtin_offsetof(struct P, arr[a ? 2 : 1]); \}"]) {
+        t |> success(find(consts_of(RECORD + PATHS + form), "whose index clang's evaluator does not fold (a run-time offset) is not typed yet, which Dumper A does not lower") >= 0, form)
+    }
+}
+
+[test(description = "a static whose `offsetof` member path's offset is 0, written `0x0`, is a zero object: under `#pragma clang section bss` naming a startup table it is refused as Dumper A refuses it, where clang places it in that table and the native run crashes (p/s_bss.c of the record row249-auditfix-bada99fd)")]
+def test_offsetof_zero_path_section(t : T?) {
+    t |> equal(consts_of(RECORD + PATHS + "struct Z \{ struct S s; \};\n#pragma clang section bss=\".init_array\"\nunsigned long g = __builtin_offsetof(struct Z, s.c);"),
+               "error: t.c:3:15: `g`: the section '.init_array' a `#pragma clang section` gives it, which acts outside the C-IR, is not typed yet")
 }
 
 [test(description = "offsetof of a record defined only after the use is invalid C, as clang rejects an incomplete type there: in an array size, a function body, and after a pointer declaration built the record early")]

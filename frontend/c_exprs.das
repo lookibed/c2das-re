@@ -323,22 +323,26 @@ def private held_in(r : CIr; t : int; v : int64) : int64 {
 //! Whether C-IR call `x` is `__builtin_expect(v, e)`, whose value is `v`.
 def c_is_expect(x : CirExpr?) : bool => x.e == "call" && x.fn != null && x.fn.e == "cast" && x.fn.a != null && x.fn.a.e == "ref" && x.fn.a.name == "__builtin_expect" && length(x.args) == 2
 
+//! The value of C-IR `int_lit` text `text`, its bits as `int64`: msvc's wrapped `ll` literal is
+//! written `-N`, an `offsetof` member path's Dumper A's `0x` hexadecimal.
+def c_int_lit_value(text : string) : int64 {
+    let negative = starts_with(text, "-")
+    let digits = negative ? slice(text, 1) : text
+    let hex = starts_with(digits, "0x")
+    var u = 0ul
+    for (ch in hex ? slice(digits, 2) : digits) {
+        u = hex ? u * 16ul + uint64(ch >= 'a' ? ch - 'a' + 10 : ch - '0') : u * 10ul + uint64(ch - '0')
+    }
+    return negative ? -int64(u) : int64(u)
+}
+
 //! The value of integer constant expression `x` (C11 6.6) into `v`: literals, integer casts, the
 //! unary, binary, logical and conditional operators, `sizeof`, `__builtin_expect`; false for any other node.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-constants")]
 def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
     return false if (x == null || !is_int(r, x.t))
     if (x.e == "int_lit") {
-        // msvc's wrapped `ll` literal is written `-N`, its value; an `offsetof` member path's is
-        // Dumper A's `0x` hexadecimal
-        let negative = starts_with(x.v, "-")
-        let digits = negative ? slice(x.v, 1) : x.v
-        let hex = starts_with(digits, "0x")
-        var u = 0ul
-        for (ch in hex ? slice(digits, 2) : digits) {
-            u = hex ? u * 16ul + uint64(ch >= 'a' ? ch - 'a' + 10 : ch - '0') : u * 10ul + uint64(ch - '0')
-        }
-        v = held_in(r, x.t, negative ? -int64(u) : int64(u))
+        v = held_in(r, x.t, c_int_lit_value(x.v))
         return true
     } elif (x.e == "sizeof_v" || x.e == "alignof_v" || x.e == "offsetof") {
         v = int64(x.trait_v)
@@ -365,7 +369,8 @@ def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
 
 // the value of binary operator node `x` into `v`, and of a `const` object's reference, a member or
 // element read of a `const` aggregate, a read through a pointer and a comma where an array size is
-// folded as GNU's extension folds it (`CTypes.folds_consts`)
+// folded as GNU's extension folds it (`CTypes.folds_consts`), the comma's discarded operand unread
+// where an `offsetof` index is folded (`CTypes.ignores_discarded`)
 def private fold_operation(r : CIr; x : CirExpr?; var v : int64&) : bool {
     var f : CFloatValue
     if (x.e == "bin") {
@@ -378,7 +383,7 @@ def private fold_operation(r : CIr; x : CirExpr?; var v : int64&) : bool {
         let read = item_read(r, x, f) || (through_pointer(x) && active_through(r, x) && read_through(r, object_address(r, x), x.t, f))
         return read && c_float_truncated(f, !r.pool[unq(r, x.t)].is_signed, v)
     }
-    return x.e == "comma" && discarded_folds(r, x.a) && c_fold(r, x.b, v)
+    return x.e == "comma" && (r.ignores_discarded || discarded_folds(r, x.a)) && c_fold(r, x.b, v)
 }
 
 // the value of unary operator node `x` into `v`; `!` reads a pointer operand's truth, a dereference
