@@ -65,6 +65,8 @@ struct Emitter {
     renames : table<string; string>
     unsafe_used : bool
     empty_literal : bool
+    // TEMPORARY: lookibed/daScript#98 and #119 - each `fp_constant_kept` variable the module reads, by name to its declaration
+    fp_constants : table<string; string>
     global_order : table<string; int>
     global_initialized : table<string>
     // das's initialization-loop graph over the part: its globals with an initializer and its
@@ -245,6 +247,8 @@ struct SharedDefs {
     constants : table<string; string>
     constant_order : array<string>
     requires : table<string>
+    // TEMPORARY: lookibed/daScript#98 and #119 - the `fp_constant_kept` variables the bodies read, by name to the declaration
+    fp_constants : table<string; string>
 }
 
 //! The facts of a whole program the emitter reads in each of its modules: the functions it
@@ -409,7 +413,7 @@ let DIALECT_INIT = "c2das_dialect"
 let EMPTY_LITERAL = "c2das_empty"
 
 //! Every name the emitter spells bare in a module besides the program's own (`reserved_das_names`).
-let EMITTED_NAMES <- [VOLATILE_LOAD, VOLATILE_STORE, VA_BEGIN, VA_INT, VA_DOUBLE, VA_POINTER, VA_RECORD, VA_REST, END_INDEX, ENUM_FROM_INT, CSTR_ARRAY, CSTR, INT_OF, DO_WHILE, JMP_TARGET, JMP_RETHROW, UNIT_BYTES, LONG_BITS_GLOBAL, SIGNAL_MSVC, RUNTIME_INIT, ARGC, ARGV, C_MAIN, "main", LAYOUT_CHECK, LATE_BIND, INIT_GLOBALS, DIALECT_INIT, EMPTY_LITERAL, "memcpy"]
+let EMITTED_NAMES <- [VOLATILE_LOAD, VOLATILE_STORE, VA_BEGIN, VA_INT, VA_DOUBLE, VA_POINTER, VA_RECORD, VA_REST, END_INDEX, ENUM_FROM_INT, CSTR_ARRAY, CSTR, INT_OF, DO_WHILE, JMP_TARGET, JMP_RETHROW, UNIT_BYTES, LONG_BITS_GLOBAL, SIGNAL_MSVC, RUNTIME_INIT, ARGC, ARGV, C_MAIN, "main", LAYOUT_CHECK, LATE_BIND, INIT_GLOBALS, DIALECT_INIT, EMPTY_LITERAL, "memcpy", "c2das_fp_minus_one", "c2das_fp_minus_zero", "c2das_fp_minus_one_f", "c2das_fp_minus_zero_f", "c2das_fp_zero_f"]
 
 //! The public names of the c_runtime modules a converted module may require, each top-level
 //! function, global, type and call macro of `c_runtime/c_runtime/*.das` (repo root);
@@ -1519,7 +1523,8 @@ def private assignment_text(var em : Emitter; tu : CirTu; x : CirExpr; loc : Cir
     let compound = empty(x.op) && of_field < 0 && whole < 0 ? self_operation(tu, x) : null
     if (compound != null) {
         // `x = x op y` is das's `x op= y`, `y` the integer it is in the plain form's sum
-        let y = wrap_pair(tu, x.b) != null ? wrap_operand(em, tu, compound.b, x.a.t, loc) : stored(em, emit_expr(em, tu, compound.b, loc), tu, x.a.t)
+        var y = wrap_pair(tu, x.b) != null ? wrap_operand(em, tu, compound.b, x.a.t, loc) : stored(em, emit_expr(em, tu, compound.b, loc), tu, x.a.t)
+        y = fp_constant_kept(em, tu, compound.op, compound.t, compound.b, y, false, loc)
         return "{lhs.text} {BIN_SPELLING?[compound.op] ?? ""}= {wrap(y, (BIN_PREC?[compound.op] ?? 0) + 1)}"
     }
     var rhs = stored(em, emit_expr(em, tu, x.b, loc), tu, x.a.t)
@@ -1532,6 +1537,7 @@ def private assignment_text(var em : Emitter; tu : CirTu; x : CirExpr; loc : Cir
     if (empty(x.op)) {
         return "{lhs.text} = {rhs.text}"
     }
+    rhs = fp_constant_kept(em, tu, x.op, x.b.t, x.b, rhs, false, loc)
     let spelled = BIN_SPELLING?[x.op] ?? ""
     let prec = BIN_PREC?[x.op] ?? 0
     if (kind_of(tu, x.a.t) == "ptr") {
@@ -1598,6 +1604,7 @@ def private volatile_assignment(var em : Emitter; tu : CirTu; x : CirExpr; loc :
     if (empty(x.op)) {
         return "{VOLATILE_STORE}({target}, {rhs.text})"
     }
+    rhs = fp_constant_kept(em, tu, x.op, x.b.t, x.b, rhs, false, loc)
     let spelled = BIN_SPELLING?[x.op] ?? ""
     let prec = BIN_PREC?[x.op] ?? 0
     let current = "{VOLATILE_LOAD}({target})"
@@ -3270,7 +3277,65 @@ def private emit_binary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc)
     if (pointer_lhs || pointer_rhs) {
         return pointer_arithmetic(em, tu, x, lhs, rhs, loc)
     }
+    lhs = fp_constant_kept(em, tu, x.op, x.t, x.a, lhs, true, loc)
+    rhs = fp_constant_kept(em, tu, x.op, x.t, x.b, rhs, false, loc)
     return value("{wrap(lhs, prec)} {spelled}{OPERATOR_MARK} {wrap(rhs, prec + 1)}", prec)
+}
+
+// the value of `x`, a floating literal, its negation or either converted to a floating type
+// (`-1`, `-1.0f` in a `double` product), into `v`: false for any other operand
+def private fp_literal_value(x : CirExpr const?; var v : double&) : bool {
+    if (x.e == "float_lit") {
+        let text = unsafe(reinterpret<uint8?>(x.v))
+        v = unsafe(crt::strtod(text, null))
+        return true
+    }
+    if (x.e == "un" && x.op == "neg" && fp_literal_value(x.a, v)) {
+        v = -v
+        return true
+    }
+    if (x.e == "cast" && x.cast_kind == "FloatingCast") {
+        return fp_literal_value(x.a, v)
+    }
+    if (x.e != "cast" || x.cast_kind != "IntegralToFloating") {
+        return false
+    }
+    // an integer's negation is the integer's: `-0` converts to +0.0
+    let negated = x.a.e == "un" && x.a.op == "neg"
+    let digits = negated ? x.a.a : x.a
+    if (digits.e != "int_lit") {
+        return false
+    }
+    let n = try_to_int64(digits.v) ?? 0l
+    v = double(negated ? -n : n)
+    return true
+}
+
+// operand `e` (C-IR `operand`) of operation `op` in type `t`, `left` its left one, an assignment's
+// right side among them: the constant of a floating `x * -1`, `-1 * x`, `x / -1`, `-0.0 - x` and
+// float `0.0f - x` read from a private module variable, any other operand as it is
+// TEMPORARY workaround for lookibed/daScript#98 (`x * -1`, `-1 * x`, `-0.0 - x`, float `0.0f - x`:
+// das rewrites them to `-x`, which flips a NaN operand's sign) and lookibed/daScript#119 (`x / -1`:
+// the JIT and exe compile it as the negation); a module variable is no constant to either
+[arch(at="ARCHITECTURE_EMITTER_TEXT.md#fp-constant-kept")]
+def private fp_constant_kept(var em : Emitter; tu : CirTu; op : string; t : int; operand : CirExpr const?; e : Em; left : bool; loc : CirLoc) : Em {
+    let spelled = kind_of(tu, t) == "float" ? das_type(em, tu, t, loc) : ""
+    var v = 1.0lf
+    if ((spelled != "double" && spelled != "float") || !fp_literal_value(operand, v)) {
+        return e
+    }
+    let single = spelled == "float"
+    let negative_zero = v == 0.0lf && (unsafe(reinterpret<uint64>(v)) >> 63ul) != 0ul
+    let minus_one = v == -1.0lf && (op == "mul" || (op == "div" && !left))
+    let zero_minuend = left && op == "sub" && v == 0.0lf && (negative_zero || single)
+    if (!minus_one && !zero_minuend) {
+        return e
+    }
+    let stem = minus_one ? "minus_one" : negative_zero ? "minus_zero" : "zero"
+    let name = "c2das_fp_{stem}{single ? "_f" : ""}"
+    let digits = minus_one ? "-1.0" : negative_zero ? "-0.0" : "0.0"
+    em.fp_constants[name] = "var private {name} : {spelled} = {digits}{single ? "f" : "lf"}"
+    return value(name, PREC_PRIMARY)
 }
 
 // data pointer `x`, an operand of a pointer relation, without the casts to another data pointer type
@@ -4014,6 +4079,11 @@ def private take_shared_needs(var em : Emitter; host : int; text : string) {
     for (r in keys(em.requires)) {
         hosted.requires |> insert(r)
     }
+    for (name, decl in keys(em.fp_constants), values(em.fp_constants)) {
+        if (names_token(text, name)) {
+            hosted.fp_constants[name] = decl
+        }
+    }
 }
 
 // expansion `use` at `level` of node `x` or `st` folded as a call when its verdict and its body
@@ -4206,6 +4276,9 @@ def private emit_hosted_defs(var em : Emitter) {
     }
     for (r in keys(hosted.requires)) {
         em.requires |> insert(r)
+    }
+    for (name, decl in keys(hosted.fp_constants), values(hosted.fp_constants)) {
+        em.fp_constants[name] = decl
     }
     var c_function = false
     for (name in hosted.order) {
@@ -11222,14 +11295,17 @@ def private assemble_module(var em : Emitter) {
     var required <- [for (name in keys(em.requires)); name]
     required |> sort()
     let header = join([for (name in required); "require {name}\n"], "")
-    let empty = em.empty_literal ? "var private {EMPTY_LITERAL} : uint8[1] = fixed_array(uint8(0))\n\n" : ""
+    var inscope fp_kept <- [for (decl in values(em.fp_constants)); "{decl}\n"]
+    sort(fp_kept)
+    let empty = (em.empty_literal ? "var private {EMPTY_LITERAL} : uint8[1] = fixed_array(uint8(0))\n" : "") + join(fp_kept, "")
+    let empty_lines = empty(empty) ? "" : empty + "\n"
     let stack = em.prog.stack_option > 0 ? em.prog.stack_option : MODULE_STACK
     let stack_line = "options stack = {stack}\n"
     let solid_line = em.prog.solid_context ? "options solid_context\n" : ""
     let jit_line = jit_pin ? "options jit_split_modules = 0\n" : ""
     let alias_line = em.has_c_main && !em.prog.strict_aliasing ? "options strict_aliasing = false\n" : ""
     let banner = em.prog.unchecked ? "{GENERATED_BANNER}\n{UNCHECKED_BANNER}" : GENERATED_BANNER
-    em.text = banner + "\noptions gen2\noptions indenting = 4\n" + solid_line + stack_line + alias_line + jit_line + header + "\n" + empty + laid_out(join(em.out, ""))
+    em.text = banner + "\noptions gen2\noptions indenting = 4\n" + solid_line + stack_line + alias_line + jit_line + header + "\n" + empty_lines + laid_out(join(em.out, ""))
 }
 
 //! One file of a converted program: its path under the output folder (a module's `.das`, a

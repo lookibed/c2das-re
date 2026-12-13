@@ -110,6 +110,19 @@ das literal of that type where das spells one with a suffix and the value is in 
 (`int8`, `int16`, `uint16`) keeps the conversion `int16(5)`, as does a named constant (`int64(FRACBITS)`)
 and a character literal (`uint8('a')`). A negative literal is a unary minus, so it binds as one.
 
+### Floating constants das rewrites {#fp-constant-kept}
+
+TEMPORARY workaround for lookibed/daScript#98 and lookibed/daScript#119: the constant operand of a
+floating `x * -1`, `-1 * x`, `-0.0 - x` and float `0.0f - x` (#98) and of `x / -1` (#119) is read from a
+private module variable, so das's rewrite to `-x` (#98) and the JIT's and exe's negation for the
+division (#119), which flip a NaN operand's sign where C's run-time operation keeps it, do not apply. The
+constant is a literal, its negation or either converted (`-1`, `-1.0f` in a `double` product); the
+right side of `*=`, `/=` and of the `x = x * c` das spells `x *= c` is read the same way, since the
+JIT's and the C++ compiler's folds give the same flip there. Each variable
+(`var private c2das_fp_minus_one : double = -1.0lf`, `_minus_zero`, `_f` for `float`, `c2das_fp_zero_f`)
+is declared once per module that reads it, and once in a header's module whose macro def reads it,
+since `[c_macro]` spells the body at the call too.
+
 ### Same-type conversions {#same-type-conversions}
 
 A C conversion between two integer or floating types das spells alike is no conversion: C's
