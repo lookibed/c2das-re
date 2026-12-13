@@ -24,3 +24,10 @@ checkout_if_stale() {
     git clone -q "$url" "$dest"
     git -C "$dest" checkout -q "$pin"
 }
+
+# the first line of a `--version` output on stdin, the white space (space, tab, CR, LF, FF, VT) at
+# both of its ends stripped: the rule of `version_first_line` in `native_reference.das`, one rule
+# for a compiler's version line on both sides (chibicc/tests/test_chibicc.das holds them equal)
+version_line() {
+    head -n 1 | LC_ALL=C sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}

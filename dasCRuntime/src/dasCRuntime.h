@@ -186,13 +186,24 @@ inline int32_t c_fputs(const uint8_t * s, void * f) { return ::fputs((const char
 inline int32_t c_getc(void * f) { return ::getc((FILE *) f); }
 inline int32_t c_fgetc(void * f) { return ::fgetc((FILE *) f); }
 inline int32_t c_fputc(int32_t c, void * f) { return ::fputc(c, (FILE *) f); }
+inline int32_t c_putc(int32_t c, void * f) { return ::putc(c, (FILE *) f); }
+inline int32_t c_putchar(int32_t c) { return ::putchar(c); }
+inline int32_t c_puts(const uint8_t * s) { return ::puts((const char *) s); }
+inline int32_t c_getchar() { return ::getchar(); }
+inline void c_perror(const uint8_t * s) { ::perror((const char *) s); }
 inline int32_t c_ungetc(int32_t c, void * f) { return ::ungetc(c, (FILE *) f); }
 inline int32_t c_feof(void * f) { return ::feof((FILE *) f); }
 inline int32_t c_ferror(void * f) { return ::ferror((FILE *) f); }
 inline void c_clearerr(void * f) { ::clearerr((FILE *) f); }
+inline void c_rewind(void * f) { ::rewind((FILE *) f); }
 inline int32_t c_fflush(void * f) { return ::fflush((FILE *) f); }
 inline int32_t c_fseek(void * f, int64_t offset, int32_t whence) { return ::fseek((FILE *) f, long(offset), whence); }
 inline int64_t c_ftell(void * f) { return int64_t(::ftell((FILE *) f)); }
+//! `fgetpos` / `fsetpos` over the program's `fpos_t`, the own header's `struct _G_fpos_t`
+//! (frontend/include/stdio.h), which is the host's `fpos_t` in size and alignment
+static_assert(sizeof(fpos_t) == 16 && alignof(fpos_t) == 8, "the own <stdio.h>'s fpos_t record must match the host's fpos_t: 16 bytes, aligned 8");
+inline int32_t c_fgetpos(void * f, void * pos) { return ::fgetpos((FILE *) f, (fpos_t *) pos); }
+inline int32_t c_fsetpos(void * f, const void * pos) { return ::fsetpos((FILE *) f, (const fpos_t *) pos); }
 // C's `ftell` where `long` is 32 bits: a position past LONG_MAX is the failure C11 7.21.9.4 names,
 // -1 with a positive `errno` (ERANGE)
 inline int32_t c_ftell32(void * f) {
@@ -201,6 +212,7 @@ inline int32_t c_ftell32(void * f) {
     return int32_t(v);
 }
 inline int32_t c_setvbuf(void * f, uint8_t * buf, int32_t mode, uint64_t size) { return ::setvbuf((FILE *) f, (char *) buf, mode, size_t(size)); }
+inline void c_setbuf(void * f, uint8_t * buf) { ::setbuf((FILE *) f, (char *) buf); }
 inline void * c_tmpfile() { return ::tmpfile(); }
 #if defined(__GNUC__)
 #pragma GCC diagnostic push

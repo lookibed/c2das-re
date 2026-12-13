@@ -82,10 +82,14 @@ whose table holds no array type).
 
 `--ratchet <file>` names a suite's list of byte-identical units (`suites/<suite>/dumper_c_identical.txt`),
 one `<dialect> <id>` line each, `id` the file stem; a file that does not exist is an error. Only
-the suite's units are keyed: a unit named on the command line is no suite's, its stem may be any
-file's, so it is never checked against the list nor written to it. A run fails when a listed unit
-it compares is not byte-identical, and reports a byte-identical one the list lacks; a run over a
-whole suite (no unit named besides) also reports each listed unit the suite no longer holds.
+the suites' units are keyed: a unit named on the command line is its suite's when it lies in the
+suite's unit folder (`suite_list_of`; the nightly names its shards' units so), any other named unit
+is no suite's, its stem may be any file's, so it is never checked against a list nor written to it.
+A run fails when a listed unit it compares is not byte-identical, printing `stale identical-list
+line: <dialect> <id>: ` and `refused by C: <text>`, `refused by A` or `differs` for it, and reports
+a byte-identical one the list lacks; without `--ratchet` the list is the unit's suite's committed
+one, read and never written. A run over a whole suite (no unit named besides) also reports each
+listed unit the suite no longer holds.
 `--update-ratchet` adds every byte-identical suite unit of the run to the list, sorted, keeps the
 lines of units the run did not compare and, over a whole suite, drops those the suite no longer
 holds. A list only grows otherwise: a run where a listed unit is no longer byte-identical writes
