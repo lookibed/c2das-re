@@ -42,6 +42,15 @@ def test_clang_tokens(t : T?) {
     t |> equal(raw[0].spelling, "R\"(a\nb)\"")
 }
 
+[test(description = "clang's own stream of a unit reads kind and spelling from records whose place is a macro's (`Loc=<file:l:c <Spelling=file:l:c>>`), a spelling holding quotes and a tab; an annotation record, which spells nothing, is no token")]
+def test_clang_unit_records(t : T?) {
+    let toks <- clang_tokens("colon ':'\t [StartOfLine]\tLoc=<a.c:3:1 <Spelling=a.c:3:5>>\nstring_literal '\"it's\tx'\"'\t\tLoc=<a.c:3:1 <Spelling=<scratch space>:2:3>>\nannot_embed\t\tLoc=<a.c:4:1>\nchar_constant ''\\\"''\t [LeadingSpace]\tLoc=<a.c:5:2>\neof ''\t\tLoc=<a.c:6:1>\n")
+    t |> equal(length(toks), 3)
+    t |> equal("{toks[0].kind} {toks[0].spelling}", "{int(PpTok.COLON)} :")
+    t |> equal("{toks[1].kind} {toks[1].spelling}", "{int(PpTok.STRING_LITERAL)} \"it's\tx'\"")
+    t |> equal("{toks[2].kind} {toks[2].spelling}", "{int(PpTok.CHAR_CONSTANT)} '\\\"'")
+}
+
 [test(description = "a token at the start of the file's first line has a space only from [LeadingSpace]: a byte order mark before it is none")]
 def test_first_line_space(t : T?) {
     let toks <- clang_tokens("int 'int'\t [StartOfLine]\tLoc=<a.i:1:4>\nidentifier 'y'\t [StartOfLine] [LeadingSpace]\tLoc=<a.i:1:3>\n")
@@ -60,6 +69,46 @@ def test_clang_kind(t : T?) {
     t |> equal(clang_kind("unknown"), int(PpTok.OTHER))
     t |> equal(clang_kind("identifier"), int(PpTok.IDENTIFIER))
     t |> equal(clang_kind("typedef"), int(PpTok.IDENTIFIER))
+}
+
+// a token of `spelling` at line 1, column `col`, of kind `kind`, starting its line when `bol`, after a blank when `space`
+def private tok(spelling : string; col : int; kind : int = int(PpTok.COLON); bol : bool = false; space : bool = false) : OracleToken =>
+    OracleToken(kind = kind, spelling = spelling, line = 1, col = col, at_bol = bol, has_space = space)
+
+// the tokens of `toks` as `spelling@col` with ` bol`, ` space` and the kind when not a colon, blank-separated
+def private shown_tokens(toks : array<OracleToken>) : string {
+    var parts : array<string>
+    parts |> reserve(length(toks))
+    for (x in toks) {
+        let kind = x.kind != int(PpTok.COLON) ? " k{x.kind}" : ""
+        parts |> push("{x.spelling}@{x.col}{x.at_bol ? " bol" : ""}{x.has_space ? " space" : ""}{kind}")
+    }
+    return join(parts, ", ")
+}
+
+[test(description = "clang's -E text read as its own token stream: tokens the printer set side by side that read back as one (`::`, `u\"s\"`) are parted as clang's own, at their bytes' columns, the first with the printed token's flags; a run the two part otherwise (`:::` as `::` `:` against `:` `::`, or one literal against two tokens) is regrouped; a token of one kind spelled otherwise with no common start stays as printed and the walk goes on; where the streams differ otherwise (an annotation clang's own stream holds for a list -E prints, a name that starts another), the printed tokens stand up to the next pair both spell alike, and to the end when none")]
+def test_clang_as_own(t : T?) {
+    let ident = int(PpTok.IDENTIFIER)
+    let number = int(PpTok.PP_NUMBER)
+    let colons <- clang_as_own([tok("::", 3, int(PpTok.COLONCOLON), true, true), tok("x", 6, ident, false, true)], [tok(":", 1), tok(":", 1), tok("x", 1, ident)])
+    t |> equal(shown_tokens(colons), ":@3 bol space, :@4, x@6 space k{ident}")
+    let three <- clang_as_own([tok("::", 1, int(PpTok.COLONCOLON)), tok(":", 3)], [tok(":", 1), tok("::", 1, int(PpTok.COLONCOLON))])
+    t |> equal(shown_tokens(three), ":@1, ::@2 k{int(PpTok.COLONCOLON)}")
+    let prefix <- clang_as_own([tok("u\"s\"", 2, int(PpTok.STRING_LITERAL), false, true)], [tok("u", 1, ident), tok("\"s\"", 1, int(PpTok.STRING_LITERAL))])
+    t |> equal(shown_tokens(prefix), "u@2 space k{ident}, \"s\"@3 k{int(PpTok.STRING_LITERAL)}")
+    let joined <- clang_as_own([tok("u8", 1, ident, true), tok("'a'", 3, int(PpTok.CHAR_CONSTANT))], [tok("u8'a'", 1, int(PpTok.CHAR_CONSTANT))])
+    t |> equal(shown_tokens(joined), "u8'a'@1 bol k{int(PpTok.CHAR_CONSTANT)}")
+    let ucn <- clang_as_own([tok("\xc3\x81", 1, ident), tok("::", 3)], [tok("\\u00c1", 1, ident), tok(":", 1), tok(":", 1)])
+    t |> equal(shown_tokens(ucn), "\xc3\x81@1 k{ident}, :@3, :@4")
+    let same <- clang_as_own([tok(":", 1), tok("=", 2, int(PpTok.ASSIGN))], [tok(":", 1), tok("=", 1, int(PpTok.ASSIGN))])
+    t |> equal(shown_tokens(same), ":@1, =@2 k{int(PpTok.ASSIGN)}")
+    let embed <- clang_as_own([tok("\{", 1), tok("1", 2, number), tok(",", 3), tok("2", 4, number), tok("\}", 5), tok("::", 6)],
+                              [tok("\{", 1), tok("\}", 1), tok(":", 1), tok(":", 1)])
+    t |> equal(shown_tokens(embed), "\{@1, 1@2 k{number}, ,@3, 2@4 k{number}, \}@5, :@6, :@7")
+    let starts <- clang_as_own([tok("i", 1, ident), tok("x", 3, ident)], [tok("int", 1, ident), tok("x", 1, ident)])
+    t |> equal(shown_tokens(starts), "i@1 k{ident}, x@3 k{ident}")
+    let lone <- clang_as_own([tok("::", 1)], [tok(":", 1)])
+    t |> equal(shown_tokens(lone), "::@1")
 }
 
 [test(description = "the comparison counts every differing position and every token past the shorter side, showing the first ones")]
@@ -370,6 +419,38 @@ def test_pp2_differences(t : T?) {
     t |> success(gave_up)
     t |> equal(length(far), 1)
     t |> equal("{far[0].clang_at}+{far[0].clang_count} {far[0].pp_at}+{far[0].pp_count}", "0+4 0+4")
+}
+
+[test(description = "the comparison's verdict on two hand-made streams of the expansion oracle, ours with one perturbed token: the unit differs, its difference line is `clang [...] | pp [...]` at that token, and in a strict corpus it fails the run as a difference even when the known differences name it with that line; outside one, unlisted, it fails as a difference, and listed with that line it passes as known")]
+def test_pp6_strict_difference_verdict(t : T?) {
+    let clang <- clang_side("int a = b : : c ;")
+    let ours <- pp_side("int a = b : x c ;")
+    var r = Pp2Result(unit = "compare/pp/fixtures/pp6/perturbed.c", expanded = true)
+    var gave_up = false
+    r.differences <- pp2_differences(clang, ours, 100, gave_up)
+    t |> equal(length(r.differences), 1)
+    let pp_toks <- [for (o in ours); o.tok]
+    r.shown |> reserve(length(r.differences))
+    for (d in r.differences) {
+        d.cls = pp2_difference_class(r, d, clang, ours)
+        r.shown |> push("{d.cls} at pp #{d.pp_at}: clang [{oracle_spellings(clang, d.clang_at, d.clang_count)}] | pp [{oracle_spellings(pp_toks, d.pp_at, d.pp_count)}]")
+    }
+    r.cls = pp2_class(r)
+    t |> equal(r.cls, Pp2Class.differs)
+    let difference = pp6_difference(r)
+    t |> equal(difference, "clang [:] | pp [x]")
+    t |> equal(list_suffix(r.unit), "fixtures/pp6/perturbed.c")
+    let lists <- Pp6Lists(known <- reference_failures("fixtures/pp6/perturbed.c\t{difference}\tthe cause; queue row 1\n"))
+    var strict : Pp6Totals
+    t |> equal(count_pp6(lists, r.unit, difference, Pp6Class.differs, true, strict), "{r.unit}: differs")
+    t |> equal("{strict.differs} {strict.known} {pp6_exit_code(strict)}", "1 0 1")
+    let none <- Pp6Lists()
+    var unlisted : Pp6Totals
+    t |> equal(count_pp6(none, r.unit, difference, Pp6Class.differs, false, unlisted), "{r.unit}: differs")
+    t |> equal("{unlisted.differs} {pp6_exit_code(unlisted)}", "1 1")
+    var known : Pp6Totals
+    t |> equal(count_pp6(lists, r.unit, difference, Pp6Class.differs, false, known), "{r.unit}: differs (known): the cause; queue row 1")
+    t |> equal("{known.known} {pp6_exit_code(known)}", "1 0")
 }
 
 [test(description = "the directive oracle's tokens are the same by kind, spelling and at_bol alone; line, column and space do not count")]
@@ -1408,7 +1489,7 @@ def test_pp_answer(t : T?) {
     t |> equal(pp_answer(r), "pp accepts what clang refuses at u.c:1: 'h.h' file not found")
 }
 
-[test(description = "the oracle's own units against clang alone: impl_line.c (__LINE__ in a call over two lines) and impl_ucn.c (a named UCN in a name) read as clang; impl_colons.c differs where clang's -E text reads back `::`; an invalid paste clang refuses and the preprocessor accepts gives clang's first error place and text as its difference; one both refuse at the same line is refused alike, one refused elsewhere is not", timeout = 1200)]
+[test(description = "the oracle's own units against clang alone: impl_line.c (__LINE__ in a call over two lines) and impl_ucn.c (a named UCN in a name) read as clang; impl_colons.c (colons -E prints as `:::`) and impl_prefixes.c (a name beside a literal it prefixes in C++, printed as one literal) read as clang's own tokens; an invalid paste clang refuses and the preprocessor accepts gives clang's first error place and text as its difference; one both refuse at the same line is refused alike, one refused elsewhere is not", timeout = 1200)]
 def test_pp6_own_units(t : T?) {
     var error : string
     let flags <- preprocess_flags(error)
@@ -1419,8 +1500,11 @@ def test_pp6_own_units(t : T?) {
     let r <- compare_unit_pp2("compare/pp/fixtures/pp6/impl_line.c", work, flags, setup.entries, setup.search, 5, true)
     t |> equal(r.cls, Pp2Class.clean, "{r.shown} {r.errors}")
     let colons <- compare_unit_pp2("compare/pp/fixtures/pp6/impl_colons.c", work, flags, setup.entries, setup.search, 5, true)
-    t |> equal(colons.cls, Pp2Class.differs)
-    t |> equal(pp6_difference(colons), "clang [::] | pp [: :]")
+    t |> equal(colons.cls, Pp2Class.clean, "{colons.error} {colons.shown} {colons.errors}")
+    t |> equal("{colons.clang_tokens} {colons.pp_tokens}", "5 5")
+    let prefixes <- compare_unit_pp2("compare/pp/fixtures/pp6/impl_prefixes.c", work, flags, setup.entries, setup.search, 5, true)
+    t |> equal(prefixes.cls, Pp2Class.clean, "{prefixes.error} {prefixes.shown} {prefixes.errors}")
+    t |> equal("{prefixes.clang_tokens} {prefixes.pp_tokens}", "14 14")
     let ucn <- compare_unit_pp2("compare/pp/fixtures/pp6/impl_ucn.c", work, flags, setup.entries, setup.search, 5, true)
     t |> equal(ucn.cls, Pp2Class.clean, "{ucn.shown} {ucn.errors}")
     let paste <- compare_unit_pp2(unit_file("pp6_paste.c", "#define cat(x,y) x##########y\nint abcd;\nint *p = &cat(ab,cd);\n"), work, flags,
@@ -1496,7 +1580,7 @@ def test_pp6_corpora(t : T?) {
     t |> success(find(error, "include folder compare/pp/fetch_absent/inc is missing") >= 0, error)
 }
 
-[test(description = "run.das --pp6: exit 0 over the fixtures, impl_colons.c a known difference the committed list pins; a unit refused alike prints both first errors; exit 1 on a difference no list names, printed with the known-difference line that would pin it, on a unit listed with another difference, on a refusal at another line than clang's, on a missing unit or an empty list (never refused by both), on any difference in a strict corpus, and on an unknown corpus", timeout = 1200)]
+[test(description = "run.das --pp6: exit 0 over the fixtures, every one clean; a unit refused alike prints both first errors; exit 1 on a difference no list names, printed with the known-difference line that would pin it, on a unit listed with another difference, on a refusal at another line than clang's, on a missing unit or an empty list (never refused by both), on a unit of a strict corpus clang refuses even when the known differences name it, and on an unknown corpus", timeout = 1200)]
 def test_run_pp6_command_line(t : T?) {
     let work = path_join(test_temp_dir(), "pp6_cli")
     var argv <- daslang_cmd(["dasCRuntime", "c_runtime", "fetch/dasFlex"])
@@ -1506,7 +1590,7 @@ def test_run_pp6_command_line(t : T?) {
     fixtures |> push_from(["--corpus", "pp4", "--corpus", "compare/pp/corpus/pp6.txt"])
     let fixtures_rc = run_and_capture(fixtures, out, 600.0)
     t |> equal(fixtures_rc, 0, out)
-    t |> success(find(out, "total (pp6): 5 clean, 0 refused by both, 1 known differences, 0 listed with another difference, 0 differ") >= 0, out)
+    t |> success(find(out, "total (pp6): 7 clean, 0 refused by both, 0 known differences, 0 listed with another difference, 0 differ") >= 0, out)
     let dir = path_join(test_temp_dir(), "pp6_cli_units")
     let list = path_join(test_temp_dir(), "pp6_list.txt")
     fwrite(list, "{unit_file("pp6_cli_stop.c", "int x;\n#error stop\n")}\n")
@@ -1548,19 +1632,22 @@ def test_run_pp6_command_line(t : T?) {
     let none_rc = run_and_capture(none, out, 600.0)
     t |> equal(none_rc, 1, out)
     t |> success(find(out, "names no unit") >= 0, out)
+    let strict_unit = unit_file("pp6_cli_strict.c", "#define A x######x\nint A = 1;\n")
+    let strict_known = file_at("pp6_cli_strict/known.txt", "pp6_cli_strict.c\tpp accepts what clang refuses at pp6_cli_strict.c:2: pasting formed 'x##', an invalid preprocessing token\tqueue row 1\n")
     var strict := argv
-    strict |> push("compare/pp/fixtures/pp6/impl_colons.c")
+    strict |> push_from(["--known-differences", strict_known, strict_unit])
     let strict_rc = run_and_capture(strict, out, 600.0)
     t |> equal(strict_rc, 1, out)
-    t |> success(find(out, "compare/pp/fixtures/pp6/impl_colons.c: differs") >= 0, out)
+    t |> success(find(out, "pp6_cli_strict.c: reference failure (unlisted)") >= 0 && find(out, "differs (known)") < 0, out)
+    let unlisted_unit = unit_file("pp6_cli_c89.c", "int z = 2 //* x */ 1;\n")
     let unlisted_list = path_join(test_temp_dir(), "pp6_unlisted.txt")
-    fwrite(unlisted_list, "{unit_file("pp6_cli_colons.c", "#define G(x) :x:\nG(:)\n")}\n")
+    fwrite(unlisted_list, "{unlisted_unit} -std=c89\n")
     var unlisted := argv
     unlisted |> push_from(["--list", unlisted_list])
     let unlisted_rc = run_and_capture(unlisted, out, 600.0)
     t |> equal(unlisted_rc, 1, out)
-    t |> success(find(out, "pp6_cli_colons.c: differs\n") >= 0 && find(out, "1 differ,") >= 0, out)
-    t |> success(find(out, "    known difference: {list_suffix(unit_file("pp6_cli_colons.c", "#define G(x) :x:\nG(:)\n"))}\tclang [::] | pp [: :]\t") >= 0, out)
+    t |> success(find(out, "pp6_cli_c89.c: differs\n") >= 0 && find(out, "1 differ,") >= 0, out)
+    t |> success(find(out, "    known difference: {list_suffix(unlisted_unit)}\tclang [/ 1 ;] | pp []\t") >= 0, out)
     var unknown := argv
     unknown |> push_from(["--corpus", "nosuch"])
     let unknown_rc = run_and_capture(unknown, out, 600.0)
@@ -1678,7 +1765,7 @@ def test_pp6_named_corpora_strict(t : T?) {
     }
 }
 
-[test(description = "the token oracle runs no gcc: with a gcc and a gcc-14 first on PATH that each leave a marker when run, a run over the oracle's fixture list (impl_colons.c a known difference) passes and one over a unit clang refuses and the preprocessor accepts fails as a difference, and neither leaves a marker", timeout = 1200)]
+[test(description = "the token oracle runs no gcc: with a gcc and a gcc-14 first on PATH that each leave a marker when run, a run over the oracle's fixture list passes and one over a unit clang refuses and the preprocessor accepts fails as a difference, and neither leaves a marker", timeout = 1200)]
 def test_pp6_runs_no_gcc(t : T?) {
     let shim = path_join(test_temp_dir(), "pp6_gcc_marker")
     mkdir_rec(shim)
@@ -1692,7 +1779,7 @@ def test_pp6_runs_no_gcc(t : T?) {
     let env <- ["PATH={shim}:{get_env_variable("PATH")}"]
     let rc7 = run_pp6_cli(["--list", "compare/pp/corpus/pp6.txt"], env, out)
     t |> equal(rc7, 0, out)
-    t |> success(find(out, "impl_colons.c: differs (known)") >= 0, out)
+    t |> success(find(out, "pp6.txt (pp6): 3 units, 3 clean, 0 refused by both, 0 known differences") >= 0, out)
     let list = file_at("pp6_no_gcc/list.txt", "{unit_file("pp6_no_gcc_paste.c", "#define A x######x\nint A = 1;\n")}\n")
     let rc8 = run_pp6_cli(["--list", list], env, out)
     t |> equal(rc8, 1, out)
@@ -1750,12 +1837,12 @@ def test_pp6_nothing_compared_fails(t : T?) {
 
 [test(description = "a unit the committed known differences name whose difference is no longer the listed one fails the run, named as listed with its old difference", timeout = 1200)]
 def test_pp6_listed_difference_pinned(t : T?) {
-    let unit = file_at("pp6_changed/fixtures/pp6/impl_colons.c", "int z = 2 //* x */ 1;\n")
+    let unit = file_at("pp6_changed/gcc.dg/cpp/paste16.c", "int z = 2 //* x */ 1;\n")
     let list = file_at("pp6_changed/list.txt", "{unit} -std=c89\n")
     var out : string
     let rc12 = run_pp6_cli(["--list", list], array<string>(), out)
     t |> equal(rc12, 1, out)
-    t |> success(find(out, "impl_colons.c: differs, listed as a known difference with another one: clang [::] | pp [: :]") >= 0, out)
+    t |> success(find(out, "paste16.c: differs, listed as a known difference with another one: pp accepts what clang refuses at paste16.c:6: pasting formed 'ab##', an invalid preprocessing token") >= 0, out)
 }
 
 // the pin line of `name` in the VERSIONS text `versions`
