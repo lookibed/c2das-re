@@ -324,19 +324,26 @@ def private held_in(r : CIr; t : int; v : int64) : int64 {
 //! Whether C-IR call `x` is `__builtin_expect(v, e)`, whose value is `v`.
 def c_is_expect(x : CirExpr?) : bool => x.e == "call" && x.fn != null && x.fn.e == "cast" && x.fn.a != null && x.fn.a.e == "ref" && x.fn.a.name == "__builtin_expect" && length(x.args) == 2
 
+//! The value of C-IR `int_lit` text `text`, its bits as `int64`: msvc's wrapped `ll` literal is
+//! written `-N`, an `offsetof` member path's Dumper A's `0x` hexadecimal.
+def c_int_lit_value(text : string) : int64 {
+    let negative = starts_with(text, "-")
+    let digits = negative ? slice(text, 1) : text
+    let hex = starts_with(digits, "0x")
+    var u = 0ul
+    for (ch in hex ? slice(digits, 2) : digits) {
+        u = hex ? u * 16ul + uint64(ch >= 'a' ? ch - 'a' + 10 : ch - '0') : u * 10ul + uint64(ch - '0')
+    }
+    return negative ? -int64(u) : int64(u)
+}
+
 //! The value of integer constant expression `x` (C11 6.6) into `v`: literals, integer casts, the
 //! unary, binary, logical and conditional operators, `sizeof`, `__builtin_expect`; false for any other node.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-constants")]
 def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
     return false if (x == null || !is_int(r, x.t))
     if (x.e == "int_lit") {
-        // msvc's wrapped `ll` literal is written `-N`, its value
-        let negative = starts_with(x.v, "-")
-        var u = 0ul
-        for (ch in negative ? slice(x.v, 1) : x.v) {
-            u = u * 10ul + uint64(ch - '0')
-        }
-        v = held_in(r, x.t, negative ? -int64(u) : int64(u))
+        v = held_in(r, x.t, c_int_lit_value(x.v))
         return true
     } elif (x.e == "sizeof_v" || x.e == "alignof_v" || x.e == "offsetof") {
         v = int64(x.trait_v)
@@ -1936,7 +1943,7 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     if (id.builtin && !callee) {
         c_refuse(r, p, tok, "the builtin '{name}' other than as a callee")
         return null
-    } elif (!callee && key_exists(r.library_results, sym) && !library_wrapped(r, p, sym, id, tok)) {
+    } elif (!callee && tok != r.paren_callee && key_exists(r.library_results, sym) && !library_wrapped(r, p, sym, id, tok)) {
         return null
     } elif (!id.is_function && (starts_with(name, "__start_") || starts_with(name, "__stop_")) && !key_exists(r.defined_names, name)) {
         c_refuse(r, p, tok, "the section bound '{name}', which the linker defines,")
@@ -1944,7 +1951,7 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     } elif (id.enum_t >= 0) {
         return new CirExpr(e = "enum_ref", t = id.t, enum_t = id.enum_t, item = name, trait_v = uint64(id.enum_v))
     }
-    var x = new CirExpr(e = "ref", t = id.builtin ? c_builtin_fn_type(r) : id.t, name = referenced_name(r, sym, id, name, callee))
+    var x = new CirExpr(e = "ref", t = id.builtin ? c_builtin_fn_type(r) : id.t, name = referenced_name(r, sym, id, name, callee || tok == r.paren_callee))
     x.vol = is_volatile(r, id.t)
     // what the object is, by the node (two objects in scope can share a C-IR name), set for every
     // node, so one at a freed node's address never reads that node's
@@ -2305,17 +2312,21 @@ def private call_expr(var r : CIr; var p : CParser; node : CNodeRec; n : int) : 
     } elif (spelled == CHOOSE_EXPR && !key_exists(r.ids, callee.a)) {
         return choose_expr(r, p, node)
     }
+    // a parenthesized name calls what the name binds, as clang reads `(f)(1)`: a library function
+    // redeclared with another result is called, not its value's wrapper, as Dumper A writes it
+    var named = node.a
+    while (p.ast.nodes[named].kind == CNode.PAREN) {
+        named = p.ast.nodes[named].a
+    }
     var fn : CirExpr?
     if (callee.kind == CNode.IDENT) {
         fn = reference(r, p, callee.a, callee.tok, true)
         c_macros_leaf(r, p, node.a, fn)
     } else {
+        let outer = r.paren_callee
+        r.paren_callee = p.ast.nodes[named].kind == CNode.IDENT ? p.ast.nodes[named].tok : -1
         fn = c_expr(r, p, node.a)
-    }
-    // a parenthesized name calls what the name binds, as clang reads `(f)(1)`
-    var named = node.a
-    while (p.ast.nodes[named].kind == CNode.PAREN) {
-        named = p.ast.nodes[named].a
+        r.paren_callee = outer
     }
     return fn == null ? null : call(r, p, fn, node.b, node.tok, p.ast.nodes[named].kind == CNode.IDENT ? p.ast.nodes[named].a : -1)
 }

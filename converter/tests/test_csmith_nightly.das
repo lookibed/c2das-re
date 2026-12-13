@@ -70,7 +70,7 @@ def test_nightly_seeds(t : T?) {
 }
 
 def night() : NightlyRun =>
-    NightlyRun(date = "2026-11-22", start = 20261122, count = 6, tier = "interp", compiler = "gcc-14", csmith_commit = "c0", csmith_options = "--no-argc", repo_commit = "r0", das_commit = "d0", replay = "CC=gcc-14 scripts/run_suite.sh csmith --nightly --start 20261122 --seeds 6 --tier interp")
+    NightlyRun(date = "2026-11-22", start = 20261122, count = 6, tier = "interp", compiler = "/opt/llvm/bin/clang", csmith_commit = "c0", csmith_options = "--no-argc", repo_commit = "r0", das_commit = "d0", replay = "scripts/run_suite.sh csmith --nightly --start 20261122 --seeds 6 --tier interp")
 
 // the seeds 1.. with these statuses, finished in reverse draw order
 def finished_of(statuses : array<string>) : table<string; Outcome> {
@@ -95,12 +95,12 @@ def test_nightly_result(t : T?) {
         let lines <- split(text, "\n")
         t |> success(lines[0] |> starts_with("# csmith nightly 2026-11-22: start seed 20261122, 6 seeds asked, tier interp"), text)
         t |> equal(lines[1], "# csmith c0, options --no-argc; c2das-re r0; daScript d0")
-        t |> equal(lines[2], "# replay: CC=gcc-14 scripts/run_suite.sh csmith --nightly --start 20261122 --seeds 6 --tier interp")
+        t |> equal(lines[2], "# replay: scripts/run_suite.sh csmith --nightly --start 20261122 --seeds 6 --tier interp")
         t |> equal(lines[3], "judged 7 of 6 asked, drew 10, native-timeout 1")
         t |> equal(lines[4], "draw cap 9")
         for (want in fixed_array("wall 61 s", "pass 2", "differs 2", "refused 1", "timeout 1", "crash 1", "native 1", "native-timeout 1",
                 "seeds differs: 2 6", "seeds refused: 3", "seeds native: 4", "seeds timeout: 5", "seeds native-timeout: 7", "seeds crash: 8", "seeds pass: 1 9",
-                "differs 2: output: why 2", "  reduce: CC=gcc-14 suites/csmith/reduce.sh 2", "timeout 5: timeout: why 5", "crash 8: crash: why 8",
+                "differs 2: output: why 2", "  reduce: suites/csmith/reduce.sh 2", "timeout 5: timeout: why 5", "crash 8: crash: why 8",
                 "  files: suites/csmith/work/6/", "  outputs: suites/csmith/work/6/6.native.out suites/csmith/work/6/6.das.out", "  files: suites/csmith/work/5/")) {
             t |> success(lines |> has_value(want), "no line `{want}` in:\n{text}")
         }

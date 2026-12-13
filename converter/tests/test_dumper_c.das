@@ -287,6 +287,14 @@ def test_dumper_c_pretty_function_typedefs(t : T?) {
     matches_native(t, "pretty_function_typedefs")
 }
 
+[test(description = "the C99 stdio calls the crt module binds beside fputs and fputc - `puts`, `putchar`, `putc`, `getchar`, `perror`, `rewind`, `setbuf`, `fgetpos`, `fsetpos` over the own `fpos_t`, c_runtime's `scanf` and `vscanf` and `scanf`'s value, the same functions declared with a `signed char` result, and errno zero at `main`'s start - through Dumper C: the C-IR Dumper A's byte for byte, the output the native build's (fix queue 193)", timeout = 1800)]
+def test_dumper_c_stdio_c99(t : T?) {
+    for (name in fixed_array("p9_stdio_c99", "p9_errno_start", "p9_stdio_redecl", "p9_fpos", "p9_redecl_va", "p9_va_values", "p9_b1_fprintf_redecl", "p9_b1_fscanf_value", "p9_b1_redecl_direct_all", "p9_b1_fprintf_direct")) {
+        t |> equal(both_dumpers("converter/tests/fixtures/{name}.c", DumpInputs()), "", name)
+        matches_native(t, name)
+    }
+}
+
 [test(description = "a C library function clang declares no builtin of (`atoi`) redeclared without a prototype with another integer result - `short`, `char`, `unsigned char`, `unsigned short`, `long long` - beside `strlen` and `abs`, which clang does declare, given the same narrower and wider results: the call's value converted from the library's result as the native build reads it, in an initializer, an assignment, an argument, a return, an expression, a comparison and an ignored call; the C-IR Dumper A's byte for byte, the output the native build's (clang 22.1.8 native: s13 probes l09, n1-n4, n6)", timeout = 1800)]
 def test_dumper_c_library_results(t : T?) {
     for (name in fixed_array("library_results_short", "library_results_char", "library_results_uchar", "library_results_ushort", "library_results_wide")) {
@@ -304,6 +312,25 @@ def test_library_result_refused(t : T?) {
             // spec: docs/implementation_order.md:4116 - another redeclared difference of a libc function fails closed, as Dumper A's for strlen (probe n5)
             let res <- convert(path, path_join(test_temp_dir(), "atoi-{row._0}-{dumper}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
             t |> success(!res.ok && find(res.error, "`atoi` declared with another result than the C library's `int`, other than one integer for another, is not lowered (C99 6.2.7)") >= 0, "{row._0} {dumper}: {res.error}")
+        }
+    }
+}
+
+[test(description = "`fprintf` and `fscanf` redeclared with a `double` result: over <stdio.h> clang 22.1.8 refuses it (`2:8: error: conflicting types for 'fprintf'`), Dumper A with libclang's own line and Dumper C with its builder's; without the header clang accepts it (only -Wbuiltin-requires-header, silent under -w) and the emitter refuses the call after either dumper, BY-DESIGN: an int result read through a double declaration is undefined (C99 6.2.7)", timeout = 600)]
+def test_stdio_family_non_integer_result(t : T?) {
+    for (fn in fixed_array("fprintf", "fscanf")) {
+        let header = path_join(test_temp_dir(), "{fn}_double_header.c")
+        fwrite(header, "#include <stdio.h>\ndouble {fn}(FILE *, const char *, ...);\nint main(void) \{ return {fn}(stdout, \"x\") > 0.0; \}\n")
+        let plain = path_join(test_temp_dir(), "{fn}_double_plain.c")
+        fwrite(plain, "struct _IO_FILE;\nextern struct _IO_FILE *stdout;\ndouble {fn}(struct _IO_FILE *, const char *, ...);\nint main(void) \{ return {fn}(stdout, \"x\") > 0.0; \}\n")
+        for (dumper in fixed_array("a", "c")) {
+            // clang refuses: clang 22.1.8, the dumpers' flags: `2:8: error: conflicting types for '<fn>'`
+            let refused <- convert(header, path_join(test_temp_dir(), "{fn}-header-{dumper}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+            let said = dumper == "a" ? "2:8: error: conflicting types for '{fn}'" : "2:8: a redeclaration of '{fn}' whose type differs from the earlier one's is not typed yet"
+            t |> success(!refused.ok && find(refused.error, said) >= 0, "header {fn} {dumper}: {refused.error}")
+            // spec: converter/ARCHITECTURE_EMITTER_TEXT.md:227 - the emitter's own refusal, BY-DESIGN (C99 6.2.7)
+            let ours <- convert(plain, path_join(test_temp_dir(), "{fn}-plain-{dumper}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+            t |> success(!ours.ok && find(ours.error, "4:18: `{fn}` declared with another result than the C library's `int`, other than one integer for another, is not lowered (C99 6.2.7)") >= 0, "plain {fn} {dumper}: {ours.error}")
         }
     }
 }
@@ -2250,4 +2277,12 @@ def test_dumper_a_text_dumps(t : T?) {
             delete d
         }
     }
+}
+
+[test(description = "offsetof of a member path through Dumper C - a member's member, three deep, an element, two indices, a member an anonymous member holds, an index an enumerator, a macro sum or a sizeof makes, in an array size, a static initializer, a _Static_assert, a case label and an argument, an index of a narrow or unsigned type sign-extended from its width, an index clang's evaluator folds from a `const` object at file scope or in a block - is clang's offset as Dumper A writes it: the C-IR Dumper A's byte for byte, the output the native build's (queue row 249)", timeout = 600)]
+def test_dumper_c_offsetof_paths(t : T?) {
+    t |> equal(both_dumpers("converter/tests/fixtures/offsetof_paths.c", DumpInputs()), "")
+    matches_native(t, "offsetof_paths")
+    t |> equal(both_dumpers("converter/tests/fixtures/offsetof_index.c", DumpInputs()), "")
+    matches_native(t, "offsetof_index")
 }

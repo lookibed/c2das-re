@@ -216,4 +216,12 @@ the library and reads the declared result from it, so the call converts the libr
 declared integer type: `int16(crt::atoi(cstr("70000")))` is 4464 as the native build prints, a wider
 `long atoi()` is `int64(crt::atoi(...))`. The library's own result, or `void`, adds nothing; a
 `_Bool`, an enum, a pointer or a floating result is refused as Dumper A refuses it for a function
-clang declares itself (C99 6.2.7), whose calls the dumpers type at the library's result already.
+clang declares itself (C99 6.2.7), whose calls the dumpers type at the library's result already. The
+printf and scanf families c_runtime lowers are listed too: `fprintf` and `fscanf` are no builtin of
+clang's where no `FILE` typedef is declared, so `signed char fprintf(struct _IO_FILE *, const char *,
+...)` types its call `signed char`, and the call and its value's wrapper narrow `c_vfprintf`'s
+`int`; a program over `<stdio.h>` gets calls typed `int`, which convert nothing. A non-integer
+result for one of them is refused: over `<stdio.h>` clang refuses the redeclaration itself
+(`conflicting types for 'fprintf'`); without it clang accepts `double fprintf(struct _IO_FILE *,
+const char *, ...)` (a warning only, silent under the dumpers' `-w`), and the emitter refuses the call
+BY-DESIGN: reading the library's `int` through a `double` declaration is undefined (C99 6.2.7).

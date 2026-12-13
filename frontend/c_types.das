@@ -168,6 +168,7 @@ struct CTypes {
     library_results : table<int; int>       //!< a C library function the unit redeclares with another integer result, to the library's result type
     library_unprototyped : table<int>       //!< such a function whose redeclaration has no prototype
     library_wrappers : table<int; string>   //!< such a function whose value the unit takes, to the C-IR name of its wrapper (`library_wrapped`)
+    paren_callee : int = -1                 //!< the token of the name a call's parenthesized callee wraps (`(f)(1)`), whose reference names the function, not its value's wrapper; -1 outside one
     unit_items : int                //!< the unit's first external declaration
     fold_type : function<(var b : CTypes; var p : CParser; n : int; var v : int64&; var t : int&) : bool> //!< the same with the expression's pool type, unqualified; null for none
     tag_type : function<(var b : CTypes; var p : CParser; n : int) : int> //!< a struct, union or enum specifier's pool type (`c_records.das`); null for none
