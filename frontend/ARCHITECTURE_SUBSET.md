@@ -127,7 +127,8 @@ types each call by the library's result converted to the declared one (`Integral
 definition of the name, which makes it the program's function, as Dumper A erases it there. A
 prototype with other parameters (a data pointer for a data pointer aside) or another result than
 one integer for another is refused, as Dumper A refuses it. The value of a function redeclared
-with another integer result, other than as a callee, is Dumper A's static wrapper of the declared
+with another integer result, other than as a callee (a parenthesized one, `(f)(1)`, is a callee too,
+`paren_callee`), is Dumper A's static wrapper of the declared
 type (`library_wrapped`): `<tu>__<name>__fn`, its C name `<name>__fn` free among the file-scope
 names, made at the first value and appended to the declarations there, parameters `a0..`, its body
 returning the library's call converted; a redeclaration without a prototype refuses the value, as

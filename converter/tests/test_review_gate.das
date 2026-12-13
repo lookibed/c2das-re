@@ -4,7 +4,7 @@ require strings
 require daslib/fio
 require daslib/strings_boost
 require dastest/review_gate
-require ../REVIEW.das
+require ../import_closure_gate.das
 
 //! `converter/REVIEW.das`, the import's closure gate: a stand-in closure that requires the clang
 //! binding or Dumper A, by name or path, or names a process-starting function, is reported with
@@ -44,13 +44,15 @@ def test_spawners(t : T?) {
 
 [test(description = "the real closure from converter/dumper_c.das is clean")]
 def test_real_closure(t : T?) {
-    gate_reset()
-    var checked : table<string>
-    check_closure(IMPORT_ENTRY, IMPORT_ENTRY, checked)
-    let found <- gate_findings()
-    gate_reset()
-    t |> equal(join(found, "\n"), "")
-    t |> success(length(checked) > 10, "{length(checked)} files read")
+    for (entry in IMPORT_ENTRIES) {
+        gate_reset()
+        var inscope checked : table<string>
+        check_closure(entry, entry, checked)
+        var inscope found <- gate_findings()
+        gate_reset()
+        t |> equal(join(found, "\n"), "", entry)
+        t |> success(length(checked) > 10, "{entry}: {length(checked)} files read")
+    }
 }
 
 [test(description = "a require of a module under cbind's folder (cbind/cbind_boost) and a tab after require are reported")]
@@ -81,6 +83,22 @@ def test_module_folders(t : T?) {
     t |> success(key_exists(checked, get_full_file_name("fetch/dasFlex/flex/flex_macro.das")), "flex_macro.das not read")
     t |> success(key_exists(checked, get_full_file_name(path_join(get_das_root(), "daslib/cmp.das"))), "daslib/cmp.das not read")
     t |> success(!key_exists(checked, get_full_file_name(path_join(get_das_root(), "daslib/fio.das"))), "daslib/fio.das read")
+}
+
+[test(description = "a require of a c_runtime piece (c_runtime/printf) is followed into c_runtime/c_runtime, where c_runtime's .das_module registers it, and on through the piece's own c_runtime require")]
+def test_c_runtime_pieces(t : T?) {
+    let folder = path_join(test_temp_dir(), "closure_c_runtime")
+    mkdir_rec(folder)
+    let entry = path_join(folder, "entry.das")
+    fwrite(entry, "require c_runtime/printf\n")
+    gate_reset()
+    var inscope checked : table<string>
+    check_closure(entry, entry, checked)
+    var inscope found <- gate_findings()
+    gate_reset()
+    t |> equal(join(found, "\n"), "")
+    t |> success(key_exists(checked, get_full_file_name("c_runtime/c_runtime/printf.das")), "c_runtime/c_runtime/printf.das not read")
+    t |> success(key_exists(checked, get_full_file_name("c_runtime/c_runtime/variadic.das")), "c_runtime/c_runtime/variadic.das not read")
 }
 
 [test(description = "a require past a ?guard is read: `require ?math cbind` and a guarded Dumper A path are reported")]

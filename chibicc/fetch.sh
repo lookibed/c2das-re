@@ -17,6 +17,7 @@ if [ ! -d "$tree/.git" ] || [ "$(git -C "$tree" rev-parse HEAD)" != "$pin" ]; th
     git clone -q https://github.com/rui314/chibicc "$tree"
     git -C "$tree" checkout -q "$pin"
     echo "fetch: chibicc $pin"
+    changed=1
 fi
 for patch in "$here"/patches/*.patch; do
     if git -C "$tree" apply --reverse --check "$patch" 2>/dev/null; then
@@ -24,6 +25,7 @@ for patch in "$here"/patches/*.patch; do
     fi
     git -C "$tree" apply "$patch" || { echo "fetch: $patch does not apply to $tree" >&2; exit 1; }
     echo "fetch: applied $(basename "$patch")"
+    changed=1
 done
 # the oracle is a native reference: built by the pinned clang, the `clang --version:` line of VERSIONS.md
 clang="${PATH_TO_LIBCLANG:?scripts/env.sh sets PATH_TO_LIBCLANG, whose bin/clang builds the oracle}/bin/clang"
@@ -36,6 +38,8 @@ stamp="$tree/chibicc.clang-version"
 [ "$(cat "$stamp" 2>/dev/null || true)" = "$want" ] || rm -f "${tree:?}/chibicc" "${stamp:?}"
 # it is compiled as the converter names the sources in `__FILE__`, by their paths under the
 # program root (the tree), and with plain `char` unsigned, the converter's dialect
+# built once per checkout and patch set: a fresh clone or a patch applied now rebuilds it
+[ "${changed:-0}" = 0 ] && [ -x "$tree/chibicc" ] && exit 0
 rm -f "${stamp:?}"
 (cd "$tree" && "$clang" -std=c11 -O2 -fno-common -funsigned-char -w -fmacro-prefix-map=./= -o chibicc ./*.c)
 printf '%s\n' "$got" >"$stamp"
