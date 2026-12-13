@@ -40,7 +40,10 @@ bracket (`CLrNest.DECL`); while it is on top the lexer adapter maps the tokens i
   declaration (`nots ;`, clang's "declares nothing" warning only) or, in a declaration, heads its declarators
   (`untyped_head ::= nots %prec UNTYPED` - below `TYPEDEF_NAME`'s precedence, so a typedef name after `nots`
   stays a type specifier). That declaration's `decl_specs` entry is `DECL_UNTYPED`: `c_lr_init_declarator`
-  raises clang's implicit-int error at the first declarator's name (`c_lr_implicit_int`), and when the token
+  raises clang's implicit-int error at the first declarator's name (`c_lr_implicit_int`) - not for a file-scope
+  function declarator with no identifier list before a token no declarator ends at, a prefix's end among them,
+  which the RD parser's `typed_order` reads as a typed one, so a prefix ending at a definition's body re-reads its
+  head as a declaration (`untyped_typed_end`) - and when the token
   after a complete declarator is refused, `c_lr_on_error` raises it first, at the name the `ndirect` name action
   recorded (`c_lr_untyped_name`) - except after a file-scope function declarator, which keeps a typed one's
   order (`untyped_typed_order`). An identifier right after the list that no declarator continues

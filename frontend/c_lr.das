@@ -3679,7 +3679,7 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
             c_lr_failure(lx.cp, lx.tok.index, c_lr_semi_error(lx, lx.tok.index, "{c_where(lx.cp.unit, lx.tok.index)}: expected ';'"))
         }
         return -1
-    } elif (untyped) {
+    } elif (untyped && !untyped_typed_end(lx, d, k)) {
         return c_lr_implicit_int(lx, d)
     } elif (shape && body && !top.file) {
         c_lr_refuse(lx.cp, lx.tok.index, "a nested function definition is not parsed")
@@ -3845,6 +3845,15 @@ def private untyped_typed_order(lx : CLrLexer) : bool {
         return true if (inner == name)
     }
     return false
+}
+
+// the untyped declaration's first declarator `d` at file scope keeps a typed one's order (`untyped_typed_order`), its
+// name's function declarator holds no identifier list, and token kind `k` after it - a prefix's end among them - is
+// none a declarator ends at, as the RD parser's `typed_order` decides: no implicit-int error at its reduce
+def private untyped_typed_end(lx : CLrLexer; d, k : int) : bool {
+    return false if (lx.untyped_name < 0 || k == int(CTok.SEMI) || k == int(CTok.COMMA) || k == int(CTok.ASSIGN) || k == int(CTok.ASM)
+        || k == int(CTok.ATTRIBUTE) || k == int(CTok.LBRACE))
+    return untyped_typed_order(lx) && c_lr_identifier_list(lx.cp, d) != c_name_function(lx.cp.ast, d)
 }
 
 //! The error of an untyped declaration whose function body the grammar read - `decl_head` refuses such a declarator
