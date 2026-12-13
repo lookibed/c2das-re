@@ -762,10 +762,12 @@ def private accept(var p : CParser; k : CTok) : bool {
 //! it wants is clang's error at the `;`
 def private take(var p : CParser; k : CTok; clang : string = "") {
     return if (closes_at_end(p, k))
-    if (kind(p) == int(CTok.SEMI) && (k == CTok.RPAREN || k == CTok.RBRACKET || k == CTok.RBRACE) && kind_at(p, 1) == int(k)) {
-        stop(p, "unexpected ';' before '{c_kind_name(int(k))}'")
-    } elif (!accept(p, k)) {
-        take_failed(p, k, clang)
+    if (!accept(p, k)) {
+        if (kind(p) == int(CTok.SEMI) && (k == CTok.RPAREN || k == CTok.RBRACKET || k == CTok.RBRACE) && kind_at(p, 1) == int(k)) {
+            stop(p, "unexpected ';' before '{c_kind_name(int(k))}'")
+        } else {
+            take_failed(p, k, clang)
+        }
     }
 }
 
