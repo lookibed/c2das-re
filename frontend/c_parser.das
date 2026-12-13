@@ -2820,11 +2820,15 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
     let fname = c_declarator_name(p.ast, p.ast.nodes[id].a)
     if (old_style) {
         c_old_style_bind(p, fname)
-    } elif (!redeclared(p, p.ast.nodes[id].a, CBinding.ORDINARY)) {
+    } elif (p.failed) {
         p.pos = p.last
         return -1
     } else {
-        c_declare(p, fname, CBinding.ORDINARY)
+        let clash = declare_checked(p, fname, CBinding.ORDINARY, false, true)
+        if (!empty(clash)) {
+            redefined(p, p.ast.nodes[id].a, clash)
+            return -1
+        }
     }
     var param = old_style ? -1 : p.ast.nodes[f].b
     while (param >= 0) {
