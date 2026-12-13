@@ -2933,7 +2933,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
     if (specs < 0) {
         fail(p, "a declaration", "expected identifier or '('")
         return -1
-    } elif (!untyped_start(p, specs_at, typed, place)) {
+    } elif ((!typed || place == CPlace.OLD_STYLE) && !untyped_start(p, specs_at, typed, place)) {
         return -1
     }
     let binding = declares_typedef(p.ast, specs) ? CBinding.TYPEDEF : CBinding.ORDINARY
@@ -2945,7 +2945,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
         let d = declarator(p, CDeclarator.NAMED)
         array_context(p, d, place == CPlace.OLD_STYLE, false)
         let id = init_declarator(p, d, before, place)
-        break if (implicit_int(p, d, typed, place == CPlace.FILE, first))
+        break if (!typed && implicit_int(p, d, typed, place == CPlace.FILE, first))
         if (first && starts_definition(p, d, id, binding)) {
             if (place == CPlace.FILE) {
                 return definition(p, at, extension, specs, id, c_name_function(p.ast, d))
