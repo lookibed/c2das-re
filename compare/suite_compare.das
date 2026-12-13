@@ -12,6 +12,8 @@ require ../converter/tiers.das
 require ../suites/suite_runner.das
 require ../suites/csmith/generate.das
 require ../suites/csmith/verdict.das
+require ../suites/native_reference.das
+require ../converter/dumper_a.das
 require ../perf/perf_lanes.das
 require ../perf/boxes.das
 require rust_translator
@@ -27,7 +29,7 @@ let CAPTURE = "compare/results_linux.json"
 let WORKER_SCRIPT = "compare/run.das"
 let CSMITH = "csmith"
 
-//! the Rust side's csmith reference: the suite's gcc flags without `-funsigned-char`, since the
+//! the Rust side's csmith reference: the suite's flags for the pinned clang without `-funsigned-char`, since the
 //! Rust translator's `char` is signed
 let RUST_NATIVE_FLAGS <- ["-O0", "-fwrapv", "-w"]
 
@@ -175,14 +177,19 @@ def csmith_source(seed, reuse_dir, work : string) : CsmithProgram {
     return csmith_program(seed, work, CSMITH_TIMEOUT)
 }
 
-//! A csmith program judged against its native build by gcc at `RUST_NATIVE_FLAGS`: `native`
-//! when that build or its run fails, else the translation's verdict against its output.
+//! A csmith program judged against its native build by the native reference (`native_reference`,
+//! the pinned clang) at `RUST_NATIVE_FLAGS`: `native` when that reference is refused, the build or
+//! its run fails, else the translation's verdict against its output.
 [arch(at="ARCHITECTURE.md#csmith-char")]
 def judge_csmith_program(bin, c_path, work : string; limits : Limits) : CaseVerdict {
     mkdir_rec(work)
-    let native = native_run("gcc", RUST_NATIVE_FLAGS, c_path, path_join(work, "{file_stem(c_path)}_native"), limits.native)
+    let reference = native_reference(default_clang(), pinned_clang_line())
+    if (!empty(reference.refusal)) {
+        return CaseVerdict(status = "native", reason = reference.refusal)
+    }
+    let native = native_run(reference.path, RUST_NATIVE_FLAGS, c_path, path_join(work, "{file_stem(c_path)}_native"), limits.native)
     if (!native.built) {
-        return CaseVerdict(status = "native", reason = "gcc refused it: {first_line(native.output)}")
+        return CaseVerdict(status = "native", reason = "the native reference refused it: {first_line(native.output)}")
     }
     if (native.rc == popen_timed_out) {
         return CaseVerdict(status = "native", reason = "the native run took longer than {int(limits.native)} s")
@@ -398,12 +405,19 @@ def write_capture_section(path, name : string; var section : JsonValue?) : strin
     return ""
 }
 
-//! Why a run over `specs` cannot start, "" when it can: the Rust translator is missing, or a
-//! suite's `input_of`.
+//! Why a run over `specs` cannot start, "" when it can: the Rust translator is missing, csmith is
+//! among them and its native reference is refused (the whole run then judges no seed, instead of
+//! every seed ending as an uncounted `native`), or a suite's `input_of`.
 def missing_inputs(specs : array<SuiteSpec>) : string {
     var reason : string
     if (!rust_available(reason)) {
         return reason
+    }
+    if (!empty([for (spec in specs); spec; where spec.name == CSMITH])) {
+        let refusal = native_reference(default_clang(), pinned_clang_line()).refusal
+        if (!empty(refusal)) {
+            return refusal
+        }
     }
     for (spec in specs) {
         if (!fexist(input_of(spec))) {

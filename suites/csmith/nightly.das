@@ -9,7 +9,7 @@ require daslib/random
 require ../suite_runner.das
 require verdict
 
-//! The nightly csmith run (`run.das --nightly`, suites/ARCHITECTURE.md, the nightly run): N fresh
+//! The nightly csmith run (`run.das --nightly`, suites/ARCHITECTURE_CSMITH.md, the nightly run): N fresh
 //! seeds drawn from a recorded start seed, so a night replays from its start alone, judged once
 //! with no ratchet, into one dated result file of counts and seed lists per verdict.
 
@@ -137,7 +137,8 @@ def night_refusal(result : string; result_exists : bool; running_pid : string; f
     return ""
 }
 
-//! What a night ran: its date, start seed, the seeds it asks to judge, tier, reference compiler,
+//! What a night ran: its date, start seed, the seeds it asks to judge, tier, reference compiler
+//! (its `--version` first line, "" when it did not run),
 //! the commits and csmith options its seeds' verdicts depend on, and the command that replays it.
 struct NightlyRun {
     date : string
@@ -188,7 +189,7 @@ def nightly_report(night : NightlyRun; work_dir : string; drawn : array<string>;
             lines |> push_from(["{nightly_verdict(o.status)} {o.id}: {o.status}: {replace(first_line(o.reason), "\t", " ")}", "  files: {work_dir}/{o.id}/"])
         }
         if (nightly_verdict(o.status) == "differs") {
-            lines |> push_from(["  outputs: {work_dir}/{o.id}/{o.id}.native.out {work_dir}/{o.id}/{o.id}.das.out", "  reduce: CC={night.compiler} suites/csmith/reduce.sh {o.id}"])
+            lines |> push_from(["  outputs: {work_dir}/{o.id}/{o.id}.native.out {work_dir}/{o.id}/{o.id}.das.out", "  reduce: suites/csmith/reduce.sh {o.id}"])
         }
     }
     lines |> push("seeds pass: {seeds_of?["pass"] ?? ""}")
