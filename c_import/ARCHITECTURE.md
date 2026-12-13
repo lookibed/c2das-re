@@ -8,7 +8,9 @@ compiles and splices the converted das text into that module.
 
 - `c_import.das` - the module `c_import`: the reader macro `c_import`, its body's reading, the
   compile and call of the engine, the strip of the emitted text, the checks of the importing
-  module and of the program's root options. It requires no module of `converter/`.
+  module. It requires no module of `converter/`.
+- `c_import_root.das` - the module `c_import_root`, which `c_import.das` requires: the check of
+  the program's root options (section 8) and nothing else.
 - `c_import_engine.das` - the engine: a root program (no `module` line, not shared) that requires
   Dumper C, the link and the emitter of `converter/` and converts; `c_import.das` compiles it at
   macro time and calls its one `[export]` entry.
@@ -136,17 +138,28 @@ The emitter writes, for a converted program, `options solid_context` in every mo
 none of them. `solid_context` is speed: an importing module without it compiles and runs the C
 as the native build does, only slower. The two root options are needed (`stack` is room for the
 C's recursion and locals, `strict_aliasing = false` keeps the JIT and the exe from typed aliasing
-of C that reads one object through two types), and the infer macro `CImportRootOptions` refuses,
+of C that reads one object through two types), and the root-option check, an infer macro, refuses,
 at the root's compile, a program that lacks one; each refusal is a compile error naming the root
 file and the exact line to add.
 
-The macro reaches every root that holds imported C, whatever its require chain: `c_import` is
-`!inscope` (`visibleEverywhere`), so every module of a program that loads it sees its infer macro,
-a root that reaches an importing module through a module requiring it without `public` included.
+The check reaches every root that holds imported C, whatever its require chain: it lives in the
+module `c_import_root` (`c_import_root.das`), which `c_import` requires and which is `!inscope`
+(`visibleEverywhere`), so every module of a program that loads it sees its infer macro, a root that
+reaches an importing module through a module requiring it without `public` included. `!inscope`
+makes a module's public structures, classes, functions and variables visible in every module of
+the program, where a user's own of the same name is ambiguous with them; its private ones stay
+unseen, an infer macro of a private class runs, and an annotation's name is seen whatever its
+class's privacy. So `c_import_root` holds the check alone and no public symbol, and `c_import` is
+a module of the usual visibility: a program's own symbols of any name meet only what the program's
+requires show it. A module's name is its file's (daslang refuses `require c_import_root` of a file
+declaring another), and lint's folder walks skip a file whose name begins with an underscore, so
+the module's name carries no reserved prefix; a second module of the program named `c_import_root`
+is refused by daslang (`several modules with the same name`), naming both files.
 It acts only when the program is a root (`isModule` false) and one of its modules defines the
 splice's marker `_Cimport_splice`, which the macro appends to every splice, a C file without a
 `struct` or `union` included (the emitter's `c2das_layout_check` exists only with records). The
 marker's name begins with an underscore and a capital letter, which C99 7.1.3 reserves to the
-implementation, so no C program defines it (daslang refuses a name that begins with `__`). It is an infer macro, not a lint macro: a root's `options lint = false` turns lint
+implementation, so no C program defines it
+(daslang refuses a name that begins with `__`). It is an infer macro, not a lint macro: a root's `options lint = false` turns lint
 macros off. TEMPORARY (lookibed/daScript#116): it raises a sticky error, since inference drops a
 plain `macro_error` an infer macro raises.
