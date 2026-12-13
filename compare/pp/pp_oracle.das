@@ -280,9 +280,15 @@ def run_set(name : string; units : array<string>; work : string; flags : array<s
 def clang_dump(preprocessed : string; var dump : string&) : int {
     var argv <- [default_clang(), "-target", target_lp64_linux().triple, "-undef"]
     argv |> push_from(DUMPER_FLAGS, ["-x", "c", "-fsyntax-only", "-Xclang", "-dump-tokens", preprocessed])
-    var bytes : array<uint8>
     let noenv : array<string>
-    let rc = unsafe(popen_argv(argv, "", noenv, 300.0, $(f) {
+    return dump_output(argv, noenv, dump)
+}
+
+// what clang run as `argv` under `env` prints, its token dump, into `dump` as bytes read into the
+// oracle's text; clang's exit code
+def private dump_output(argv, env : array<string>; var dump : string&) : int {
+    var bytes : array<uint8>
+    let rc = unsafe(popen_argv(argv, "", env, 300.0, $(f) {
         return if (f == null)
         var chunk : array<uint8>
         chunk |> resize(65536)
@@ -424,6 +430,144 @@ def clang_output_tokens(preprocessed : string; var dump : string&; var tokens : 
         tokens |> push(kept)
     }
     return rc
+}
+
+//! clang's own tokens of the unit `unit` under `flags` at `ORACLE_EPOCH` into `tokens`, its
+//! `-dump-tokens` text into `dump`: the stream its preprocessor hands out, macros expanded and
+//! directives consumed, before any printer; only kind and spelling are read, its places being the
+//! unit's. clang's exit code.
+[arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
+def clang_unit_tokens(unit : string; flags : array<string>; var dump : string&; var tokens : array<OracleToken>) : int {
+    var argv <- [default_clang()]
+    argv |> push_from(flags, ["-fsyntax-only", "-Xclang", "-dump-tokens", unit])
+    let env <- ["SOURCE_DATE_EPOCH={ORACLE_EPOCH}"]
+    let rc = dump_output(argv, env, dump)
+    var inscope read <- clang_tokens(dump)
+    tokens |> push_from(read)
+    return rc
+}
+
+//! clang's tokens of its `-E` text, `printed`, as its own stream `own` parts the same bytes: where
+//! the printer sets tokens side by side that read back otherwise (`:` `:` as `::`, `u` `"s"` as
+//! `u"s"`), the run of `printed` the two spell alike is replaced by `own`'s tokens of it, each at its
+//! byte's line and column and with the flags of the printed token it starts, none where it starts
+//! inside one. Elsewhere `printed` stands: a token of one kind spelled otherwise (a UCN name the
+//! printer writes as UTF-8), and a stretch where the streams differ - what `-E` prints where clang
+//! itself hands out an annotation (`#embed`), or a pragma `-E` prints and leaves unrun - up to the
+//! next pair Myers' shortest edit script by spelling matches (`PP2_ALIGN_LIMIT` edits; past it the
+//! rest).
+[arch(at="ARCHITECTURE_TOKEN_ORACLE.md#pp6")]
+def clang_as_own(printed, own : array<OracleToken>) : array<OracleToken> {
+    var tokens : array<OracleToken>
+    tokens |> reserve(length(printed))
+    var matched : array<int2>
+    var searched = false
+    var next = 0
+    var i = 0
+    var j = 0
+    while (i < length(printed) && j < length(own)) {
+        let a = printed[i].spelling
+        let b = own[j].spelling
+        let run = a == b ? int2(-1, -1) : own_run(printed, own, i, j)
+        if (a == b || (run.x < 0 && printed[i].kind == own[j].kind && !starts_with(a, b) && !starts_with(b, a))) {
+            tokens |> push(printed[i])
+            i++
+            j++
+        } elif (run.x >= 0) {
+            place_own(printed, own, i, j, run.y, tokens)
+            i = run.x
+            j = run.y
+        } else {
+            if (!searched) {
+                delete matched
+                matched <- spelling_matches(printed, own, i, j)
+                searched = true
+            }
+            while (next < length(matched) && (matched[next].x < i || matched[next].y < j)) {
+                next++
+            }
+            let to = next < length(matched) ? matched[next] : int2(length(printed), length(own))
+            for (k in range(i, to.x)) {
+                tokens |> push(printed[k])
+            }
+            i = to.x
+            j = to.y
+        }
+    }
+    for (k in range(i, length(printed))) {
+        tokens |> push(printed[k])
+    }
+    return <- tokens
+}
+
+// the ends of the shortest runs of `printed` from `i` and `own` from `j`, at least one of them two
+// tokens or more, as long as each other and spelling the same text; (-1, -1) when the first such
+// pair of runs spells two texts
+def private own_run(printed, own : array<OracleToken>; i, j : int) : int2 {
+    var lengths = int2(length(printed[i].spelling), length(own[j].spelling))
+    var ends = int2(i + 1, j + 1)
+    while (lengths.x != lengths.y) {
+        if (lengths.x < lengths.y) {
+            return int2(-1, -1) if (ends.x == length(printed))
+            lengths.x += length(printed[ends.x].spelling)
+            ends.x++
+        } else {
+            return int2(-1, -1) if (ends.y == length(own))
+            lengths.y += length(own[ends.y].spelling)
+            ends.y++
+        }
+    }
+    return joined_text(printed, i, ends.x) == joined_text(own, j, ends.y) ? ends : int2(-1, -1)
+}
+
+// the spellings of `toks` from `from` to `to`, joined
+def private joined_text(toks : array<OracleToken>; from, to : int) : string {
+    return build_string() $(var w) {
+        for (k in range(from, to)) {
+            w |> write(toks[k].spelling)
+        }
+    }
+}
+
+// `own`'s tokens from `j` to `j_end` into `tokens`, each placed at its byte of the printed run from `i`
+// that spells the same text: that token's line and column plus the byte's offset in it, its flags
+// only on the byte it starts with
+def private place_own(printed, own : array<OracleToken>; i, j, j_end : int; var tokens : array<OracleToken>) {
+    tokens |> reserve(length(tokens) + j_end - j)
+    var at = i
+    var start = 0
+    var offset = 0
+    for (k in range(j, j_end)) {
+        while (offset >= start + length(printed[at].spelling)) {
+            start += length(printed[at].spelling)
+            at++
+        }
+        var tok = own[k]
+        let first = offset == start
+        tok.line = printed[at].line
+        tok.col = printed[at].col + offset - start
+        tok.at_bol = first && printed[at].at_bol
+        tok.has_space = first && printed[at].has_space
+        tokens |> push(tok)
+        offset += length(own[k].spelling)
+    }
+}
+
+// the pairs of `printed` from `i` and `own` from `j` that Myers' shortest edit script by spelling
+// matches, first first, as indices of the whole streams; none past `PP2_ALIGN_LIMIT` edits
+def private spelling_matches(printed, own : array<OracleToken>; i, j : int) : array<int2> {
+    let n = length(printed) - i
+    let m = length(own) - j
+    var trace, trace_at : array<int>
+    let found = myers_search(n, m, PP2_ALIGN_LIMIT, trace, trace_at) $(x, y) => printed[i + x].spelling == own[j + y].spelling
+    var matched : array<int2>
+    return <- matched if (found < 0)
+    let last_first <- myers_matches(found, n, m, trace, trace_at)
+    matched |> reserve(length(last_first))
+    for (k in range(length(last_first))) {
+        matched |> push(last_first[length(last_first) - 1 - k] + int2(i, j))
+    }
+    return <- matched
 }
 
 //! One unit through both sides: `clang -E -P` into `work`, then `-dump-tokens` and the pp lexer
@@ -909,11 +1053,10 @@ def private printed_pragma_places(pp : Preprocessor) : array<int> {
 //! `-P` output has lines and columns of its own.
 def same_pp2_token(a, b : OracleToken) : bool => a.kind == b.kind && a.at_bol == b.at_bol && a.spelling == b.spelling
 
-// Myers' greedy search for the shortest edit script of `clang` and `ours` from `lo`, `n` and `m`
-// tokens long: its edit count, -1 past `limit`; before each edit count `d`, the furthest x of the
-// diagonals -d-1 .. d+1 lies in `trace` from `trace_at[d]`
-def private myers_search(clang : array<OracleToken>; ours : array<Pp2Token>; lo, n, m, limit : int;
-                         var trace, trace_at : array<int>) : int {
+// Myers' greedy search for the shortest edit script of two sequences `n` and `m` long, `same(x, y)`
+// whether their elements `x` and `y` match: its edit count, -1 past `limit`; before each edit count
+// `d`, the furthest x of the diagonals -d-1 .. d+1 lies in `trace` from `trace_at[d]`
+def private myers_search(n, m, limit : int; var trace, trace_at : array<int>; same : block<(x, y : int) : bool>) : int {
     let offset = limit + 1
     var v : array<int>
     v |> resize(2 * limit + 3)
@@ -933,7 +1076,7 @@ def private myers_search(clang : array<OracleToken>; ours : array<Pp2Token>; lo,
             let k = 2 * step - d
             var x = k == -d || (k != d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1
             var y = x - k
-            while (x < n && y < m && same_pp2_token(clang[lo + x], ours[lo + y].tok)) {
+            while (x < n && y < m && invoke(same, x, y)) {
                 x++
                 y++
             }
@@ -991,7 +1134,7 @@ def pp2_differences(clang : array<OracleToken>; ours : array<Pp2Token>; limit : 
     }
     return <- differences if (n == 0 && m == 0)
     var trace, trace_at : array<int>
-    let found = myers_search(clang, ours, lo, n, m, limit, trace, trace_at)
+    let found = myers_search(n, m, limit, trace, trace_at) $(x, y) => same_pp2_token(clang[lo + x], ours[lo + y].tok)
     if (found < 0) {
         gave_up = true
         differences |> push(Pp2Difference(clang_at = lo, clang_count = n, pp_at = lo, pp_count = m))
@@ -1237,11 +1380,17 @@ def compare_unit_pp2(unit, work : string; flags : array<string>; entries, search
         return <- result
     }
     var dump : string
-    var inscope clang : array<OracleToken>
-    if (clang_output_tokens(preprocessed, dump, clang) != 0) {
+    var inscope printed : array<OracleToken>
+    if (clang_output_tokens(preprocessed, dump, printed) != 0) {
         result.error = "clang -dump-tokens: {slice(dump, 0, 400)}"
         return <- result
     }
+    var inscope unit_tokens : array<OracleToken>
+    if (clang_unit_tokens(result.read, result.clang_flags, dump, unit_tokens) != 0) {
+        result.error = "clang -dump-tokens of the unit: {slice(dump, 0, 400)}"
+        return <- result
+    }
+    var inscope clang <- clang_as_own(printed, unit_tokens)
     let text = fread(preprocessed)
     result.clang_pragmas = pragma_lines(text)
     result.clang_pragma_at <- pragma_places(text, clang)
