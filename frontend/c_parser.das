@@ -156,6 +156,29 @@ def c_redefinition(var p : CParser; sym : int; binding : CBinding; enumerator : 
     return c_redefines_kind(p, sym, binding) ? c_kind_redefinition(c_symbol_text(p.unit, sym)) : ""
 }
 
+// symbol `sym` bound as `binding` - an enumerator's when `enumerator` - in the innermost scope, unless `check` and
+// `c_redefinition` refuses it there: its text returned and nothing bound. The check reads the entries the bind logs.
+[arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
+def private declare_checked(var p : CParser; sym : int; binding : CBinding; enumerator, check : bool) : string {
+    return "" if (sym < 0)
+    if (sym >= length(p.scopes.binding)) {
+        p.scopes.binding |> resize(sym + 256)
+        p.scopes.level |> resize(sym + 256)
+        p.scopes.enumerator |> resize(sym + 256)
+    }
+    let was = p.scopes.binding[sym]
+    let level = p.scopes.level[sym]
+    let was_enumerator = p.scopes.enumerator[sym]
+    if (check && was != CBinding.NONE && level == length(p.scopes.marks) && (enumerator || was_enumerator || was != binding)) {
+        return c_redefinition(p, sym, binding, enumerator)
+    }
+    p.scopes.undo |> push((sym = sym, was = was, level = level, enumerator = was_enumerator))
+    p.scopes.binding[sym] = binding
+    p.scopes.level[sym] = length(p.scopes.marks)
+    p.scopes.enumerator[sym] = enumerator
+    return ""
+}
+
 //! An old-style definition's name `sym` bound as an ordinary identifier in the innermost scope before its parameter
 //! scope opens - unless the scope binds it already as another kind, whose binding its declaration list then reads as
 //! clang reads it, the redefinition raised after the list (`c_old_style_redefinition`).
@@ -1172,13 +1195,12 @@ def private enumerators(var p : CParser) : int {
             stop(p, value < 0 ? "expected '= constant-expression' or end of enumerator definition" : "expected '\}' or ','")
             break
         }
-        let redefined = p.failed ? "" : c_redefinition(p, name, CBinding.ORDINARY, true)
+        let redefined = declare_checked(p, name, CBinding.ORDINARY, true, !p.failed)
         if (!empty(redefined)) {
             failure(p, at, "{c_where(p.unit, at)}: {redefined}")
             p.pos = p.last
             break
         }
-        c_declare_enumerator(p, name)
         c_append(p.ast, list, node(p, CNode.ENUMERATOR, at, 0, name, value, attrs))
         break if (!accept(p, CTok.COMMA) || kind(p) == int(CTok.RBRACE))
     }
