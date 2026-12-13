@@ -110,7 +110,7 @@ def test_ab_corpora(t : T?) {
     t |> equal(length(fixtures), 17)
     let types <- ab_corpus_units(get_full_file_name("."), "types-fixtures", work, error)
     t |> equal(error, "")
-    t |> equal(length(types), 13)
+    t |> equal(length(types), 15)
     let converter <- ab_corpus_units(get_full_file_name("."), "converter-fixtures", work, error)
     t |> equal(error, "")
     t |> success(length(converter) > 200, "{length(converter)}")
