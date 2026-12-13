@@ -4730,7 +4730,7 @@ def test_fenv_round(t : T?) {
         t |> failure(dir_error)
         return
     }
-    t |> run("a static initializer under `#pragma STDC FENV_ROUND` holds clang's fold in the pragma's mode, at file scope and in a block, through macros, lists, compound literals and integer conversions; everything else computes in the default mode, as natively") @(t : T?) {
+    t |> run("a static initializer under `#pragma STDC FENV_ROUND` holds clang's fold in the pragma's mode, at file scope and in a block, through macros, lists, compound literals and integer conversions; in a function a const scalar's direct reads and a constant aggregate under the pragma hold clang's fold; everything else computes at run time in the default mode, as natively") @(t : T?) {
         var text : string
         check_fixture(t, "p9_fenv_round", text)
         // before the pragma, and in a mode giving the default mode's value, the expression stays
