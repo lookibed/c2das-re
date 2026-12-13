@@ -35,12 +35,7 @@ def private built(files : array<tuple<string; string>>; msvc : bool; library : s
         mem->add(f._0, f._1)
     }
     var p : CParser
-    if (empty(library)) {
-        c_parser_open_source(p, mem, files[0]._0, array<string>(), array<string>(), msvc, -1l, features_path(msvc ? "msvc" : "linux"))
-    } else {
-        // a library folder's files come through line markers, read as `types_of` of test_c_types reads them
-        c_parser_open_text(p, files[0]._1, files[0]._0, msvc)
-    }
+    c_parser_open_source(p, mem, files[0]._0, array<string>(), array<string>(), msvc, -1l, features_path(msvc ? "msvc" : "linux"))
     let u = c_unit(p)
     return "parse error: {p.err}" if (p.failed)
     var r = new CIr
@@ -145,8 +140,10 @@ def test_ordinary_name_silent(t : T?) {
 
 [test(description = "after an own header: where the group is an error the call keeps the own header's refusal (clang 22.1.8 errs there too, probe h_abs_plain), and where it is ignored a C library function clang knows converts as without the header (probe h_abs_ign)")]
 def test_after_own_header(t : T?) {
-    let lib = "# 1 \"/lib/h.h\" 1\nint puts(const char *);\n# 2 \"t.c\" 2\n"
-    // clang refuses: h_abs_plain 2:25 (clang's text there; the own header's refusal names its gap)
-    both(t, "t.c", "{lib}{ABS_MAIN}", "error: t.c:2:25: the identifier 'abs', which no own header declares, is not typed yet", "/lib/")
-    both(t, "t.c", "{lib}{IGN}{ABS_MAIN}", ABS_CALL, "/lib/")
+    let own = ("/lib/h.h", "int puts(const char *);\n")
+    for (msvc in fixed_array(false, true)) {
+        // clang refuses: h_abs_plain 2:25 (clang's text there; the own header's refusal names its gap)
+        t |> equal(built([("t.c", "#include \"/lib/h.h\"\n{ABS_MAIN}"), own], msvc, "/lib/"), "error: t.c:2:25: the identifier 'abs', which no own header declares, is not typed yet")
+        t |> equal(built([("t.c", "#include \"/lib/h.h\"\n{IGN}{ABS_MAIN}"), own], msvc, "/lib/"), ABS_CALL)
+    }
 }
