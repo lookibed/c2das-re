@@ -316,7 +316,7 @@ struct TypesArgs {
     @clarg_name = "gcc-torture"
     @clarg_doc = "compare the fetched gcc-torture execute units its expected_pass.txt lists (Dumper A's passing ids)"
     gcc_torture : bool
-    @clarg_doc = "the ratchet of byte-identical suite units, a file that exists: every line `<dialect> <id>` it lists must stay byte-identical (exit 1 otherwise); a byte-identical unit it lacks is reported, and over a whole suite a listed unit the run did not compare; units named on the command line are no suite's and never checked"
+    @clarg_doc = "the ratchet of byte-identical suite units, a file that exists: every line `<dialect> <id>` it lists must stay byte-identical (exit 1 otherwise); a byte-identical unit it lacks is reported, and over a whole suite a listed unit the run did not compare; a unit named on the command line is checked only when it lies in a suite's unit folder; without it each suite's committed dumper_c_identical.txt is read and a listed unit not byte-identical fails the run"
     ratchet : string
     @clarg_name = "update-ratchet"
     @clarg_doc = "add to --ratchet every suite unit of this run that is byte-identical, and over a whole suite drop the lines of units it no longer holds; nothing is written when a listed unit is no longer byte-identical"
@@ -333,11 +333,23 @@ struct TypesArgs {
     units : array<string>
 }
 
+//! The c-testsuite's unit folder, relative to the root the suites lie under.
+let C_TESTSUITE_FOLDER = "suites/c_testsuite/fetch/c-testsuite/tests/single-exec"
+
+//! The gcc-torture's unit folder, relative to the root the suites lie under.
+let GCC_TORTURE_FOLDER = "suites/gcc_torture/fetch/gcc/gcc/testsuite/gcc.c-torture/execute"
+
+//! The c-testsuite's committed list of byte-identical units, relative to the root.
+let C_TESTSUITE_LIST = "suites/c_testsuite/dumper_c_identical.txt"
+
+//! The gcc-torture's committed list of byte-identical units, relative to the root.
+let GCC_TORTURE_LIST = "suites/gcc_torture/dumper_c_identical.txt"
+
 //! The gcc-torture execute units under `root` that `suites/gcc_torture/expected_pass.txt` lists,
 //! Dumper A's passing ids, in its order; `error` when the suite is not fetched.
 def gcc_torture_units(root : string; var error : string&) : array<string> {
     var units : array<string>
-    let folder = path_join(root, "suites/gcc_torture/fetch/gcc/gcc/testsuite/gcc.c-torture/execute")
+    let folder = path_join(root, GCC_TORTURE_FOLDER)
     if (!stat(folder).is_dir) {
         error = "{folder} is missing (fetch it with suites/gcc_torture/fetch.sh)"
         return <- units
@@ -382,7 +394,7 @@ def ratchet_text(listed : table<string; bool>; identical : array<string>; droppe
 //! The c-testsuite single-exec units under `root`, sorted; `error` when the suite is not fetched.
 def c_testsuite_units(root : string; var error : string&) : array<string> {
     var units : array<string>
-    let folder = path_join(root, "suites/c_testsuite/fetch/c-testsuite/tests/single-exec")
+    let folder = path_join(root, C_TESTSUITE_FOLDER)
     if (!stat(folder).is_dir) {
         error = "{folder} is missing (fetch it with suites/c_testsuite/fetch.sh)"
         return <- units
@@ -394,6 +406,48 @@ def c_testsuite_units(root : string; var error : string&) : array<string> {
     }
     sort(units)
     return <- units
+}
+
+//! The committed list of byte-identical units, relative to `root`, of the suite whose unit folder
+//! holds `unit` (a path relative to `root` or under it); "" for a unit no suite holds.
+def suite_list_of(root, unit : string) : string {
+    let rel = starts_with(unit, root + "/") ? slice(unit, length(root) + 1) : unit
+    return C_TESTSUITE_LIST if (starts_with(rel, C_TESTSUITE_FOLDER + "/"))
+    return GCC_TORTURE_LIST if (starts_with(rel, GCC_TORTURE_FOLDER + "/"))
+    return ""
+}
+
+//! The keys the suites' committed lists under `root` name, each as `<list> <key>`, a list that does
+//! not exist naming none.
+def committed_keys(root : string) : table<string; bool> {
+    var named : table<string; bool>
+    for (list in [C_TESTSUITE_LIST, GCC_TORTURE_LIST]) {
+        let path = path_join(root, list)
+        continue if (!stat(path).is_reg)
+        for (key in keys(ratchet_keys(fread(path)))) {
+            named["{list} {key}"] = true
+        }
+    }
+    return <- named
+}
+
+//! The line of a unit `key` a list names that the run (`r`) does not find byte-identical, "" for
+//! one it does: `stale identical-list line: <key>: ` and `refused by C: <text>`, `refused by A` or
+//! `differs`.
+def stale_list_line(key : string; r : TypesResult) : string {
+    return "" if (empty(r.dumper_error) && empty(r.builder_error) && r.bytes)
+    let why = !empty(r.dumper_error) ? "refused by A" : !empty(r.builder_error) ? "refused by C: {r.builder_error}" : "differs"
+    return "stale identical-list line: {key}: {why}"
+}
+
+// suite unit `key`'s stale line (`r` its run) printed when its list names it: `listed` with
+// `--ratchet`, else the committed lists' `<list> <key>`; 1 for a printed line
+def private stale_note(args : TypesArgs; listed, committed : table<string; bool>; list, key : string; r : TypesResult) : int {
+    let named = !empty(args.ratchet) ? key_exists(listed, key) : key_exists(committed, "{list} {key}")
+    let line = named ? stale_list_line(key, r) : ""
+    return 0 if (empty(line))
+    print("{line}\n")
+    return 1
 }
 
 // suite unit `key`'s line against the ratchet `listed`: a byte-identical one into `identical`, and
@@ -461,7 +515,9 @@ def private add_totals(var total : TypesTotals; t : TypesTotals) {
 
 //! The units `args` names compared under each dialect, from the repository root: each line that
 //! is not an agreement printed, then the totals; 0 when no scalar-only unit differs or is
-//! refused and Dumper A failed on none, else 1 (and for no unit named).
+//! refused and Dumper A failed on none, else 1 (and for no unit named). A suite unit its list names
+//! (`--ratchet`, else the suite's committed list) and the run does not find byte-identical prints
+//! its stale line and fails the run.
 def run_types(args : TypesArgs) : int {
     var error : string
     let root = empty(args.root) ? getcwd() : args.root
@@ -484,6 +540,8 @@ def run_types(args : TypesArgs) : int {
         return 1
     }
     let listed <- empty(args.ratchet) ? table<string; bool>() : ratchet_keys(fread(args.ratchet))
+    let committed <- empty(args.ratchet) ? committed_keys(root) : table<string; bool>()
+    var stale = 0
     var seen : table<string; bool>
     var identical : array<string>
     var regressed = 0
@@ -501,10 +559,12 @@ def run_types(args : TypesArgs) : int {
             }
             print_macro_lines(r, args.show_extra)
             mt += r.macros
-            continue if (k >= suite_units)
+            let list = suite_list_of(root, unit)
+            continue if (k >= suite_units && empty(list))
             let key = ratchet_key(dialect, unit)
             seen[key] = true
             regressed += ratchet_note(listed, key, r.bytes, !empty(args.ratchet), identical)
+            stale += stale_note(args, listed, committed, list, key, r)
         }
         print("{describe_types_totals(dialect, t)}\n")
         add_totals(total, t)
@@ -518,7 +578,7 @@ def run_types(args : TypesArgs) : int {
         print("{describe_macro_counts("total", macro_total)}\n")
     }
     ratchet_finish(args, listed, seen, identical, dialects, regressed)
-    return 1 if (macros_failed(args, macro_total))
+    return 1 if (macros_failed(args, macro_total) || stale > 0)
     if (!empty(args.ratchet)) {
         return regressed == 0 ? 0 : 1
     }
