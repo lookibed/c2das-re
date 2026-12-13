@@ -17,6 +17,7 @@ require import_sample
 require import_defines
 require import_pair
 require import_math
+require import_unsolid
 
 //! `c_import/c_import.das`, the `%c_import~ ... %%` reader macro: C files beside a module converted
 //! at its compile time and spliced into it, their functions and types callable from das, with no
@@ -153,15 +154,18 @@ def test_refusals(t : T?) {
     t |> success(find(emitted, "c_import: emitter: ") >= 0 && find(emitted, "not_defined_here") >= 0, emitted)
 }
 
-[test(description = "a module importing C without `options solid_context` is refused, naming the line to add")]
-def test_solid_context_refused(t : T?) {
-    let errors = text_errors("refuse_solid", "options gen2\nmodule refuse_solid public\nrequire ../c_import.das public\n%c_import~ sample.c %%\n")
-    t |> success(find(errors, "c_import: c_import/tests/refuse_solid.das does not write `options solid_context`, which the converted C needs in the module that holds it: add that line to c_import/tests/refuse_solid.das") >= 0, errors)
+[test(description = "a module that writes no `options solid_context` and requires c_import without `public` imports, and its C returns what the native build returns (clang 22.1.8 -O0: 55, record import-prb-auditfix p/unsolid_main.c)")]
+def test_without_solid_context(t : T?) {
+    t |> equal(unsolid_sum(10), 55)
 }
 
 // the errors of compiling a program `c_import/tests/<name>.das` that requires the importing module
 // `import_sample` and whose root writes the lines `root_options`, "" when it compiles
 def private root_errors(name, root_options : string) : string => text_errors(name, "options gen2\n{root_options}require import_sample\n\n[export]\ndef main \{\n    print(\"\{calls()\}\\n\")\n\}\n")
+
+// the errors of compiling a program `c_import/tests/<name>.das` whose root writes no option and
+// requires `required`, calling its `call`, "" when it compiles
+def private bare_root_errors(name, required, call : string) : string => text_errors(name, "options gen2\nrequire {required}\n\n[export]\ndef main \{\n    print(\"\{{call}\}\\n\")\n\}\n")
 
 [test(description = "a program whose root does not write `options stack` or `options strict_aliasing = false` and runs imported C is refused, naming the lines to add; `options lint = false` does not turn the check off")]
 def test_root_options_refused(t : T?) {
@@ -178,10 +182,15 @@ def test_root_options_refused(t : T?) {
     t |> equal(root_errors("root_complete", "options stack = 8388608\noptions strict_aliasing = false\n"), "")
 }
 
-[test(description = "a module requiring c_import without `public` is refused: a program's root would not see the check of its options")]
-def test_private_require_refused(t : T?) {
-    let errors = text_errors("refuse_private", "options gen2\noptions solid_context\nmodule refuse_private public\nrequire ../c_import.das\n%c_import~ sample.c %%\n")
-    t |> success(find(errors, "c_import: c_import/tests/refuse_private.das requires c_import without `public`: write its `require` of c_import with `public`, so a program's root sees the check of its options") >= 0, errors)
+[test(description = "the root-option check reaches a program over a C file with no `struct` or `union`, required directly or through a module that requires the importing one without `public`, and a module requiring c_import without `public`")]
+def test_root_options_every_chain(t : T?) {
+    let wanted = "runs imported C and its root does not write `options stack = 8388608` and `options strict_aliasing = false`"
+    let direct = bare_root_errors("root_recordless", "import_plain", "plain_depth(3)")
+    t |> success(find(direct, "c_import: the program c_import/tests/root_recordless.das {wanted}") >= 0, direct)
+    let chained = bare_root_errors("root_private_chain", "mid_private", "mid_depth(3)")
+    t |> success(find(chained, "c_import: the program c_import/tests/root_private_chain.das {wanted}") >= 0, chained)
+    let unsolid = bare_root_errors("root_unsolid", "import_unsolid", "unsolid_sum(3)")
+    t |> success(find(unsolid, "c_import: the program c_import/tests/root_unsolid.das {wanted}") >= 0, unsolid)
 }
 
 [test(description = "a C file named by an absolute path imports")]
@@ -288,6 +297,23 @@ def test_header_dependency(t : T?) {
     fwrite(path_join(dir, "hdr.h"), "#define VALUE 2\n")
     let second = cached_run(dir)
     t |> success(find(second, "value=2") >= 0, second)
+}
+
+[test(description = "an untouched import stays warm: the second run of a program is served from the module cache and the macro converts nothing, while the first run converts", timeout = 1200)]
+def test_warm_cache(t : T?) {
+    let dir = "out/c_import_warm"
+    // a comment new on every run of the test, so its first run misses whatever cache an earlier one left
+    write_cached_program(dir, "warm", "// {ref_time_ticks()}\nint value(void) \{ return 4; \}\n")
+    let logged <- ["env", "DAS_LOG_LEVEL=info"]
+    let no_flags, no_args : array<string>
+    for (run_index in range(2)) {
+        var output : string
+        let rc = run_tier(path_join(dir, "root.das"), "interp", path_join(dir, "work"), output, TIER_MODULES, 600.0, no_flags, no_args, logged)
+        t |> equal(rc, 0, output)
+        t |> success(find(output, "value=4") >= 0, output)
+        let converted = find(output, "c_import: converting ") >= 0
+        t |> equal(converted, run_index == 0, output)
+    }
 }
 
 // the module `<name>_mod` and the program `root.das` of `dir` over the C file `<name>.c`, written

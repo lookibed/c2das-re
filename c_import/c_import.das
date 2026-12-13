@@ -2,7 +2,9 @@ options gen2
 options indenting = 4
 options _nolint = "STYLE030" // the crt, c_runtime and math requires load the modules the splice names (`ARCHITECTURE.md` section 6)
 
-module c_import private
+// `!inscope`: every module of a program that loads c_import sees it, its infer macro included,
+// whatever the require chain (`ARCHITECTURE.md` section 8)
+module c_import private !inscope
 
 require daslib/ast
 require daslib/ast_boost
@@ -160,23 +162,6 @@ def private c_import_convert(prog : ProgramPtr; paths, defines : array<string>; 
     return run_engine(engine, paths, defines, opened, absent, error)
 }
 
-// whether the program `prog` writes `options <name>` (true)
-def private writes_option(prog : ProgramPtr; name : string) : bool {
-    let arg = prog._options |> find_arg(name)
-    return arg is tBool && arg as tBool
-}
-
-// whether the module `prog` compiles requires c_import with `public`, which makes the check of the
-// root's options (`CImportRootOptions`) visible to a program's root that requires the module
-def private requires_publicly(prog : ProgramPtr) : bool {
-    let self = find_module_via_rtti(prog, "c_import")
-    var found = false
-    prog.getThisModule |> module_for_each_dependency() $(var dep : Module?; var pub : bool) {
-        found = found || (dep == self && pub)
-    }
-    return found
-}
-
 // per file of a module holding an import, the line of its import (`ARCHITECTURE.md` section 2)
 var private imported_at : table<string; int>
 
@@ -196,8 +181,13 @@ def private accept_until_double_percent(var expr : ExprReader?; ch : int) : bool
 //! (`converter/emit.das`): the converted C's recursion and locals run on the root's context stack.
 let public C_IMPORT_ROOT_STACK = 8388608
 
-// the function every splice defines, which marks a module holding one (section 2)
-let private SPLICE_MARKER = "c2das_layout_check"
+// the function the macro appends to every splice, which marks a module holding one (section 8): an
+// underscore and a capital, a name C99 7.1.3 reserves to the implementation, so no C program
+// defines it (daslang reserves names starting `__` to itself)
+let private SPLICE_MARKER = "_Cimport_splice"
+
+// the text of the marker's definition: an `[init]` function, which no compile removes as unused
+let private SPLICE_MARKER_TEXT = "[init]\ndef private {SPLICE_MARKER} \{\n\}\n"
 
 // whether a module of the program `prog` holds a splice: defines `SPLICE_MARKER`
 def private holds_splice(prog : ProgramPtr) : bool {
@@ -227,11 +217,11 @@ def private missing_root_options(prog : ProgramPtr) : array<string> {
     return <- missing
 }
 
-//! The check of the root's options (`ARCHITECTURE.md` section 2): a program whose root sees this
-//! module (it requires an importing module, which requires `c_import` publicly) and holds a splice
-//! fails to compile when its root does not write an option the converted C needs. An infer macro,
-//! not a lint macro: a root's `options lint = false` turns lint macros off; a sticky error, since
-//! inference drops a plain `macro_error` an infer macro raises.
+//! The check of the root's options (`ARCHITECTURE.md` section 8): a program one of whose modules
+//! holds a splice fails to compile when its root does not write an option the converted C needs;
+//! the root sees this macro through `!inscope`, whatever its require chain. An infer macro, not a
+//! lint macro: a root's `options lint = false` turns lint macros off. TEMPORARY (lookibed/daScript#116):
+//! a sticky error, since inference drops a plain `macro_error` an infer macro raises.
 [infer_macro]
 class CImportRootOptions : AstPassMacro {
     [arch(at="ARCHITECTURE.md#root-options")]
@@ -282,14 +272,7 @@ class CImportReader : AstReaderMacro {
             add_module_cache_dependency(path)
             paths |> push(path)
         }
-        if (!requires_publicly(prog)) {
-            macro_error(prog, info, "c_import: {module_file} requires c_import without `public`: write its `require` of c_import with `public`, so a program's root sees the check of its options")
-            return ""
-        }
-        if (!writes_option(prog, "solid_context")) {
-            macro_error(prog, info, "c_import: {module_file} does not write `options solid_context`, which the converted C needs in the module that holds it: add that line to {module_file}")
-            return ""
-        }
+        to_log(LOG_INFO, "c_import: converting {join(paths, " ")}\n")
         var opened, absent : array<string>
         let text = c_import_convert(prog, paths, body.defines, opened, absent, error)
         // a path probed and not found is pinned absent: a file created there misses the cache
@@ -303,6 +286,6 @@ class CImportReader : AstReaderMacro {
             macro_error(prog, info, "c_import: {error}")
             return ""
         }
-        return "\n" + c_import_strip(text) + "\n"
+        return "\n" + c_import_strip(text) + "\n\n" + SPLICE_MARKER_TEXT
     }
 }

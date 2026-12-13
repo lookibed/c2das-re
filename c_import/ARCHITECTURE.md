@@ -13,13 +13,14 @@ compiles and splices the converted das text into that module.
   Dumper C, the link and the emitter of `converter/` and converts; `c_import.das` compiles it at
   macro time and calls its one `[export]` entry.
 - `tests/test_c_import.das` - the macro's tests; `tests/import_*.das` the importing modules they
-  require, `tests/testsuite_program.das` the program the tiers run, `tests/*.c` the C files the
-  modules import.
+  require, `tests/mid_private.das` a module requiring one of them without `public`,
+  `tests/testsuite_program.das` the program the tiers run, `tests/*.c` the C files the modules
+  import.
 
 ## 2. The macro {#c-import}
 
-A module writes `%c_import~ <files> [| <defines>] %%` at top level and `require`s `c_import`
-with `public` (section 8).
+A module writes `%c_import~ <files> [| <defines>] %%` at top level and `require`s `c_import`,
+with or without `public`.
 The reader collects the body up to `%%`; its `suffix` reads the body (section 3), checks each file
 exists, converts the files (section 4), names every file the preprocessor read or found for them
 as a module-cache dependency (`add_module_cache_dependency` over `dumper_c_tu_files`'s `files`: the
@@ -32,10 +33,15 @@ absent path, compiles the module again, and an unchanged set is served from the 
 macro running. A file created at an absent path whose bytes the run would not change (a header
 that shadows another with the same text) recompiles the module all the same. The macro then strips the text (section 5) and returns it as the text spliced at the macro's line. Each failure is a `macro_error` at the macro's
 line, its text starting `c_import: `; a failure of Dumper C or the emitter carries the C file's
-`file:line:col` the frontend or the emitter gives.
+`file:line:col` the frontend or the emitter gives. Each run of the engine logs
+`c_import: converting <files>` at `LOG_INFO`, so a run served from the module cache, which
+converts nothing, shows no such line.
 
 The module holding the macro is the generated module: the C program's types, globals and
-functions are its own, and a das definition of the same module uses them. The import splices no
+functions are its own, and a das definition of the same module uses them. Two modules that import
+the same C header each get their own types from it: a das function taking one module's `struct`
+does not take the other's, and a call across them does not compile (fix queue row 309: one shared
+import module per header). The import splices no
 `options` line (section 8 checks the ones the converted C needs). Its C `main` is `c_main`; a
 program calls it from its own `main`. That entry runs no `crt::c_set_errno(0)` and no
 `c_runtime_init`: a spliced program's entry does not clear `errno`, and its `argc` / `argv` are not
@@ -47,8 +53,9 @@ clang's message gives its signature (`int main(int, char **)`) and the file is t
 named.
 
 A module holds one import. Every splice carries the emitter's per-module definitions (the private
-`[init]` functions `c2das_dialect` and `c2das_layout_check`, the empty literal's byte), so a second
-splice in one module redefines them; the C files of one module go in one body, which links them
+`[init]` functions `c2das_dialect` and `c2das_layout_check`, the empty literal's byte, each where
+the C needs it) and the macro's own marker, the private `[init]` function `_Cimport_splice`
+(section 8), so a second splice in one module redefines them; the C files of one module go in one body, which links them
 as one program. The macro keeps, per module file, the line of its import, and refuses an import at
 another line of the same file.
 
@@ -124,19 +131,20 @@ the import does not splice (section 8).
 The emitter writes, for a converted program, `options solid_context` in every module and
 `options stack = 8388608` and `options strict_aliasing = false` in its root; daslang reads
 `solid_context` per module and the other two from the root program alone. The import splices
-none of them and refuses, at compile time, a program that lacks one:
+none of them. `solid_context` is speed: an importing module without it compiles and runs the C
+as the native build does, only slower. The two root options are needed (`stack` is room for the
+C's recursion and locals, `strict_aliasing = false` keeps the JIT and the exe from typed aliasing
+of C that reads one object through two types), and the infer macro `CImportRootOptions` refuses,
+at the root's compile, a program that lacks one; each refusal is a compile error naming the root
+file and the exact line to add.
 
-| option | where | checked when | by |
-|---|---|---|---|
-| `solid_context` | the importing module | the importing module's compile | the reader macro (`prog` is the importing module's own program) |
-| `stack = 8388608` (or more) | the program's root | the root's compile | the infer macro `CImportRootOptions` |
-| `strict_aliasing = false` | the program's root | the root's compile | the infer macro `CImportRootOptions` |
-
-A pass macro runs only in a program that requires its module directly or through a `public`
-chain, so the importing module requires `c_import` with `public` (the reader macro refuses it
-otherwise), and the root of any program that requires an importing module sees the infer macro.
+The macro reaches every root that holds imported C, whatever its require chain: `c_import` is
+`!inscope` (`visibleEverywhere`), so every module of a program that loads it sees its infer macro,
+a root that reaches an importing module through a module requiring it without `public` included.
 It acts only when the program is a root (`isModule` false) and one of its modules defines the
-spliced `c2das_layout_check`. It is an infer macro, not a lint macro: a root's
-`options lint = false` turns lint macros off, and it raises a sticky error, since inference drops
-a plain `macro_error` an infer macro raises. Each refusal is a compile error naming the file and
-the exact line to add.
+splice's marker `_Cimport_splice`, which the macro appends to every splice, a C file without a
+`struct` or `union` included (the emitter's `c2das_layout_check` exists only with records). The
+marker's name begins with an underscore and a capital letter, which C99 7.1.3 reserves to the
+implementation, so no C program defines it (daslang refuses a name that begins with `__`). It is an infer macro, not a lint macro: a root's `options lint = false` turns lint
+macros off. TEMPORARY (lookibed/daScript#116): it raises a sticky error, since inference drops a
+plain `macro_error` an infer macro raises.
