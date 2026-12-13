@@ -64,8 +64,10 @@ another line of the same file.
 Blank-separated file names, each a path from the folder of the module holding the macro (a path
 with `..` parts and an absolute path are read as given); then,
 after one `|`, blank-separated definitions, each `NAME` or `NAME=value`, which the preprocessor
-starts with after the target's predefined macros (Dumper C's `DumpInputs.defines`). A body with
-no file or with a second `|` is refused. A file name holds no blank.
+starts with after the target's predefined macros (Dumper C's `DumpInputs.defines`). A word is
+read as a shell word: a double-quoted stretch keeps its blanks and `|` and loses its quotes, so
+`"my file.c"` names a file with a blank and `X="a b"` defines `X` as `a b`. A body with no file,
+with a second `|`, with a quote left open or with a line break inside quotes is refused.
 
 ## 4. The conversion {#pipeline}
 

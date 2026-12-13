@@ -94,6 +94,20 @@ def test_body(t : T?) {
     t |> equal(error, "the body holds more than one `|`: the files, then `|` and the definitions")
 }
 
+[test(description = "a double-quoted stretch of a body word keeps its blanks and `|` and loses its quotes, as in a shell word; a quote left open or a line break inside one is an error")]
+def test_body_quoted(t : T?) {
+    var error : string
+    let body <- c_import_body("\"my file.c\" b\"|\"c.c | X=\"a b\" \"Y=1 | 2\" \"\"Z", error)
+    t |> equal(error, "")
+    t |> equal(join(body.files, ","), "my file.c,b|c.c")
+    t |> equal(join(body.defines, ","), "X=a b,Y=1 | 2,Z")
+    c_import_body("\"a.c", error)
+    t |> equal(error, "the body leaves a double quote open")
+    error = ""
+    c_import_body("\"a\nb.c\"", error)
+    t |> equal(error, "a double-quoted word holds a line break")
+}
+
 // every module the emitter writes a `require` for in a single-layout module without a sidecar:
 // `crt`, each piece of its `C_RUNTIME_CALLS`, and each name its `requires |> insert("...")` sites
 // spell, `c_runtime/c_jit_build` left out (only a sidecar's `jit_whole_program` writes it, and an
@@ -347,4 +361,15 @@ def test_search_order_dependency(t : T?) {
     fwrite(path_join(dir, "limits.h"), "#define SHADOWED 2\n")
     let second = cached_run(dir)
     t |> success(find(second, "value=2") >= 0, second)
+}
+
+[test(description = "a double-quoted file name with a blank and a double-quoted definition value with blanks import: the program sees the definition", timeout = 1200)]
+def test_quoted_names(t : T?) {
+    let dir = "out/c_import_quoted"
+    mkdir_rec(dir)
+    fwrite(path_join(dir, "my file.c"), "int value(void) \{ return GREETING; \}\n")
+    fwrite(path_join(dir, "quoted_mod.das"), "options gen2\n\nmodule quoted_mod public\n\nrequire ../../c_import/c_import.das\n\n%c_import~ \"my file.c\" | \"GREETING=1 + 2\" %%\n")
+    fwrite(path_join(dir, "root.das"), "options gen2\noptions stack = 8388608\noptions strict_aliasing = false\n\nrequire quoted_mod\n\n[export]\ndef main \{\n    print(\"value=\{value()\}\\n\")\n\}\n")
+    let output = cached_run(dir)
+    t |> success(find(output, "value=3") >= 0, output)
 }

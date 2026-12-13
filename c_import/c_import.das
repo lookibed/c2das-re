@@ -53,19 +53,61 @@ struct public CImportBody {
     defines : array<string>
 }
 
-//! The body `text` read: blank-separated file names, then optionally `|` and blank-separated
-//! definitions; `error` when it names no file or holds a second `|`.
+//! The body `text` read: file names, then optionally `|` and definitions, each a word; words part at
+//! blanks, a double-quoted stretch of a word keeps its blanks and `|` and loses its quotes, as in a
+//! shell word; `error` when it names no file, holds a second `|`, leaves a quote open or breaks a
+//! line inside one.
 [arch(at="ARCHITECTURE.md#body")]
 def public c_import_body(text : string; var error : string&) : CImportBody {
     var body : CImportBody
-    let parts <- split(text, "|")
-    if (length(parts) > 2) {
-        error = "the body holds more than one `|`: the files, then `|` and the definitions"
+    var words : array<string>
+    var inscope word : array<uint8>
+    var in_word = false
+    var quoted = false
+    var bars = 0
+    for (ch in text) {
+        if (quoted) {
+            if (ch == '"') {
+                quoted = false
+            } elif (ch == '\n') {
+                error = "a double-quoted word holds a line break"
+                return <- body
+            } else {
+                word |> push(uint8(ch))
+            }
+        } elif (ch == '"') {
+            quoted = true
+            in_word = true
+        } elif (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '|') {
+            if (in_word) {
+                words |> push(string(word))
+                word |> clear()
+                in_word = false
+            }
+            if (ch == '|') {
+                bars++
+                if (bars > 1) {
+                    error = "the body holds more than one `|`: the files, then `|` and the definitions"
+                    return <- body
+                }
+                body.files <- words
+            }
+        } else {
+            word |> push(uint8(ch))
+            in_word = true
+        }
+    }
+    if (quoted) {
+        error = "the body leaves a double quote open"
         return <- body
     }
-    body.files <- [for (word in split_by_chars(parts[0], " \t\r\n")); word; where !empty(word)]
-    if (length(parts) == 2) {
-        body.defines <- [for (word in split_by_chars(parts[1], " \t\r\n")); word; where !empty(word)]
+    if (in_word) {
+        words |> push(string(word))
+    }
+    if (bars == 0) {
+        body.files <- words
+    } else {
+        body.defines <- words
     }
     if (empty(body.files)) {
         error = "the body names no C file"
