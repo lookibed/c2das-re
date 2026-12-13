@@ -134,7 +134,7 @@ def test_system_headers(t : T?) {
 
 [test(description = "an ordinary name called with no declaration where clang is silent: clang declares it implicitly as `int ()` and Dumper A converts the call through that type with no declaration (probes d_gnone_ign, d_gnone_sys); Dumper C refuses it, naming the implicit declaration")]
 def test_ordinary_name_silent(t : T?) {
-    // queue row 259: Dumper A converts it (record row259a1-fd838bc4-s1 conv_main a.*.d_gnone_ign.json); Dumper C does not type clang's implicit `int ()` yet
+    // queue row 285: Dumper A converts it (record row259a1-fd838bc4-s1 conv_main a.*.d_gnone_ign.json); Dumper C does not type clang's implicit `int ()` yet
     both(t, "d_gnone_ign.c", "{IGN}int main(void) \{ return g(); \}\n", "error: d_gnone_ign.c:2:25: a call of 'g', which clang declares implicitly as 'int ()' here, is not typed yet")
 }
 
@@ -146,4 +146,88 @@ def test_after_own_header(t : T?) {
         t |> equal(built([("t.c", "#include \"/lib/h.h\"\n{ABS_MAIN}"), own], msvc, "/lib/"), "error: t.c:2:25: the identifier 'abs', which no own header declares, is not typed yet")
         t |> equal(built([("t.c", "#include \"/lib/h.h\"\n{IGN}{ABS_MAIN}"), own], msvc, "/lib/"), ABS_CALL)
     }
+}
+
+// clang 22.1.8's type in "call to undeclared library function" for every C library function whose
+// type clang prints with `__size_t`, `restrict` or `noreturn`, `msvc` empty where both triples print
+// the same (record row259a1-auditfix-3cc7a730 all/clang_types.txt)
+let LIBRARY_TYPE_TEXTS = fixed_array(
+    (name = "_Exit", linux = "'void (int) __attribute__((noreturn))'", msvc = ""),
+    (name = "_exit", linux = "'void (int) __attribute__((noreturn))'", msvc = ""),
+    (name = "abort", linux = "'void (void) __attribute__((noreturn))'", msvc = ""),
+    (name = "aligned_alloc", linux = "'void *(__size_t, __size_t)' (aka 'void *(unsigned long, unsigned long)')", msvc = "'void *(__size_t, __size_t)' (aka 'void *(unsigned long long, unsigned long long)')"),
+    (name = "alloca", linux = "'void *(__size_t)' (aka 'void *(unsigned long)')", msvc = "'void *(__size_t)' (aka 'void *(unsigned long long)')"),
+    (name = "bcmp", linux = "'int (const void *, const void *, __size_t)' (aka 'int (const void *, const void *, unsigned long)')", msvc = "'int (const void *, const void *, __size_t)' (aka 'int (const void *, const void *, unsigned long long)')"),
+    (name = "bcopy", linux = "'void (const void *, void *, __size_t)' (aka 'void (const void *, void *, unsigned long)')", msvc = "'void (const void *, void *, __size_t)' (aka 'void (const void *, void *, unsigned long long)')"),
+    (name = "bzero", linux = "'void (void *, __size_t)' (aka 'void (void *, unsigned long)')", msvc = "'void (void *, __size_t)' (aka 'void (void *, unsigned long long)')"),
+    (name = "calloc", linux = "'void *(__size_t, __size_t)' (aka 'void *(unsigned long, unsigned long)')", msvc = "'void *(__size_t, __size_t)' (aka 'void *(unsigned long long, unsigned long long)')"),
+    (name = "exit", linux = "'void (int) __attribute__((noreturn))'", msvc = ""),
+    (name = "malloc", linux = "'void *(__size_t)' (aka 'void *(unsigned long)')", msvc = "'void *(__size_t)' (aka 'void *(unsigned long long)')"),
+    (name = "memalign", linux = "'void *(__size_t, __size_t)' (aka 'void *(unsigned long, unsigned long)')", msvc = "'void *(__size_t, __size_t)' (aka 'void *(unsigned long long, unsigned long long)')"),
+    (name = "memccpy", linux = "'void *(void *, const void *, int, __size_t)' (aka 'void *(void *, const void *, int, unsigned long)')", msvc = "'void *(void *, const void *, int, __size_t)' (aka 'void *(void *, const void *, int, unsigned long long)')"),
+    (name = "memchr", linux = "'void *(const void *, int, __size_t)' (aka 'void *(const void *, int, unsigned long)')", msvc = "'void *(const void *, int, __size_t)' (aka 'void *(const void *, int, unsigned long long)')"),
+    (name = "memcmp", linux = "'int (const void *, const void *, __size_t)' (aka 'int (const void *, const void *, unsigned long)')", msvc = "'int (const void *, const void *, __size_t)' (aka 'int (const void *, const void *, unsigned long long)')"),
+    (name = "memcpy", linux = "'void *(void *, const void *, __size_t)' (aka 'void *(void *, const void *, unsigned long)')", msvc = "'void *(void *, const void *, __size_t)' (aka 'void *(void *, const void *, unsigned long long)')"),
+    (name = "memmove", linux = "'void *(void *, const void *, __size_t)' (aka 'void *(void *, const void *, unsigned long)')", msvc = "'void *(void *, const void *, __size_t)' (aka 'void *(void *, const void *, unsigned long long)')"),
+    (name = "mempcpy", linux = "'void *(void *, const void *, __size_t)' (aka 'void *(void *, const void *, unsigned long)')", msvc = "'void *(void *, const void *, __size_t)' (aka 'void *(void *, const void *, unsigned long long)')"),
+    (name = "memset", linux = "'void *(void *, int, __size_t)' (aka 'void *(void *, int, unsigned long)')", msvc = "'void *(void *, int, __size_t)' (aka 'void *(void *, int, unsigned long long)')"),
+    (name = "realloc", linux = "'void *(void *, __size_t)' (aka 'void *(void *, unsigned long)')", msvc = "'void *(void *, __size_t)' (aka 'void *(void *, unsigned long long)')"),
+    (name = "scanf", linux = "'int (const char *restrict, ...)'", msvc = ""),
+    (name = "snprintf", linux = "'int (char *restrict, __size_t, const char *restrict, ...)' (aka 'int (char *restrict, unsigned long, const char *restrict, ...)')", msvc = "'int (char *restrict, __size_t, const char *restrict, ...)' (aka 'int (char *restrict, unsigned long long, const char *restrict, ...)')"),
+    (name = "sprintf", linux = "'int (char *restrict, const char *restrict, ...)'", msvc = ""),
+    (name = "sscanf", linux = "'int (const char *restrict, const char *restrict, ...)'", msvc = ""),
+    (name = "stpncpy", linux = "'char *(char *, const char *, __size_t)' (aka 'char *(char *, const char *, unsigned long)')", msvc = "'char *(char *, const char *, __size_t)' (aka 'char *(char *, const char *, unsigned long long)')"),
+    (name = "strcspn", linux = "'__size_t (const char *, const char *)' (aka 'unsigned long (const char *, const char *)')", msvc = "'__size_t (const char *, const char *)' (aka 'unsigned long long (const char *, const char *)')"),
+    (name = "strlcat", linux = "'__size_t (char *, const char *, __size_t)' (aka 'unsigned long (char *, const char *, unsigned long)')", msvc = "'__size_t (char *, const char *, __size_t)' (aka 'unsigned long long (char *, const char *, unsigned long long)')"),
+    (name = "strlcpy", linux = "'__size_t (char *, const char *, __size_t)' (aka 'unsigned long (char *, const char *, unsigned long)')", msvc = "'__size_t (char *, const char *, __size_t)' (aka 'unsigned long long (char *, const char *, unsigned long long)')"),
+    (name = "strlen", linux = "'__size_t (const char *)' (aka 'unsigned long (const char *)')", msvc = "'__size_t (const char *)' (aka 'unsigned long long (const char *)')"),
+    (name = "strncasecmp", linux = "'int (const char *, const char *, __size_t)' (aka 'int (const char *, const char *, unsigned long)')", msvc = "'int (const char *, const char *, __size_t)' (aka 'int (const char *, const char *, unsigned long long)')"),
+    (name = "strncat", linux = "'char *(char *, const char *, __size_t)' (aka 'char *(char *, const char *, unsigned long)')", msvc = "'char *(char *, const char *, __size_t)' (aka 'char *(char *, const char *, unsigned long long)')"),
+    (name = "strncmp", linux = "'int (const char *, const char *, __size_t)' (aka 'int (const char *, const char *, unsigned long)')", msvc = "'int (const char *, const char *, __size_t)' (aka 'int (const char *, const char *, unsigned long long)')"),
+    (name = "strncpy", linux = "'char *(char *, const char *, __size_t)' (aka 'char *(char *, const char *, unsigned long)')", msvc = "'char *(char *, const char *, __size_t)' (aka 'char *(char *, const char *, unsigned long long)')"),
+    (name = "strndup", linux = "'char *(const char *, __size_t)' (aka 'char *(const char *, unsigned long)')", msvc = "'char *(const char *, __size_t)' (aka 'char *(const char *, unsigned long long)')"),
+    (name = "strspn", linux = "'__size_t (const char *, const char *)' (aka 'unsigned long (const char *, const char *)')", msvc = "'__size_t (const char *, const char *)' (aka 'unsigned long long (const char *, const char *)')"),
+    (name = "strxfrm", linux = "'__size_t (char *, const char *, __size_t)' (aka 'unsigned long (char *, const char *, unsigned long)')", msvc = "'__size_t (char *, const char *, __size_t)' (aka 'unsigned long long (char *, const char *, unsigned long long)')")
+)
+
+[test(description = "the library type in clang's error: `size_t` as `__size_t` with the dialect's type in an `aka`, a pointer's `restrict` after its `*`, `__attribute__((noreturn))` after the parameters of `exit`, `_Exit`, `_exit` and `abort` (clang 22.1.8, both triples, the callee's place 1:18: record row259a1-auditfix-3cc7a730 all/clang_types.txt)")]
+def test_library_type_texts(t : T?) {
+    for (row in LIBRARY_TYPE_TEXTS) {
+        let text = "int main(void) \{ {row.name}(); return 0; \}\n"
+        // clang refuses: l_<name> 1:18
+        t |> equal(built([("l.c", text)], false), "error: l.c:1:18: call to undeclared library function '{row.name}' with type {row.linux}; {ISO}", "linux {row.name}")
+        let msvc = empty(row.msvc) ? row.linux : row.msvc
+        t |> equal(built([("l.c", text)], true), "error: l.c:1:18: call to undeclared library function '{row.name}' with type {msvc}; {ISO}", "msvc {row.name}")
+    }
+}
+
+let ABS_DEF = "int abs(int x) \{ return x < 0 ? -x : x; \}\n"
+
+[test(description = "a C library function called before the unit declares or defines it: where clang is silent its implicit declaration binds the library type at the call and the later declaration merges with it (a prototype, an old-style one, `extern`, a definition, an old-style definition, another integer result), as Dumper A converts it; an incompatible later declaration is refused where Dumper A refuses it, a later `static` one and a later object are clang's errors; where the group is an error clang's library text at the call (clang 22.1.8, both triples: record row259a1-auditfix-3cc7a730 p/ign_*, p/err_*)")]
+def test_library_declared_later(t : T?) {
+    both(t, "ign_decl_same.c", "{IGN}{ABS_MAIN}int abs(int);\n", ABS_CALL)
+    both(t, "ign_extern_decl.c", "{IGN}{ABS_MAIN}extern int abs(int);\n", ABS_CALL)
+    both(t, "ign_decl_kr.c", "{IGN}{ABS_MAIN}int abs();\n", ABS_CALL)
+    both(t, "ign_decl_long_ret.c", "{IGN}{ABS_MAIN}long abs(int);\n", ABS_CALL)
+    both(t, "ign_def.c", "{IGN}{ABS_MAIN}{ABS_DEF}", "{ABS_CALL} ; cond(un(x, -), x)")
+    both(t, "ign_def_kr.c", "{IGN}{ABS_MAIN}int abs(x) int x; \{ return x < 0 ? -x : x; \}\n", "{ABS_CALL} ; cond(un(x, -), x)")
+    both(t, "ign_two_calls.c", "{IGN}{ABS_MAIN}int f(void) \{ return abs(1); \} int abs(int);\n", "{ABS_CALL} ; abs(1)")
+    both(t, "ign_cospi.c", "{IGN}int main(void) \{ return (int)__cospi(0.0) - 1; \}\n", "bin(__cospi(float_lit(-, -)), 1)")
+    // spec: docs/c-ir-spec.md:19 - Dumper A fails closed on a library redeclaration with other parameters, at 3:6 (clang only warns, hidden by -w)
+    both(t, "ign_decl_conf.c", "{IGN}{ABS_MAIN}long abs(long);\n",
+         "error: ign_decl_conf.c:3:6: 'abs' declared with other parameters than the C library's is not typed yet (C99 6.2.7; Dumper A does not lower it)")
+    // spec: docs/c-ir-spec.md:19 - Dumper A fails closed on a library redeclaration with another result, at 3:8 (clang only warns, hidden by -w)
+    both(t, "ign_dbl_ret.c", "{IGN}{ABS_MAIN}double abs(int);\n",
+         "error: ign_dbl_ret.c:3:8: 'abs' declared with another result than the C library's, other than one integer for another, is not typed yet (C99 6.2.7; Dumper A does not lower it)")
+    // clang refuses: ign_var 3:5
+    both(t, "ign_var.c", "{IGN}{ABS_MAIN}int abs;\n", "error: ign_var.c:3:5: redefinition of 'abs' as different kind of symbol")
+    // clang refuses: ign_static_def 3:12 (linux)
+    t |> equal(built([("ign_static_def.c", "{IGN}{ABS_MAIN}static {ABS_DEF}")], false), "error: ign_static_def.c:3:12: a static declaration of 'abs' after a non-static one is invalid C, which clang rejects")
+    // clang refuses: err_decl_same 1:25
+    both(t, "err_decl_same.c", "{ABS_MAIN}int abs(int);\n", "error: err_decl_same.c:1:25: {ABS_ERROR}")
+    // clang refuses: err_def 1:25
+    both(t, "err_def.c", "{ABS_MAIN}{ABS_DEF}", "error: err_def.c:1:25: {ABS_ERROR}")
+    // clang refuses: err_cospi 1:30
+    both(t, "err_cospi.c", "int main(void) \{ return (int)__cospi(0.0) - 1; \}\n",
+         "error: err_cospi.c:1:30: call to undeclared library function '__cospi' with type 'double (double)'; {ISO}")
 }

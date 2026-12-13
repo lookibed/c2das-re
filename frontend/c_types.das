@@ -1301,6 +1301,46 @@ let private LIBRARY_BUILTINS <- {
     "truncl" => ("long double", ["long double"], false)
 }
 
+// the C library functions of `LIBRARY_BUILTINS` the pinned clang declares `noreturn`
+let private LIBRARY_NORETURN = fixed_array("_Exit", "_exit", "abort", "exit")
+
+//! C library function `name`'s type (`LIBRARY_BUILTINS`) quoted as clang's diagnostics print it: its
+//! result around its parameters, `void` for none, `...` last when variadic, a pointer's `*` and
+//! `restrict` after its pointee, ` __attribute__((noreturn))` after a `noreturn` one's parameters,
+//! and `size_t` as clang's `__size_t` with the type spelled out after it in ` (aka '...')`.
+[arch(at="ARCHITECTURE_CLANG_ERRORS.md#c-exprs-implicit-call")]
+def c_library_type_text(b : CTypes; name : string) : string {
+    var text = ""
+    get(LIBRARY_BUILTINS, name) $(proto) {
+        let sized = proto._0 == "size_t" || has_value(proto._1, "size_t")
+        let attr = has_value(LIBRARY_NORETURN, name) ? " __attribute__((noreturn))" : ""
+        let sugared = library_signature(b, proto._0, proto._1, proto._2, true)
+        text = sized ? "'{sugared}{attr}' (aka '{library_signature(b, proto._0, proto._1, proto._2, false)}{attr}')" : "'{sugared}{attr}'"
+    }
+    return text
+}
+
+// a `LIBRARY_BUILTINS` prototype as clang prints it, `size_t` as `__size_t` when `sugared`
+def private library_signature(b : CTypes; ret : string; params : array<string>; variadic : bool; sugared : bool) : string {
+    var listed = join([for (q in params); library_slot(b, q, sugared)], ", ")
+    listed = empty(params) ? (variadic ? "..." : "void") : variadic ? "{listed}, ..." : listed
+    let result = library_slot(b, ret, sugared)
+    return ends_with(result, "*") ? "{result}({listed})" : "{result} ({listed})"
+}
+
+// one `c_builtin_spelled` spelling `s` as clang prints it: `T *`, `T *restrict`, `size_t` as
+// `__size_t` when `sugared`, else as the dialect's unsigned type of its width
+def private library_slot(b : CTypes; s : string; sugared : bool) : string {
+    let restricted = ends_with(s, " restrict")
+    let rest = restricted ? slice(s, 0, length(s) - length(" restrict")) : s
+    let star = find(rest, "*")
+    let base = star < 0 ? rest : slice(rest, 0, star)
+    let stars = star < 0 ? "" : slice(rest, star)
+    let wide = b.tu.target.long_w == 64 ? "unsigned long" : "unsigned long long"
+    let spelled = base == "size_t" || base == "uint64" ? (sugared && base == "size_t" ? "__size_t" : wide) : base
+    return empty(stars) ? spelled : "{spelled} {stars}{restricted ? "restrict" : ""}"
+}
+
 //! The pool function type clang's implicit declaration gives C library function `sym` when a
 //! declaration of it, not `static`, is the first the unit makes (no own header declares it
 //! either); -1 otherwise.

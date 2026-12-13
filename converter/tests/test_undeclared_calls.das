@@ -20,12 +20,12 @@ require ../../frontend/diff.das
 
 let FIXTURES = "converter/tests/fixtures"
 
-[test(description = "implicitly declared C library calls through Dumper C - `abs`, `strlen`, `sqrt`, variadic `printf`, under an ignored pragma, at a system header's line and after a pop - give Dumper A's C-IR and print what the native build prints on four tiers (clang 22.1.8 accepts both fixtures with no diagnostic on both triples: record row259a1-fd838bc4-s1)", timeout = 1800)]
+[test(description = "implicitly declared C library calls through Dumper C - `abs`, `strlen`, `sqrt`, variadic `printf`, under an ignored pragma, at a system header's line, after a pop and before a later declaration or definition - give Dumper A's C-IR and print what the native build prints on four tiers (clang 22.1.8 accepts the fixtures with no diagnostic on both triples: records row259a1-fd838bc4-s1, row259a1-auditfix-3cc7a730)", timeout = 1800)]
 def test_implicit_library_calls(t : T?) {
     var dir_error : string
     let work_root = create_temp_directory("c2das_undeclared_calls", dir_error)
     t |> equal(dir_error, "")
-    for (name in fixed_array("implicit_library_calls", "implicit_library_sys")) {
+    for (name in fixed_array("implicit_library_calls", "implicit_library_sys", "implicit_library_later")) {
         let c_path = "{FIXTURES}/{name}.c"
         var tu : CirTu
         var error : string

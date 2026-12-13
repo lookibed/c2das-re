@@ -50,17 +50,24 @@ a system header's macro used in a user file included.
 ## 147. A call of an undeclared function {#c-exprs-implicit-call}
 
 A call whose callee is an identifier no declaration in scope binds, and that the unit declares
-nowhere, is clang's diagnostic of group `-Wimplicit-function-declaration` (under `-Wimplicit`,
-`-Wmost`, `-Wall`, `-WCL4`), an error by default (`implicit_declaration`, `c_exprs.das`). It stands
-at the callee's name, a macro's callee at the macro's use, and the builder raises it only where the
-group's state there is error (section 146). Its text is "call to undeclared function '<name>'; ISO
-C99 and later do not support implicit function declarations", and for a C library function clang
-declares itself (`LIBRARY_BUILTINS`, `ARCHITECTURE_SUBSET.md` section 131) "call to undeclared
-library function '<name>' with type '<T>'; ..." with the library type as `c_type_print` writes it
-(`library_type_text`); clang writes `size_t` there as `__size_t` with an `aka`, which this text
-does not. Where the state is not error clang declares the function implicitly and accepts the call:
-the builder binds a library function's type, as Dumper A reads clang's implicit declaration, for the
-rest of the unit past every block and every `pop`, as clang's implicit declaration of a builtin
-holds, and writes no declaration; any other name is refused. After an own header the call is the
+nowhere or, for a C library function clang declares itself, declares only after the call, is clang's
+diagnostic of group `-Wimplicit-function-declaration` (under `-Wimplicit`, `-Wmost`, `-Wall`,
+`-WCL4`), an error by default (`implicit_declaration`, `c_exprs.das`). It stands at the callee's
+name, a macro's callee at the macro's use, and the builder raises it only where the group's state
+there is error (section 146). Its text is "call to undeclared function '<name>'; ISO C99 and later
+do not support implicit function declarations", and for a C library function clang declares itself
+(`LIBRARY_BUILTINS`, `ARCHITECTURE_SUBSET.md` section 131) "call to undeclared library function
+'<name>' with type '<T>'; ..." with the library type as clang prints it (`c_library_type_text`,
+`c_types.das`): a pointer's `*` and `restrict` after its pointee, `size_t` as `__size_t` followed by
+` (aka '<T>')` with the dialect's `unsigned long` or `unsigned long long`, with or without a
+`size_t` typedef in the unit, and ` __attribute__((noreturn))` after the parameters of `exit`,
+`_Exit`, `_exit` and `abort`. Where the state is not error clang declares the function implicitly
+and accepts the call: the builder binds a library function's type, as Dumper A reads clang's
+implicit declaration, for the rest of the unit past every block and every `pop`, as clang's implicit
+declaration of a builtin holds, and writes no declaration; any other name is refused. A later
+declaration or definition of the library function merges with the implicit one as a declaration
+after a declaration does: one `c_library_redeclared` keeps or records is converted, and one it
+refuses is refused as Dumper A refuses it; the implicit declaration has external linkage, so a later
+`static` one is refused as one after an explicit declaration is. After an own header the call is the
 own header's refusal where the state is error (`ARCHITECTURE_EXPRS.md`), and follows the same rule
 elsewhere.

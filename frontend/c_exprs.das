@@ -1895,17 +1895,9 @@ def private referenced_name(r : CIr; sym : int; id : CId; name : string; callee 
     return !callee && key_exists(r.library_results, sym) ? r.library_wrappers?[sym] ?? own : own
 }
 
-// C library function type `lib` as clang's diagnostics print it: its result around its parameter
-// types, `void` for none, `...` last when variadic
-def private library_type_text(r : CIr; var p : CParser; lib : int) : string {
-    assume fn = r.pool[lib]
-    var params = join([for (q in fn.params); c_type_print(r, p, q, "")], ", ")
-    params = empty(fn.params) ? (fn.variadic ? "..." : "void") : fn.variadic ? "{params}, ..." : params
-    return c_type_print(r, p, fn.ret, "({params})")
-}
-
 // a call of `sym`, named at token `tok`, that no declaration in scope binds, `undeclared` when the
-// unit declares it nowhere (else a libc header of its name may, after an own header): where clang's
+// unit declares it nowhere, or a C library function only after the call (else a libc header of its
+// name may, after an own header): where clang's
 // `-Wimplicit-function-declaration` is an error at the name, clang's error, a C library function
 // clang knows given with its type, or the own header's refusal; elsewhere a C library function
 // clang knows bound to its type for the rest of the unit, as clang's implicit declaration is, and
@@ -1914,15 +1906,17 @@ def private library_type_text(r : CIr; var p : CParser; lib : int) : string {
 def private implicit_declaration(var r : CIr; var p : CParser; sym, tok : int; undeclared : bool) : bool {
     let name = c_symbol_text(p.unit, sym)
     let lib = key_exists(r.pending, sym) ? -1 : c_library_function(r, p, sym)
-    let what = lib >= 0 ? "library function '{name}' with type '{library_type_text(r, p, lib)}'" : "function '{name}'"
+    let what = lib >= 0 ? "library function '{name}' with type {c_library_type_text(r, name)}" : "function '{name}'"
     if (undeclared && c_clang_warning_error(r, p.unit, IMPLICIT_CALL, tok, "call to undeclared {what}; ISO C99 and later do not support implicit function declarations")) {
         return false
     } elif (!undeclared && c_warning_state(p.unit, IMPLICIT_CALL, tok, CDiagState.error) == CDiagState.error) {
         c_refuse(r, p, tok, "the identifier '{name}', which no own header declares,")
         return false
     } elif (lib >= 0) {
-        // clang's implicit declaration of a library function is the unit's, past every block: no undo
+        // clang's implicit declaration of a library function is the unit's, past every block: no
+        // undo; it has external linkage, so a later `static` one is refused as after a declaration
         r.ids[sym] = CId(t = lib, is_function = true, proto = true, old_style = -1)
+        r.external_names |> insert(name)
         return true
     }
     c_refuse(r, p, tok, "a call of '{name}', which clang declares implicitly as 'int ()' here,")
@@ -1946,12 +1940,15 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     }
     // an unbound name the unit declares is one a library declaration left untyped, a `__` one may be
     // a builtin clang knows, and after an own header one the libc header of its name may declare
+    // except a C library function clang knows called before the unit declares it, which clang
+    // declares implicitly at the call as for a name declared nowhere
     let unbound = !starts_with(name, "__") && !key_exists(r.file_scope_names, name)
-    let undeclared = unbound && !r.library_read || key_exists(r.pending, sym)
+    let library_call = callee && !unbound && !key_exists(r.ids, sym) && !key_exists(r.pending, sym) && c_library_function(r, p, sym) >= 0
+    let undeclared = (unbound || library_call) && !r.library_read || key_exists(r.pending, sym)
     if (!key_exists(r.ids, sym) && (r.attribute_argument || undeclared && !callee)) {
         c_clang_error(r, c_where(p.unit, tok), "use of undeclared identifier '{name}'")
         return null
-    } elif (!key_exists(r.ids, sym) && callee && (undeclared || unbound) && !implicit_declaration(r, p, sym, tok, undeclared)) {
+    } elif (!key_exists(r.ids, sym) && callee && (undeclared || unbound || library_call) && !implicit_declaration(r, p, sym, tok, undeclared)) {
         return null
     } elif (!key_exists(r.ids, sym) && unbound) {
         c_refuse(r, p, tok, "the identifier '{name}', which no own header declares,")
