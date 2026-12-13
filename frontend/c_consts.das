@@ -148,7 +148,8 @@ def private offsetof_path(var r : CIr; var p : CParser; rec, d, tok : int) : Cir
         }
         at = dn.next
     }
-    return new CirExpr(e = "int_lit", t = c_size_t(r), v = "{uint64(bytes)}")
+    let t = c_size_t(r)
+    return new CirExpr(e = "int_lit", t = t, v = int_lit_text(bytes, r.pool[t].w, false))
 }
 
 // the value of `offsetof` index node `n` into `v` and its pool type into `t`, folded as clang's
@@ -792,7 +793,7 @@ def private fold_item(var r : CIr; var x : CirExpr?&) {
         var v = 0l
         let u = unq(r, x.t)
         if ((directed && c_fold(r, x, v)) || saturated(r, x, v)) {
-            folded = new CirExpr(e = "int_lit", t = u, v = r.pool[u].is_signed ? "{v}" : "{uint64(v)}")
+            folded = new CirExpr(e = "int_lit", t = u, v = int_lit_text(v, int(c_size_of(r, u)) * 8, r.pool[u].is_signed))
         }
     }
     if (folded == null) {
@@ -833,7 +834,7 @@ def private wide_shifts_folded(var r : CIr; var x : CirExpr?) : CirExpr? {
     var v = 0l
     if (x.e == "bin" && (x.op == "shl" || x.op == "shr") && is_int(r, x.t) && count_outside(r, x) && c_fold(r, x, v)) {
         let u = unq(r, x.t)
-        var lit = new CirExpr(e = "int_lit", t = u, v = r.pool[u].is_signed ? "{v}" : "{uint64(v)}")
+        var lit = new CirExpr(e = "int_lit", t = u, v = int_lit_text(v, int(c_size_of(r, u)) * 8, r.pool[u].is_signed))
         take_marks(lit, x)
         delete_expr(x)
         return lit

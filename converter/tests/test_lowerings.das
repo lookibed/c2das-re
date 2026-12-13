@@ -2651,7 +2651,7 @@ def p5_lua_fixtures(t : T?) {
     t |> run("an `offsetof` member path (`in.q`, `b[1]`) is clang's offset (queue row 105)") @(t : T?) {
         for (name, source in fixed_array("offsetof_path", "offsetof_index"), fixed_array("#include <stddef.h>\nstruct P \{ int a; struct \{ int q; \} in; \};\nint main(void) \{ return (int) offsetof(struct P, in.q) - 4; \}\n", "#include <stddef.h>\nstruct P \{ int a; int b[3]; \};\nint main(void) \{ return (int) offsetof(struct P, b[1]) - 8; \}\n")) {
             let text = converts(t, name, source)
-            has_text(t, text, "return int(0x")
+            has_text(t, text, name == "offsetof_path" ? "return int(4ul)" : "return int(8ul)")
             var out : string
             t |> equal(run_tier(converted_path(name), "interp", work_root, out, CONVERTED_MODULES), 0, "{name}: {out}")
         }
@@ -4747,7 +4747,7 @@ def test_fenv_round(t : T?) {
         has_text(t, text, "p9_fenv_round__fc : float = float(0.5lf)\n")
         has_text(t, text, "p9_fenv_round__ic : int = int(0.5lf * 4.0lf)\n")
         // an unsigned fold past `int64` is spelled unsigned
-        has_text(t, text, "p9_fenv_round__ubig : uint64 = 0x8ac7230489e80800ul\n")
+        has_text(t, text, "p9_fenv_round__ubig : uint64 = 10000000000000002048ul\n")
     }
     t |> run("under `#pragma STDC FENV_ACCESS ON`, whose expressions libclang's evaluator does not fold, and `FP_CONTRACT` on and off, a static initializer is clang's fold in the pragma's mode, as natively") @(t : T?) {
         var text : string
@@ -4852,7 +4852,7 @@ def test_const_shift(t : T?) {
         var text : string
         check_fixture(t, "p9_const_shift", text)
         has_text(t, text, "p9_const_shift__s1 : int = -2147483647 - 1\n")
-        has_text(t, text, "p9_const_shift__u1 : uint = 0x80000000u\n")
+        has_text(t, text, "p9_const_shift__u1 : uint = 2147483648u\n")
         has_text(t, text, "p9_const_shift__m3 : int = -2147483647 - 1\n")
         has_text(t, text, "p9_const_shift__o5 : int = -2147483647 - 1\n")
         // a value das computes as clang folds it keeps the expression
@@ -4933,8 +4933,8 @@ def test_static_conversions(t : T?) {
         var text : string
         check_fixture(t, "p9_fold_float_int", text)
         has_text(t, text, "p9_fold_float_int__l3 : int64 = 9223372036854775807l\n")
-        has_text(t, text, "p9_fold_float_int__c5 : uint8 = uint8(0xff)\n")
-        has_text(t, text, "p9_fold_float_int__e1 : U = enum_from_int(type<U>, int(0xffffffffu))\n")
+        has_text(t, text, "p9_fold_float_int__c5 : uint8 = uint8(255)\n")
+        has_text(t, text, "p9_fold_float_int__e1 : U = enum_from_int(type<U>, int(4294967295u))\n")
     }
     t |> run("a static cast or compound literal of a type named by `__typeof__` or `typeof` takes clang's fold under FE_UPWARD and of a NaN in any unit: the type's own expressions (of nested typeof, an array bound, X-macro twins) are no operand, and an unevaluated `__typeof__(1 << 40)` gives no fold, as natively") @(t : T?) {
         var text : string

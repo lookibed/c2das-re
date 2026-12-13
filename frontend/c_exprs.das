@@ -324,15 +324,13 @@ def private held_in(r : CIr; t : int; v : int64) : int64 {
 //! Whether C-IR call `x` is `__builtin_expect(v, e)`, whose value is `v`.
 def c_is_expect(x : CirExpr?) : bool => x.e == "call" && x.fn != null && x.fn.e == "cast" && x.fn.a != null && x.fn.a.e == "ref" && x.fn.a.name == "__builtin_expect" && length(x.args) == 2
 
-//! The value of C-IR `int_lit` text `text`, its bits as `int64`: msvc's wrapped `ll` literal is
-//! written `-N`, an `offsetof` member path's Dumper A's `0x` hexadecimal.
+//! The value of C-IR `int_lit` text `text`, its decimal digits after an optional minus sign
+//! (`int_lit_text`), its bits as `int64`.
 def c_int_lit_value(text : string) : int64 {
     let negative = starts_with(text, "-")
-    let digits = negative ? slice(text, 1) : text
-    let hex = starts_with(digits, "0x")
     var u = 0ul
-    for (ch in hex ? slice(digits, 2) : digits) {
-        u = hex ? u * 16ul + uint64(ch >= 'a' ? ch - 'a' + 10 : ch - '0') : u * 10ul + uint64(ch - '0')
+    for (ch in negative ? slice(text, 1) : text) {
+        u = u * 10ul + uint64(ch - '0')
     }
     return negative ? -int64(u) : int64(u)
 }
@@ -1321,39 +1319,18 @@ def private int_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
     let decimal = num.radix == 10
     if (is_msvc(r.tu.target) && num.longs == 2 && !num.unsigned && num.value > 0x7FFFFFFFFFFFFFFFul) {
         // clang's MSVC compatibility: an `ll` literal past `long long` stays `long long`, wrapped
-        return new CirExpr(e = "int_lit", t = c_builtin(r, "long long"), v = "-{decimal(~num.value + 1ul)}")
+        return new CirExpr(e = "int_lit", t = c_builtin(r, "long long"), v = int_lit_text(int64(num.value), 64, true))
     }
     // a decimal one past `long long` is clang's `unsigned long long`, "interpreting as unsigned"
     let t = literal_type(r, num.value, literal_candidates(num.unsigned, num.longs, decimal))
-    return new CirExpr(e = "int_lit", t = t < 0 ? c_builtin(r, "unsigned long long") : t, v = decimal(num.value))
+    return new CirExpr(e = "int_lit", t = t < 0 ? c_builtin(r, "unsigned long long") : t, v = int_lit_text(int64(num.value), 64, false))
 }
 
 // an integer literal with a Microsoft `i8` to `i64` suffix, as clang types it for its MSVC targets:
 // `char`, `short`, `int` or `long long`, unsigned under `u`, its value cut to that width
 def private ms_int_literal(var r : CIr; num : PpNumber) : CirExpr? {
-    let w = uint64(num.ms_width)
-    let mask = w == 64ul ? 0xFFFFFFFFFFFFFFFFul : (1ul << w) - 1ul
-    let cut = num.value & mask
     let spell = num.ms_width == 8 ? "char" : num.ms_width == 16 ? "short" : num.ms_width == 32 ? "int" : "long long"
-    let negative = !num.unsigned && (cut >> (w - 1ul)) != 0ul
-    let v = negative ? "-{decimal((~cut + 1ul) & mask)}" : decimal(cut)
-    return new CirExpr(e = "int_lit", t = c_builtin(r, num.unsigned ? "unsigned {spell}" : spell), v = v)
-}
-
-// `v` in decimal digits
-def private decimal(v : uint64) : string {
-    return "0" if (v == 0ul)
-    var digits : array<uint8>
-    var rest = v
-    while (rest != 0ul) {
-        digits |> push(uint8(int(rest % 10ul) + '0'))
-        rest /= 10ul
-    }
-    return build_string() $(var w) {
-        for (i in range(length(digits))) {
-            w |> write_char(int(digits[length(digits) - 1 - i]))
-        }
-    }
+    return new CirExpr(e = "int_lit", t = c_builtin(r, num.unsigned ? "unsigned {spell}" : spell), v = int_lit_text(int64(num.value), num.ms_width, !num.unsigned))
 }
 
 //! The string literal node of the `count` adjacent literals from token `first`: its bytes, the
