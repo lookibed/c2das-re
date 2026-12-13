@@ -46,3 +46,21 @@ pragma in an included file acts after the include returns and a `_Pragma` betwee
 acts on the later one; a `-Wno-` or `-Werror=` spelling, an unknown group and a pragma with a token
 after its option make no entry, as in clang. A macro's tokens take the state at the macro's use,
 a system header's macro used in a user file included.
+
+## 147. A call of an undeclared function {#c-exprs-implicit-call}
+
+A call whose callee is an identifier no declaration in scope binds, and that the unit declares
+nowhere, is clang's diagnostic of group `-Wimplicit-function-declaration` (under `-Wimplicit`,
+`-Wmost`, `-Wall`, `-WCL4`), an error by default (`implicit_declaration`, `c_exprs.das`). It stands
+at the callee's name, a macro's callee at the macro's use, and the builder raises it only where the
+group's state there is error (section 146). Its text is "call to undeclared function '<name>'; ISO
+C99 and later do not support implicit function declarations", and for a C library function clang
+declares itself (`LIBRARY_BUILTINS`, `ARCHITECTURE_SUBSET.md` section 131) "call to undeclared
+library function '<name>' with type '<T>'; ..." with the library type as `c_type_print` writes it
+(`library_type_text`); clang writes `size_t` there as `__size_t` with an `aka`, which this text
+does not. Where the state is not error clang declares the function implicitly and accepts the call:
+the builder binds a library function's type, as Dumper A reads clang's implicit declaration, for the
+rest of the unit past every block and every `pop`, as clang's implicit declaration of a builtin
+holds, and writes no declaration; any other name is refused. After an own header the call is the
+own header's refusal where the state is error (`ARCHITECTURE_EXPRS.md`), and follows the same rule
+elsewhere.
