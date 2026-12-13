@@ -7146,10 +7146,16 @@ def private dump_folded_initializer(var d : Dumper; decl : JsonValue?; init : in
 }
 
 // `(T){...}`: the `compound_lit` node over its initializer list; a scalar's list (`(int){5}`)
-// holds its one value at position 0, none for `(int){}`
+// holds its one value at position 0, none for `(int){}`; null with the error set where das places
+// the literal short of its `aligned` typedef's alignment (`object_aligned`)
+[arch(at="ARCHITECTURE_OBJECT_ALIGNMENT.md#object-alignment")]
 def private dump_compound_literal(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : CirExpr? {
     if (child_count(js) != 1 || node_kind((js?["inner"] as _array)[0]) != "InitListExpr") {
         fail(d, "a compound literal without an initializer list", at)
+        return null
+    }
+    // an object outside every function is of static storage, any other one automatic
+    if (!object_aligned(d, "", js?["type"], 0, t, !empty(d.current_fn), at)) {
         return null
     }
     let list = (js?["inner"] as _array)[0]
@@ -9357,11 +9363,13 @@ def private dump_type_decl(var d : Dumper; js : JsonValue?) : bool {
 // adds one) and no doc comment (`FullComment`); -1 when it has none. The variable of C-IR type `t`
 // fails closed into `ok` where das places it, an `automatic` or a static object, short of the larger
 // of its own `aligned` and an `aligned` typedef's (`object_alignment_refusal`), and at an alignment
-// it asks for that the dump does not give: `_Alignas`, an `aligned` typedef's without a value
+// it asks for that the dump does not give: `_Alignas`, an `aligned` typedef's without a value. A
+// parameter (`at_attribute`) is refused at its own largest attribute where that one alone does so
 [arch(at="ARCHITECTURE_OBJECT_ALIGNMENT.md#object-alignment")]
-def private initializer_of(var d : Dumper; js : JsonValue?; at : CirLoc; t : int; automatic : bool; var ok : bool&) : int {
+def private initializer_of(var d : Dumper; js : JsonValue?; at : CirLoc; t : int; automatic : bool; var ok : bool&; at_attribute : bool = false) : int {
     var init = -1
     var own = 0
+    var own_at = at
     let name = js?["name"] ?? ""
     for (idx in range(child_count(js))) {
         let kid = (js?["inner"] as _array)[idx]
@@ -9372,26 +9380,36 @@ def private initializer_of(var d : Dumper; js : JsonValue?; at : CirLoc; t : int
                 fail(d, "`{name}`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet", at)
                 ok = false
             }
-            own = max(own, value)
+            if (value > own) {
+                own = value
+                own_at = at_attribute ? loc_of(d, kid) : at
+            }
         } elif (!(kind |> ends_with("Attr")) && kind != "FullComment") {
             init = idx
         }
     }
-    if (!ok) {
-        return init
+    let place = at_attribute && !empty(object_alignment_refusal(name, own, type_align(d.tu, t), automatic)) ? own_at : at
+    ok = ok && object_aligned(d, name, js?["type"], own, t, automatic, place)
+    return init
+}
+
+// false with the error set at `at` where das places object `name` (a compound literal's "") of
+// C-IR type `t` and dump type `spelled`, an `automatic` or a static one, short of the larger of
+// its own `aligned` value `own` and an `aligned` typedef's, or where that typedef's has no value
+[arch(at="ARCHITECTURE_OBJECT_ALIGNMENT.md#object-alignment")]
+def private object_aligned(var d : Dumper; name : string; spelled : JsonValue?; own, t : int; automatic : bool; at : CirLoc) : bool {
+    let typedef_align = object_typedef_alignment(d, spelled)
+    if (typedef_align == 0) {
+        let object = empty(name) ? "a compound literal" : "`{name}`"
+        fail(d, "{object}: an `aligned` typedef whose alignment the dump does not give is not lowered yet", at)
+        return false
     }
-    let spelled = object_typedef_alignment(d, js?["type"])
-    if (spelled == 0) {
-        fail(d, "`{name}`: an `aligned` typedef whose alignment the dump does not give is not lowered yet", at)
-        ok = false
-        return init
-    }
-    let what = object_alignment_refusal(name, max(own, spelled), type_align(d.tu, t), automatic)
+    let what = object_alignment_refusal(name, max(own, typedef_align), type_align(d.tu, t), automatic)
     if (!empty(what)) {
         fail(d, "{what} is not lowered yet", at)
-        ok = false
+        return false
     }
-    return init
+    return true
 }
 
 // the value of `AlignedAttr` node `js` written as GNU `aligned` or `__aligned__`, 16 (the target's
@@ -9454,6 +9472,14 @@ def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?;
             let pat = loc_of(d, child)
             let pt = node_type(d, child, pat)
             if (pt < 0) {
+                return false
+            }
+            var placed = true
+            if (defines) {
+                // a definition's parameter is an automatic object
+                initializer_of(d, child, pat, pt, true, placed, true)
+            }
+            if (!placed) {
                 return false
             }
             let pname = !defines ? child?["name"] ?? "" : key_exists(names, child?["id"] ?? "") ? names?[child?["id"] ?? ""] ?? "" : local_name(d, child?["name"] ?? "")

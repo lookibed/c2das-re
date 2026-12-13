@@ -204,8 +204,11 @@ def c_typedef_alignment(var b : CTypes; var p : CParser; specs, base, t, own : i
     var named = int2(0, 0)
     var at = specs
     while (at >= 0) {
-        if (p.ast.nodes[at].kind == CNode.SPEC_TYPEDEF_NAME) {
+        let kind = p.ast.nodes[at].kind
+        if (kind == CNode.SPEC_TYPEDEF_NAME) {
             named = typedef_name_alignment(b, p, p.ast.nodes[at].a)
+        } elif (kind == CNode.SPEC_TYPEOF_TYPE || kind == CNode.SPEC_TYPEOF_EXPR) {
+            named = c_written_alignment(b, p, base)
         }
         at = p.ast.nodes[at].next
     }
@@ -218,6 +221,21 @@ def c_typedef_alignment(var b : CTypes; var p : CParser; specs, base, t, own : i
     let reaches = elem == ub && named.x > 0
     let under = !reaches ? member_align(b, t) : b.unqualified[t] == ub ? named.y : named.x
     return int2(own > 0 ? own : reaches ? named.x : 0, under)
+}
+
+//! `c_typedef_alignment`'s answer for the typedef name pool type `t` is written with, as a `typeof`
+//! names it: the first one its qualifiers, `typeof` entries and array elements lead to (`typeof`'s
+//! operand keeps the typedef its type is written with: a name's declared one, a dereference's
+//! pointee, a cast's); `x` 0 for none.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_written_alignment(var b : CTypes; var p : CParser; t : int) : int2 {
+    var w = t
+    while (w >= 0) {
+        let sugar = b.sugar_of[w]
+        return typedef_name_alignment(b, p, sugar) if (sugar >= 0)
+        w = b.written[w] >= 0 ? b.written[w] : b.pool[w].k == "array" ? b.pool[w].elem : -1
+    }
+    return int2(0, 0)
 }
 
 // `c_typedef_alignment`'s answer for typedef name `sym`: its binding's, or for one a use reaches

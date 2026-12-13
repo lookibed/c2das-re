@@ -34,10 +34,19 @@ address or where it has external linkage, since another unit of the program may 
 and `__alignof__` fold to clang's constants and offsets are clang's. Dumper A has no address
 analysis and refuses at the declaration, so an object of internal or no linkage past the guarantee
 whose address the unit never takes is a named divergence: Dumper A refuses it, Dumper C converts it.
-Dumper C reads a typedef's `aligned` through the specifiers' typedef names only: an object whose
-type `__typeof__` names (`__typeof__(*q)` of a pointer to an aligned typedef, `__typeof__(I32)`)
-converts in Dumper C with the alignment dropped, where Dumper A applies the rule (fix queue row
-292's hand-in names it). Dumper A refuses
+The typedef an object's type names is also the one a `__typeof__` names: of a type name, or of an
+expression whose type is written with it, a name's declared type or a dereference's pointee
+(`c_written_alignment` in Dumper C, clang's type in Dumper A); a typedef of such a `__typeof__`
+keeps it. Dumper C types a cast by its canonical type, so an object whose type a `__typeof__` of a
+cast names converts there with the alignment dropped, where Dumper A applies the rule (fix queue
+row 312's hand-in names it). A parameter of a definition is an automatic object, refused at its own
+largest `aligned` where that one alone places it past its type's alignment, else at its name;
+Dumper A refuses it at the declaration, so a raised parameter whose address the body never takes
+is the same named divergence. A compound literal is an object with no name: outside every function
+of static storage, any other one automatic. Both dumpers decide it at the literal, whatever the
+expression around it does - `&`, an array's decay, a member's address or a value read alone - and
+refuse it at its opening parenthesis with `a compound literal` in place of the name, so they
+agree on every literal; one read only as a value is refused though nothing observes its address. Dumper A refuses
 `_Alignas` and any alignment attribute not spelled `aligned` or `__aligned__` (`gnu_aligned_value`
 reads the spelling at the attribute's location), and an `aligned` typedef whose value the dump does
 not give.

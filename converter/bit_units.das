@@ -98,7 +98,8 @@ let STATIC_OBJECT_ALIGN = 16
 
 //! The refusal both dumpers give object `name` of a type aligned `natural` that its `aligned`
 //! attributes, its own and its typedef's, place at `required`, an `automatic` one where it stands
-//! past `natural`, one of static storage past `STATIC_OBJECT_ALIGN`; "" where das places it so.
+//! past `natural`, one of static storage past `STATIC_OBJECT_ALIGN`; "" where das places it so. An
+//! empty `name` is a compound literal's.
 [arch(at="ARCHITECTURE_OBJECT_ALIGNMENT.md#object-alignment")]
 def object_alignment_refusal(name : string; required, natural : int; automatic : bool) : string {
     let guaranteed = automatic ? natural : max(natural, STATIC_OBJECT_ALIGN)
@@ -106,7 +107,8 @@ def object_alignment_refusal(name : string; required, natural : int; automatic :
         return ""
     }
     let storage = automatic ? "an automatic object of its type" : "a static object"
-    return "`{name}`: an alignment of {required} past the {guaranteed} {storage} is placed at (fix queue row 295)"
+    let object = empty(name) ? "a compound literal" : "`{name}`"
+    return "{object}: an alignment of {required} past the {guaranteed} {storage} is placed at (fix queue row 295)"
 }
 
 //! The alignment das gives a value of type `t`: a record's is its das mirror's, which for a

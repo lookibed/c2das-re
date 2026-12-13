@@ -1291,6 +1291,31 @@ def test_dumper_c_aligned_objects_refused(t : T?) {
     }
 }
 
+[test(description = "a compound literal its `aligned` typedef places past what das places it at - outside a function past 16, in a block past its type's alignment, as `&`, an array's decay or a value - a parameter of a definition so placed by its own `aligned` (refused at the attribute) or an `aligned` typedef's, and an object whose type a `typeof` of an `aligned` typedef names - of the typedef's name, of a dereference of a pointer to it, or through a typedef of the `typeof` - are refused by both dumpers at one place with one text naming fix queue row 295; a raised parameter whose address the body never takes converts through Dumper C where Dumper A refuses it, the named divergence (probes: row302-312 over_lit, over_par, over_typeof; row292 r5_literals, r5_params; audit p/typeof8)", timeout = 600)]
+def test_dumper_c_aligned_literals_params_typeof_refused(t : T?) {
+    let static_at = "a static object is placed at (fix queue row 295) is not typed yet"
+    let automatic_at = "an automatic object of its type is placed at (fix queue row 295) is not typed yet"
+    let head = "#include <stdint.h>\ntypedef int I16 __attribute__((aligned(16)));\ntypedef int I32 __attribute__((aligned(32)));\ntypedef struct \{ char c[8]; \} T8 __attribute__((aligned(8)));\n"
+    let rows = [
+        ("r302_file_literal.c", "{head}typedef int I64 __attribute__((aligned(64)));\nint *g = &(I64)\{1\};\nint main(void)\{ return (int)((uintptr_t)g % 64); \}\n", "6:11: a compound literal: an alignment of 64 past the 16 {static_at}", ""),
+        ("r302_block_literal.c", "{head}int main(void)\{ int *p = &(I16)\{1\}; return (int)((uintptr_t)p % 16); \}\n", "5:27: a compound literal: an alignment of 16 past the 4 {automatic_at}", ""),
+        ("r302_block_array.c", "{head}int main(void)\{ T8 *p = (T8[2])\{\{\{1\}\}\}; return (int)((uintptr_t)p % 8); \}\n", "5:25: a compound literal: an alignment of 8 past the 1 {automatic_at}", ""),
+        ("r302_block_value.c", "{head}int main(void)\{ int v = (I16)\{5\}; return v - 5; \}\n", "5:25: a compound literal: an alignment of 16 past the 4 {automatic_at}", ""),
+        ("r302_param_typedef.c", "{head}static int f(I16 v)\{ return (int)((uintptr_t)&v % 16); \}\nint main(void)\{ return f(1); \}\n", "5:18: `v`: an alignment of 16 past the 4 {automatic_at}", ""),
+        ("r302_param_own.c", "{head}static int f(int v __attribute__((aligned(16))))\{ return (int)((uintptr_t)&v % 16); \}\nint main(void)\{ return f(1); \}\n", "5:35: `v`: an alignment of 16 past the 4 {automatic_at}", ""),
+        ("r312_typeof_type.c", "{head}__typeof__(I32) v;\nint main(void)\{ return (int)((uintptr_t)&v % 32); \}\n", "5:17: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r312_typeof_deref.c", "{head}typedef struct \{ char c[32]; \} T32 __attribute__((aligned(32)));\nT32 *q;\nstatic __typeof__(*q) w;\nint main(void)\{ return (int)((uintptr_t)&w % 32); \}\n", "7:23: `w`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r312_typeof_typedef.c", "{head}typedef __typeof__(I32) TY;\nstatic TY v;\nint main(void)\{ return (int)((uintptr_t)&v % 32); \}\n", "6:11: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r312_typeof_local.c", "{head}int main(void)\{ __typeof__(I16) l = 1; return (int)((uintptr_t)&l % 16); \}\n", "5:33: `l`: an alignment of 16 past the 4 {automatic_at}", ""),
+        // the named divergence: Dumper A has no address analysis and refuses the parameter at its declaration
+        ("r302_param_no_address.c", "{head}static int f(I16 v)\{ return v - 1; \}\nint main(void)\{ return f(1); \}\n", "", "5:18: `v`: an alignment of 16 past the 4 an automatic object of its type is placed at (fix queue row 295) is not lowered yet")
+    ]
+    for (row in rows) {
+        t |> equal(both_refuse(row._0, row._1), row._2, row._0)
+        t |> equal(dumper_a_error(row._0), empty(row._2) ? row._3 : replace(row._2, " is not typed yet", " is not lowered yet"), row._0)
+    }
+}
+
 // the error Dumper A gives the unit `name` under the test folder, its path left out
 def private dumper_a_error(name : string) : string {
     let path = path_join(test_temp_dir(), name)

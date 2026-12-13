@@ -1799,12 +1799,14 @@ def private unary(var r : CIr; p : CParser; k : int; var a : CirExpr?; post : bo
     } elif (k == '&') {
         return new CirExpr(e = "un", t = c_pointer(r, a.t), op = "addr", a = a)
     } elif (k == '*') {
+        // the pointee as the pointer's declared type writes it, its typedef name kept (a `typeof` reads it)
+        let written = kind_of(r, a.t) == "ptr" ? a.t : -1
         a = c_rvalue(r, a)
         if (!is_ptr(r, a.t)) {
             c_refuse(r, p, tok, "a dereference of a value that is no pointer")
             return null
         }
-        var x = new CirExpr(e = "un", t = r.pool[a.t].to, op = "deref", a = a)
+        var x = new CirExpr(e = "un", t = r.pool[written >= 0 ? written : a.t].to, op = "deref", a = a)
         x.vol = is_volatile(r, x.t)
         return x
     } elif (k == '!') {
