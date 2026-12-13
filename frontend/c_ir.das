@@ -6,11 +6,13 @@ module c_ir public
 require strings
 require daslib/strings_boost
 require daslib/cmp
+require daslib/fio
 require math
 require c_exprs public
 require c_records public
 require c_inits public
 require c_consts public
+require c_grammar
 require ../converter/bit_units.das
 
 //! A unit's C-IR from the parser's tree as Dumper A writes it (`ARCHITECTURE_TYPES.md`,
@@ -560,10 +562,12 @@ def private static_assertion(var r : CIr; var p : CParser; n : CNodeRec) : bool 
     return true
 }
 
-// typedef declaration `sym` (`name`) of pool type `t` at `at`: the name bound in its scope, so a
-// record its type reached first sees it, with what an `aligned` typedef makes of `t` (`aligns`), then
-// its type, its entry by the name and its declaration
-def private typedef_declaration(var r : CIr; var p : CParser; sym : int; name : string; t : int; aligns : int2; at : CirLoc) : bool {
+// typedef declaration `sym` (`name`, token `tok`) of pool type `t` at `at`: clang's error when its
+// scope binds the name to another type; else the name bound in its scope, so a record its type reached
+// first sees it, with what an `aligned` typedef makes of `t` (`aligns`), then its type, its entry by
+// the name and its declaration
+def private typedef_declaration(var r : CIr; var p : CParser; sym : int; name : string; t : int; aligns : int2; at : CirLoc; tok : int) : bool {
+    return false if (!c_typedef_redefinition(r, p, sym, t, tok))
     c_types_bind(r, sym, t, aligns)
     return false if (!c_tag_complete(r, p))
     var td = CirType(k = "typedef", name = name, to = c_types_use(r, t))
@@ -1129,7 +1133,8 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         if (typedef_decl) {
             // an `aligned` the builder refuses has set the unit's error, which ends it
             let own = c_typedef_aligned(r, p, n.a, p.ast.nodes[id].d)
-            return false if (!typedef_declaration(r, p, sym, name, t, c_typedef_alignment(r, p, n.a, base, t, own), at))
+            let name_at = name_tok(p, d, p.ast.nodes[id].tok)
+            return false if (!typedef_declaration(r, p, sym, name, t, c_typedef_alignment(r, p, n.a, base, t, own), at, name_at))
             continue
         }
         return false if (!c_tag_complete(r, p))
@@ -1199,6 +1204,7 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
     } elif (n.kind == CNode.STATIC_ASSERT) {
         return static_assertion(r, p, n)
     } elif (n.kind == CNode.LABEL || n.kind == CNode.CASE || n.kind == CNode.DEFAULT) {
+        let markers = length(into)
         if (n.kind == CNode.LABEL) {
             let labelled = fallthrough_name(p, n.d)
             if (labelled >= 0) {
@@ -1210,6 +1216,9 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
             into |> push(new CirStmt(s = "default", loc = at))
         } elif (!case_marker(r, p, n, at, into)) {
             return false
+        }
+        if (length(into) > markers) {
+            c_macros_stmt(r, p, s, into[length(into) - 1])
         }
         let sub = n.kind == CNode.LABEL ? n.b : n.kind == CNode.DEFAULT ? n.a : n.c
         if (sub < 0) {
@@ -1262,7 +1271,7 @@ def private attributed_end(p : CParser; at : int) : int {
         last = p.ast.nodes[last].next
     }
     var t = p.ast.nodes[last].b
-    while (t < length(p.unit.toks) && p.unit.toks[t].kind != int(CTok.SEMI)) {
+    while (t < p.last && p.unit.toks[t].kind != int(CTok.SEMI)) {
         t++
     }
     return t
@@ -1771,16 +1780,46 @@ def private library_declaration(var r : CIr; var p : CParser; decl : int) {
     }
 }
 
+//! The parser that reads a unit (`ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch`).
+enum CParserKind {
+    RD  //!< the recursive-descent parser, `c_unit`
+    LR  //!< the LR grammar, `c_lr_unit`
+}
+
+//! The parser `C2DAS_PARSER` names - unset, empty or `rd` the recursive-descent parser, `lr` the LR
+//! grammar - with "", or the RD parser with the error a value naming neither is.
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch")]
+def c_parser_named() : tuple<parser : CParserKind; error : string> {
+    let value = get_env_variable("C2DAS_PARSER")
+    if (value == "lr") {
+        return (parser = CParserKind.LR, error = "")
+    }
+    let named = empty(value) || value == "rd"
+    return (parser = CParserKind.RD, error = named ? "" : "C2DAS_PARSER is '{value}': it names a parser, 'rd' (the default) or 'lr'")
+}
+
+//! The producer a C-IR built over a unit `parser` read names: `C_IR_PRODUCER`, with ` / lr` after it
+//! for the LR grammar; `c_ir_unit_error` passes the parser that ran (`CParser.read_by_lr`).
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch")]
+def c_ir_producer(parser : CParserKind) : string => parser == CParserKind.LR ? "{C_IR_PRODUCER} / lr" : C_IR_PRODUCER
+
+//! The unit at `p`'s cursor read by `parser`: `c_unit` or `c_lr_unit` (`c_lr_unit_of`).
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch")]
+def c_unit_by(var p : CParser; parser : CParserKind) : int => parser == CParserKind.LR ? c_lr_unit_of(p) : c_unit(p)
+
 //! The unit's C-IR built over the parsed unit `u`, "" then, or its first error as clang's compile
 //! raises it, `parser: ` or `builder: ` before it: after a parse error, or a read's error the parse
 //! met, the builder's error of a construct complete before it (`c_parse_prefix`) when clang raises
-//! that one, as clang's Sema checks each construct once it is read; else the parse's.
+//! that one, as clang's Sema checks each construct once it is read; else the parse's. `parser` read
+//! the unit and reads the prefix.
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
-def c_ir_unit_error(var r : CIr; var p : CParser; u : int) : string {
+def c_ir_unit_error(var r : CIr; var p : CParser; u : int; parser : CParserKind) : string {
     if (!p.failed) {
-        return c_ir_unit(r, p, u) ? "" : "builder: {r.err}"
+        let built = c_ir_unit(r, p, u)
+        r.tu.producer = c_ir_producer(p.read_by_lr ? CParserKind.LR : CParserKind.RD)
+        return built ? "" : "builder: {r.err}"
     }
-    let prefix = c_parse_prefix(p, is_msvc(r.tu.target))
+    let prefix = c_parse_prefix(p, is_msvc(r.tu.target)) $(var q) => c_unit_by(q, parser)
     return prefix >= 0 && !c_ir_unit(r, p, prefix) && r.rejected ? "builder: {r.err}" : "parser: {p.err}"
 }
 

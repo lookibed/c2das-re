@@ -110,6 +110,20 @@ das literal of that type where das spells one with a suffix and the value is in 
 (`int8`, `int16`, `uint16`) keeps the conversion `int16(5)`, as does a named constant (`int64(FRACBITS)`)
 and a character literal (`uint8('a')`). A negative literal is a unary minus, so it binds as one.
 
+### Floating constants das rewrites {#fp-constant-kept}
+
+TEMPORARY workaround for lookibed/daScript#98: the zero operand of a `float` `x + 0.0f`, `0.0f + x`,
+`0.0f - x` and `x - -0.0f`, a volatile `v += 0.0f` and `v -= -0.0f` among them, is read from a private
+module variable, so das's rewrite to `x` or `-x`, which gives a zero result the wrong sign (C's
+`-0.0f + 0.0f` is +0), does not apply. The zero is a literal, its negation or either converted (`f + 0`).
+A `double` and a `long double` operation, das's `+=` and `-=`, and the forms whose rewrite keeps a zero's
+sign (`x - 0.0f`, `x + -0.0f`, `-0.0f - x`, `x * 1`, `x * -1`, `x / -1`) keep their literal. The sign of a
+NaN result is not held: C and IEEE 754 6.3 leave it unspecified, and fix queue rows 294 and 307 wait for
+the owner's ruling. The variable (`var private c2das_fp_zero_f : float = 0.0f`, `c2das_fp_minus_zero_f`)
+takes the first numbered name no identifier of the program declares, is declared once per module that
+reads it, and once in a header's module whose macro def reads it, since `[c_macro]` spells the body at
+the call too.
+
 ### Same-type conversions {#same-type-conversions}
 
 A C conversion between two integer or floating types das spells alike is no conversion: C's

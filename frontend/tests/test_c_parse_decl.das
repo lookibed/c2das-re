@@ -48,6 +48,14 @@ def private opened(var p : CParser; text : string) {
     c_declare(p, c_symbol(p.unit, "T"), CBinding.TYPEDEF)
 }
 
+// the first declaration of `text` read in a block scope inside the one `T` is a typedef name in
+def private scoped_decl(text : string) : string {
+    var p : CParser
+    opened(p, text)
+    c_scope_open(p)
+    return next_decl(p)
+}
+
 [test(description = "declaration specifiers: every storage class and function specifier, `_Alignas`, attributes, `__extension__` before a declaration, and the storage classes C11 6.7.1p2 lets combine")]
 def test_specifiers(t : T?) {
     t |> run("storage classes, function specifiers, qualifiers, `_Alignas`") @(t : T?) {
@@ -76,11 +84,63 @@ def test_specifiers(t : T?) {
         t |> equal(decls("void m(register int x);"), "(decl 0 [(spec void)] [(init_decl (d_function 0 (d_name m) [(param [(spec register) (spec int)] (d_name x))]) - -)])")
     }
     t |> run("a declaration with no type specifier and no specifier at all") @(t : T?) {
-        t |> equal(decls("static x;"), "error: t.c:1:1: a specifier list with no type specifier is not parsed")
-        t |> equal(decls("const;"), "error: t.c:1:1: a specifier list with no type specifier is not parsed")
+        // clang 22.1.8 -std=gnu17: implicit int is an error at the declarator's name once the declarator is complete;
+        // an identifier no declarator can continue from is an unknown type name; a list alone declares nothing
+        t |> equal(decls("static x;"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("const *p;"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static (y);"), "error: t.c:1:9: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x2, *x3;"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x4 = 1;"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x[2];"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x(void);"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x asm(\"y\");"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x)"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static *x ++;"), "error: t.c:1:9: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x[2] ++;"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static (*x)(void) ++;"), "error: t.c:1:10: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x = +;"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("static x ++;"), "error: t.c:1:8: unknown type name 'x'")
+        t |> equal(decls("static x y;"), "error: t.c:1:8: unknown type name 'x'")
+        t |> equal(decls("static x *y;"), "error: t.c:1:8: unknown type name 'x'")
+        t |> equal(decls("static x __attribute__((unused));"), "error: t.c:1:8: unknown type name 'x'")
+        t |> equal(decls("static x 1;"), "error: t.c:1:8: unknown type name 'x'")
+        t |> equal(decls("const;"), "(decl 0 [(spec const)] [])")
+        t |> equal(decls("static;"), "(decl 0 [(spec static)] [])")
+        // a parameter's list with no type specifier reads the same way; an abstract parameter's error stands where
+        // its declarator would hold a name
+        t |> equal(decls("void f(const q);"), "error: t.c:1:14: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const);"), "error: t.c:1:13: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const x y);"), "error: t.c:1:14: unknown type name 'x'")
+        t |> equal(decls("void f(const x ++);"), "error: t.c:1:14: unknown type name 'x'")
+        t |> equal(decls("void f(const *p);"), "error: t.c:1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const (*p)[2]);"), "error: t.c:1:16: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const [2]);"), "error: t.c:1:14: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const (*)(int));"), "error: t.c:1:16: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(int, const (int));"), "error: t.c:1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const * const);"), "error: t.c:1:21: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const *);"), "error: t.c:1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("void f(const (*)[3], int);"), "error: t.c:1:16: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("typeof(const) w;"), "error: t.c:1:13: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(decls("_Atomic(const) z;"), "error: t.c:1:14: expected a type")
+        t |> equal(decls("_Atomic(const *) z;"), "error: t.c:1:15: expected a type")
+        t |> equal(decls("_Alignas(const) int q;"), "error: t.c:1:15: expected a type")
+        t |> equal(decls("_Alignas(const *) int q;"), "error: t.c:1:16: expected a type")
+        t |> equal(decls("_Alignas(volatile) int q;"), "error: t.c:1:18: expected a type")
+        t |> equal(decls("void f(register x, int y);"), "error: t.c:1:17: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        // a syntax error inside the declarator comes first
+        t |> equal(decls("static x[+];"), "error: t.c:1:11: expected expression")
+        t |> equal(decls("static (x ++;"), "error: t.c:1:11: expected ')'")
         t |> equal(decls("x;"), "error: t.c:1:1: expected a declaration, got 'x'")
         t |> equal(decls("int int x;"), "error: t.c:1:5: expected a type specifier that combines with those before it, got 'int'")
     }
+}
+
+[test(description = "`_Alignas` in a type name: one `_Atomic(` or `typeof(` reads after another specifier or first, while `typeof(` and `_Alignas(` take a `_Alignas` first for no type name - clang's `expected expression` at it")]
+def test_alignas_in_type_names(t : T?) {
+    t |> equal(decls("_Atomic(_Alignas(8) int) f; typeof(const _Alignas(8) int) o; _Alignas(const _Alignas(8) int) int x;"),
+               "(decl 0 [(atomic_type (type_name [(alignas_expr (int 8)) (spec int)] -))] [(init_decl (d_name f) - -)]) (decl 0 [(typeof_type (type_name [(spec const) (alignas_expr (int 8)) (spec int)] -))] [(init_decl (d_name o) - -)]) (decl 0 [(alignas_type (type_name [(spec const) (alignas_expr (int 8)) (spec int)] -)) (spec int)] [(init_decl (d_name x) - -)])")
+    t |> equal(decls("typeof(_Alignas(8) int) e;"), "error: t.c:1:8: expected expression")
+    t |> equal(decls("_Alignas(_Alignas(8) int) int l;"), "error: t.c:1:10: expected expression")
 }
 
 [test(description = "named declarators: pointers with qualifiers, arrays of every form, prototypes with named and abstract parameters, `...` and `(void)`, parenthesised declarators, an asm label and attributes after a declarator or a parameter")]
@@ -122,7 +182,7 @@ def test_declarations(t : T?) {
                "(decl 0 [(typedef_name T)] [(init_decl (d_name s) (init_list [(init [(field x)] (int 1)) (init [(field y)] (init_list [(init [] (int 2))]))]) -)])")
     t |> equal(decls("T s = \{ x: 1, y : \{ 2 \} \};"),
                "(decl 0 [(typedef_name T)] [(init_decl (d_name s) (init_list [(init [(field x)] (int 1)) (init [(field y)] (init_list [(init [] (int 2))]))]) -)])")
-    t |> equal(decls("T s = \{ x: \};"), "error: t.c:1:12: expected an expression, got '}'")
+    t |> equal(decls("T s = \{ x: \};"), "error: t.c:1:12: expected expression")
     t |> equal(decls("int x = 1, y = x + 1;"), "(decl 0 [(spec int)] [(init_decl (d_name x) (int 1) -) (init_decl (d_name y) (binary + (ident x) (int 1)) -)])")
     t |> equal(decls("int;"), "(decl 0 [(spec int)] [])")
     t |> equal(decls("_Static_assert(sizeof(int) == 4, \"int\");"), "(static_assert (binary == (sizeof_type (type_name [(spec int)] -)) (int 4)) (string \"int\"))")
@@ -135,7 +195,7 @@ def test_typedef_table(t : T?) {
         t |> equal(decls("typedef int U; U u; typedef int U; U *v;"),
                    "(decl 0 [(spec typedef) (spec int)] [(init_decl (d_name U) - -)]) (decl 0 [(typedef_name U)] [(init_decl (d_name u) - -)]) (decl 0 [(spec typedef) (spec int)] [(init_decl (d_name U) - -)]) (decl 0 [(typedef_name U)] [(init_decl (d_pointer (d_name v) []) - -)])")
         t |> equal(decls("typedef int U, *P; P q;"), "(decl 0 [(spec typedef) (spec int)] [(init_decl (d_name U) - -) (init_decl (d_pointer (d_name P) []) - -)]) (decl 0 [(typedef_name P)] [(init_decl (d_name q) - -)])")
-        t |> equal(decls("typedef int U = 1;"), "error: t.c:1:15: expected ';', got '='")
+        t |> equal(decls("typedef int U = 1;"), "error: t.c:1:13: illegal initializer (only variables can be initialized)")
     }
     t |> run("`T a;`: a typedef name as the type") @(t : T?) {
         t |> equal(decls("T a;"), "(decl 0 [(typedef_name T)] [(init_decl (d_name a) - -)])")
@@ -187,13 +247,14 @@ def test_typedef_table(t : T?) {
     t |> run("f12 `int f12(T);`: an abstract parameter of the typedef's type") @(t : T?) {
         t |> equal(decls("int f12(T);"), "(decl 0 [(spec int)] [(init_decl (d_function 0 (d_name f12) [(param [(typedef_name T)] -)]) - -)])")
     }
-    t |> run("f17 `int x = sizeof(T), T = 1;` and `int T = T;`: a name is declared right after its declarator") @(t : T?) {
+    t |> run("f17 `int x = sizeof(T), T = 1;` and `int T = T;`: a name is declared right after its declarator; in the typedef's own scope `int T` is clang's redefinition") @(t : T?) {
         var p : CParser
         opened(p, "int x = sizeof(T), T = 1; T = 2;")
         c_scope_open(p)
         t |> equal(next_decl(p), "(decl 0 [(spec int)] [(init_decl (d_name x) (sizeof_type (type_name [(typedef_name T)] -)) -) (init_decl (d_name T) (int 1) -)])")
         t |> equal(next_expr(p), "(assign = (ident T) (int 2))")
-        t |> equal(decls("int T = T;"), "(decl 0 [(spec int)] [(init_decl (d_name T) (ident T) -)])")
+        t |> equal(scoped_decl("int T = T;"), "(decl 0 [(spec int)] [(init_decl (d_name T) (ident T) -)])")
+        t |> equal(decls("int T = T;"), "error: t.c:1:5: redefinition of 'T' as different kind of symbol")
     }
     t |> run("f18 `int T = 1; \{ T * 2; \}`: the shadowing reaches an inner block, where `T * 2` is a product") @(t : T?) {
         var p : CParser
@@ -208,49 +269,121 @@ def test_typedef_table(t : T?) {
     }
 }
 
-[test(description = "a declaration the parser does not take is refused at its token: an identifier list outside a definition and the refused words; a function definition in a block, a GNU nested function, at its brace")]
+[test(description = "a declaration the parser does not take is refused at its token: the refused words; a function definition in a block, a GNU nested function, at its brace; an identifier list outside a definition is clang's error at its first name")]
 def test_refusals(t : T?) {
     t |> equal(decls("int f(void) \{ return 0; \}"), "error: t.c:1:13: a nested function definition is not parsed")
-    t |> equal(decls("int h(a, b);"), "error: t.c:1:7: an identifier list outside a function definition is not parsed")
-    t |> equal(decls("int f(a) int a; \{\}"), "error: t.c:1:7: an identifier list outside a function definition is not parsed")
+    t |> equal(decls("int h(a, b);"), "error: t.c:1:7: a parameter list without types is only allowed in a function definition")
+    t |> equal(decls("int f(a) int a; \{\}"), "error: t.c:1:7: a parameter list without types is only allowed in a function definition")
     t |> equal(decls("__int128 x;"), "error: t.c:1:1: the __int128 type is not parsed")
     t |> equal(decls("__auto_type x = 1;"), "error: t.c:1:1: __auto_type is not parsed")
-    t |> equal(decls("_Atomic(int) x;"), "error: t.c:1:1: the _Atomic(type) specifier is not parsed")
+    t |> equal(decls("_Atomic(int) x;"), "(decl 0 [(atomic_type (type_name [(spec int)] -))] [(init_decl (d_name x) - -)])")
     t |> equal(decls("__label__ l;"), "error: t.c:1:1: a local label declaration (__label__) is not parsed")
     t |> equal(decls("int x = _Generic(1, int: 2);"), "error: t.c:1:9: a generic selection (_Generic) is not parsed")
 }
 
+// malformed declarations and the located error each ends with
+let private MALFORMED_ROWS = fixed_array(
+    ("int", "t.c:1:4: expected a declarator, got end of input"),
+    ("int x", "t.c:1:6: expected ';' at end of declaration"),
+    ("int x y;", "t.c:1:6: expected ';' at end of declaration"),
+    ("int = 3;", "t.c:1:5: expected a declarator, got '='"),
+    ("int x = ;", "t.c:1:9: expected expression"),
+    ("int x = \{1,", "t.c:1:12: expected expression"),
+    ("int (x;", "t.c:1:7: expected ')'"),
+    ("int *;", "t.c:1:6: expected a declarator, got ';'"),
+    ("int x[3;", "t.c:1:8: expected ']'"),
+    ("int f(int,);", "t.c:1:11: expected a parameter declaration, got ')'"),
+    ("int f(int x", "t.c:1:12: expected ')'"),
+    ("int f(a,);", "t.c:1:9: expected a parameter name, got ')'"),
+    ("int x, ;", "t.c:1:8: expected a declarator, got ';'"),
+    ("char *s __asm__(x);", "t.c:1:17: expected a string literal, got 'x'"),
+    ("char *s __asm__(\"n\";", "t.c:1:20: expected ')'"),
+    // clang refuses, probe: j2c_unclosed_decl
+    ("int x __attribute__((u);", "t.c:1:24: expected ')'"),
+    // clang refuses, probe: j2c_unclosed_section
+    ("__attribute__((section(\"x\") int g = 5;", "t.c:1:28: expected ')'"),
+    // clang refuses, probe: j2c_unclosed_list
+    ("int g __attribute__((cold, unused = 5;", "t.c:1:34: expected ')'"),
+    // clang refuses, probe: j2c_unclosed_argparen
+    ("int g __attribute__((aligned(4) = 5;", "t.c:1:32: expected ')'"),
+    ("_Static_assert(1, 2);", "t.c:1:19: expected a string literal, got '2'"),
+    ("_Static_assert(1", "t.c:1:17: expected ','"),
+    ("_Static_assert(1, \"m\")", "t.c:1:23: expected ';' after '_Static_assert'"),
+    ("long long long x;", "t.c:1:11: expected a type specifier that combines with those before it, got 'long'"),
+    ("int n = sizeof(int (__attribute__((unused)) x));", "t.c:1:45: type-id cannot have a name"),
+    ("int n = sizeof(int (__attribute__((unused)) x[2]));", "t.c:1:45: type-id cannot have a name"),
+    ("int n = sizeof(int (__attribute__((unused)) foo bar));", "t.c:1:45: type-id cannot have a name"),
+    ("void f(int (__attribute__((unused)) ,));", "t.c:1:37: expected ')'"),
+    ("void f(int (__attribute__((unused))));", "t.c:1:36: argument required after attribute"),
+    ("void f(int (__attribute__((unused)) ;));", "t.c:1:37: unexpected ';' before ')'"),
+    ("void f(int (__attribute__((unused)) = 1));", "t.c:1:37: expected ')'"),
+    ("void f(int (__attribute__((unused)) ...));", "t.c:1:37: expected ')'"),
+    ("void f(int (__attribute__((unused))", "t.c:1:36: expected ')'"),
+    // a parameter's or a type name's `(` opens a list only before `)` or a specifier word (clang's isGrouping)
+    ("void f(int (...));", "t.c:1:13: expected ')'"),
+    ("void f(int (,));", "t.c:1:13: expected ')'"),
+    ("void f(int (1));", "t.c:1:13: expected ')'"),
+    ("void f(int (", "t.c:1:13: expected ')'"),
+    ("int n = sizeof(int (x));", "t.c:1:21: type-id cannot have a name"),
+    ("int n = sizeof(int (*x));", "t.c:1:22: type-id cannot have a name"),
+    ("int n = sizeof(int ((x)));", "t.c:1:22: type-id cannot have a name"),
+    ("int n = sizeof(int (*T));", "t.c:1:22: type-id cannot have a name"),
+    ("int n = sizeof(int (*x)(int));", "t.c:1:22: type-id cannot have a name"),
+    ("int n = sizeof(int (__attribute__((unused)) *x));", "t.c:1:46: type-id cannot have a name"),
+    ("int n = sizeof(int (__attribute__((unused))));", "t.c:1:44: argument required after attribute"),
+    ("int n = sizeof(int (__attribute__((unused)) ...));", "t.c:1:45: expected ')'"),
+    // a member's `(` always opens a group - clang's "expected member name or ';' after declaration specifiers" at its next token
+    ("struct S \{ int (); \};", "t.c:1:17: expected a declarator, got ')'"),
+    ("struct S \{ int (int); \};", "t.c:1:17: expected a declarator, got 'int'"),
+    // a type name after a declarator that ends in no identifier list starts no declaration list (clang 22.1.8 in a block:
+    // "expected ';' at end of declaration" at the declarator's end)
+    ("int x T y;", "t.c:1:6: expected ';' at end of declaration"),
+    ("int f(int) T x;", "t.c:1:11: expected ';' at end of declaration"),
+    ("int (x) T;", "t.c:1:8: expected ';' at end of declaration"),
+    ("int a[2] T;", "t.c:1:9: expected ';' at end of declaration"),
+    // a word or a bad byte right after a tag, before the tag's specifier reduces, follows a type specifier (clang 22.1.8 in a
+    // block: "variable has incomplete type 'struct S'" at 1:10, a check the parser does not make, then "expected ';' at end of
+    // declaration" at 1:11; "expected ')'" at 1:19 and at 1:17)
+    ("struct S x y;", "t.c:1:11: expected ';' at end of declaration"),
+    ("void f(struct S x y);", "t.c:1:19: expected ')'"),
+    ("void f(struct S @);", "t.c:1:17: expected ')'"),
+    // a bad byte after a member's specifiers, a tag's among them (clang 22.1.8, at the byte)
+    ("struct R \{ struct S @; \} r;", "t.c:1:21: expected member name or ';' after declaration specifiers"),
+    ("struct R \{ enum E @; \} r;", "t.c:1:19: expected member name or ';' after declaration specifiers"),
+    // a declarator that redeclares a typedef name and a token after it that ends no declarator: the redefinition first
+    // (clang 22.1.8, at the name)
+    ("typedef int U; int U const;", "t.c:1:20: redefinition of 'U' as different kind of symbol"),
+    ("typedef int U; int U _Static_assert(1, \"\");", "t.c:1:20: redefinition of 'U' as different kind of symbol"),
+    ("typedef int U; int U 5;", "t.c:1:20: redefinition of 'U' as different kind of symbol"),
+    ("typedef int U; int x, U const;", "t.c:1:23: redefinition of 'U' as different kind of symbol"),
+    ("typedef int U; int (U) const;", "t.c:1:21: redefinition of 'U' as different kind of symbol"),
+    // a `;` right before the `)` or `]` that closes a bracket (clang's BalancedDelimiterTracker)
+    ("void f(int x;);", "t.c:1:13: unexpected ';' before ')'"),
+    ("void f(int (;));", "t.c:1:13: unexpected ';' before ')'"),
+    ("void f(int (*x;));", "t.c:1:15: unexpected ';' before ')'"),
+    ("int n = sizeof(int;);", "t.c:1:19: unexpected ';' before ')'"),
+    ("int a[3;];", "t.c:1:8: unexpected ';' before ']'"),
+    ("int a = (1;);", "t.c:1:11: unexpected ';' before ')'"),
+    ("int a = (1; 2);", "t.c:1:11: expected ')'"),
+    ("int a[3;", "t.c:1:8: expected ']'"),
+    // clang 22.1.8: a parameter whose specifiers are attributes only and whose declarator is empty
+    ("void f(int x, __attribute__((unused)) ,);", "t.c:1:15: expected parameter declarator"),
+    ("void f(int x, __attribute__((unused)));", "t.c:1:15: expected parameter declarator"),
+    ("void f(__attribute__((unused)));", "t.c:1:8: expected parameter declarator"),
+    ("void f(int x, __attribute__((unused)) ;);", "t.c:1:15: expected parameter declarator"),
+    ("void f(int x, __attribute__((unused)) ...);", "t.c:1:15: expected parameter declarator"),
+    ("void f(int x, __attribute__((unused)) = 1);", "t.c:1:15: expected parameter declarator"),
+    ("void f(int x, __attribute__((unused)) 5);", "t.c:1:15: expected parameter declarator"),
+    ("void f(int x, __attribute__((unused))", "t.c:1:15: expected parameter declarator"),
+    ("void f(__attribute__((unused)) ,int);", "t.c:1:8: expected parameter declarator"),
+    ("void f(__attribute__((unused)) ...);", "t.c:1:8: expected parameter declarator"),
+    ("int n = sizeof(int (*)(__attribute__((unused))));", "t.c:1:24: expected parameter declarator"),
+    ("void f(int (*)(__attribute__((unused)) ,));", "t.c:1:16: expected parameter declarator"),
+    ("void f(int x, __attribute__((unused)) __attribute__((unused)));", "t.c:1:15: expected parameter declarator"))
+
 [test(description = "a malformed declaration ends with a located error at each position: specifiers, declarator, suffixes, initializer, asm label, list and end")]
 def test_malformed(t : T?) {
-    let cases = fixed_array(
-        ("int", "t.c:1:4: expected a declarator, got end of input"),
-        ("int x", "t.c:1:6: expected ';', got end of input"),
-        ("int x y;", "t.c:1:7: expected ';', got 'y'"),
-        ("int = 3;", "t.c:1:5: expected a declarator, got '='"),
-        ("int x = ;", "t.c:1:9: expected an expression, got ';'"),
-        ("int x = \{1,", "t.c:1:12: expected an expression, got end of input"),
-        ("int (x;", "t.c:1:7: expected ')', got ';'"),
-        ("int *;", "t.c:1:6: expected a declarator, got ';'"),
-        ("int x[3;", "t.c:1:8: expected ']', got ';'"),
-        ("int f(int,);", "t.c:1:11: expected a parameter declaration, got ')'"),
-        ("int f(int x", "t.c:1:12: expected ')', got end of input"),
-        ("int f(a,);", "t.c:1:9: expected a parameter name, got ')'"),
-        ("int x, ;", "t.c:1:8: expected a declarator, got ';'"),
-        ("char *s __asm__(x);", "t.c:1:17: expected a string literal, got 'x'"),
-        ("char *s __asm__(\"n\";", "t.c:1:20: expected ')', got ';'"),
-        // clang refuses, probe: j2c_unclosed_decl
-        ("int x __attribute__((u);", "t.c:1:24: expected ')'"),
-        // clang refuses, probe: j2c_unclosed_section
-        ("__attribute__((section(\"x\") int g = 5;", "t.c:1:28: expected ')'"),
-        // clang refuses, probe: j2c_unclosed_list
-        ("int g __attribute__((cold, unused = 5;", "t.c:1:34: expected ')'"),
-        // clang refuses, probe: j2c_unclosed_argparen
-        ("int g __attribute__((aligned(4) = 5;", "t.c:1:32: expected ')'"),
-        ("_Static_assert(1, 2);", "t.c:1:19: expected a string literal, got '2'"),
-        ("_Static_assert(1", "t.c:1:17: expected ')', got end of input"),
-        ("_Static_assert(1, \"m\")", "t.c:1:23: expected ';', got end of input"),
-        ("long long long x;", "t.c:1:11: expected a type specifier that combines with those before it, got 'long'"))
-    for (c in cases) {
+    for (c in MALFORMED_ROWS) {
         t |> equal(decls(c._0), "error: {c._1}", c._0)
     }
 }
@@ -262,6 +395,8 @@ def test_nesting_bound(t : T?) {
     t |> success(decls("int {repeat("*", 256)}x;") |> starts_with("(decl 0 [(spec int)] [(init_decl (d_pointer"))
     t |> equal(decls("int {repeat("*", 257)}x;"), "error: t.c:1:261: nesting deeper than 256 levels is not parsed")
     t |> success(decls("int f{repeat("(int (", 128)}x{repeat("))", 128)};") |> starts_with("(decl 0 [(spec int)] [(init_decl (d_function"))
+    t |> equal(decls("int *f{repeat("(int (", 128)}x{repeat("))", 128)};"), "error: t.c:1:774: nesting deeper than 256 levels is not parsed")
+    t |> equal(decls("int x = {repeat("(int)\{", 252)}1{repeat("\}", 252)};"), "error: t.c:1:519: nesting deeper than 256 levels is not parsed")
     for (text in fixed_array("int {repeat("(*", 3000)}x", "int f{repeat("(int (*g)", 3000)}", "int f{repeat("(int (", 3000)}", "int x[{repeat("sizeof(int[", 3000)}",
             "int x = {repeat("\{", 3000)}", "typeof({repeat("typeof(", 3000)}")) {
         t |> success(decls(text) |> ends_with("nesting deeper than 256 levels is not parsed"), slice(text, 0, 12))
@@ -321,19 +456,26 @@ def test_declarator_contexts(t : T?) {
     }
     t |> equal(decls("void g(int (a)[const 3]);"), "(decl 0 [(spec void)] [(init_decl (d_function 0 (d_name g) [(param [(spec int)] (d_array 0 (d_paren (d_name a) []) (int 3) [(spec const)]))]) - -)])")
     let cases = fixed_array(
-        ("void f(int a[static const static 3]);", "t.c:1:27: expected an expression, got 'static'"),
-        ("void f(int a[static]);", "t.c:1:20: expected an array size after 'static', got ']'"),
-        ("void f(int a[static *]);", "t.c:1:21: expected an array size after 'static', got '*'"),
+        ("void f(int a[static const static 3]);", "t.c:1:27: expected expression"),
+        ("void f(int a[static]);", "t.c:1:14: 'static' may not be used without an array size"),
+        ("void f(int a[static *]);", "t.c:1:14: 'static' may not be used with an unspecified variable length array size"),
+        ("void f(int a[const static]);", "t.c:1:20: 'static' may not be used without an array size"),
+        ("void f(int a[static const *]);", "t.c:1:14: 'static' may not be used with an unspecified variable length array size"),
         ("int a[const 3];", "t.c:1:6: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),
         ("int a[static 3];", "t.c:1:6: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),
         ("void f(int a[3][const 3]);", "t.c:1:16: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),
         ("void f(int (*a)[const 3]);", "t.c:1:16: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),
+        // clang 22.1.8 reads a parameter's attributes before it checks the declarator's arrays
+        ("void f(int a[3][const 3] __attribute__((aligned(4 +))));", "t.c:1:52: expected expression"),
+        ("void f(int a[3][const 3] __attribute__((aligned(4))));", "t.c:1:16: a qualifier or 'static' in an array declarator outside a parameter's outermost array is not parsed"),
         // clang refuses, probe: r126 d1-d4 (clang 22.1.8 -fsyntax-only)
         ("int a[*];", "t.c:1:6: star modifier used outside of function prototype"),
         ("typedef int T[*];", "t.c:1:14: star modifier used outside of function prototype"),
         ("int (*q)[*];", "t.c:1:9: star modifier used outside of function prototype"),
         ("int n = sizeof(int[*]);", "t.c:1:19: star modifier used outside of function prototype"),
-        ("int f(...);", "t.c:1:7: a variadic parameter list with no parameter before '...' is not parsed"),
+        ("int f(...);", "t.c:1:7: ISO C requires a named parameter before '...'"),
+        ("void (*p)(...);", "t.c:1:11: ISO C requires a named parameter before '...'"),
+        ("int n = sizeof(void (*)(...));", "t.c:1:25: ISO C requires a named parameter before '...'"),
         ("int x asm(u8\"y\");", "t.c:1:16: cannot use unicode string literal in 'asm'"),
         ("int q asm(L\"w\");", "t.c:1:15: cannot use wide string literal in 'asm'"),
         ("int h asm(u8\"a\" \"b\");", "t.c:1:20: cannot use unicode string literal in 'asm'"),
@@ -362,19 +504,20 @@ def test_declaration_details(t : T?) {
     t |> equal(decls("typedef int U, A[sizeof(U)];"),
                "(decl 0 [(spec typedef) (spec int)] [(init_decl (d_name U) - -) (init_decl (d_array 0 (d_name A) (sizeof_type (type_name [(typedef_name U)] -)) []) - -)])")
     t |> equal(decls("int typedef U; U x;"), "(decl 0 [(spec int) (spec typedef)] [(init_decl (d_name U) - -)]) (decl 0 [(typedef_name U)] [(init_decl (d_name x) - -)])")
-    t |> equal(decls("int *f(a);"), "error: t.c:1:8: an identifier list outside a function definition is not parsed")
-    t |> equal(decls("_Static_assert 1);"), "error: t.c:1:16: expected '(', got '1'")
-    t |> equal(decls("int x __asm__ \"s\");"), "error: t.c:1:15: expected '(', got '\"s\"'")
+    t |> equal(decls("int *f(a);"), "error: t.c:1:8: a parameter list without types is only allowed in a function definition")
+    t |> equal(decls("struct S \{ int f(a); \} s;"), "error: t.c:1:18: a parameter list without types is only allowed in a function definition")
+    t |> equal(decls("_Static_assert 1);"), "error: t.c:1:16: expected '('")
+    t |> equal(decls("int x __asm__ \"s\");"), "error: t.c:1:15: expected '(' after 'asm'")
     t |> equal(decls("int a, __attribute__((x)) __attribute__((y)) b __attribute__((z));"),
                "(decl 0 [(spec int)] [(init_decl (d_name a) - -) (init_decl (d_name b) - - [(attribute __attribute__((x))) (attribute __attribute__((y))) (attribute __attribute__((z)))])])")
-    t |> equal(decls("int f(a, T);"), "error: t.c:1:10: expected a parameter name, got 'T'")
+    t |> equal(decls("int f(a, T);"), "error: t.c:1:10: unexpected type name 'T': expected identifier")
 }
 
 [test(description = "a function definition is told by its declarator: a function applied to its name through parentheses, the first declarator only, never a non-function; `c_name_function` finds the function node, not a pointer around it, and none for no declarator")]
 def test_definition_identified(t : T?) {
     t |> equal(decls("int (f)(void) \{\}"), "error: t.c:1:15: a nested function definition is not parsed")
-    t |> equal(decls("int x \{\}"), "error: t.c:1:7: expected ';', got '\{'")
-    t |> equal(decls("int x, f(void) \{\}"), "error: t.c:1:16: expected ';', got '\{'")
+    t |> equal(decls("int x \{\}"), "error: t.c:1:6: expected ';' at end of declaration")
+    t |> equal(decls("int x, f(void) \{\}"), "error: t.c:1:15: expected ';' at end of declaration")
     t |> equal(name_function_of("int *f(void);"), "(d_function 0 (d_name f) [(param [(spec void)] -)])")
     t |> equal(name_function_of("int (f)(int);"), "(d_function 0 (d_paren (d_name f) []) [(param [(spec int)] -)])")
     t |> equal(name_function_of("int (*fp)(int);"), "-")

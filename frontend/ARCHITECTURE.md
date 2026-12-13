@@ -11,11 +11,11 @@ section 4, the directive layer of `ARCHITECTURE_PP.md` (sections 5 to 12, 53 and
 evaluator of `ARCHITECTURE_EVAL.md` (sections 46 to 52 and 90), named UCNs (`ARCHITECTURE_UCN.md`, 91, 92), the lexer's
 compile-only diagnostics (`ARCHITECTURE_COMPILE_DIAGS.md`, 58), clang's semantic errors the builder raises and a warning group's state (`ARCHITECTURE_CLANG_ERRORS.md`, 145, 146), the variadic names (`ARCHITECTURE_VA_NAMES.md`, 59), system headers (`ARCHITECTURE_PP_SYSTEM.md`, 96), pragmas (`ARCHITECTURE_PP_PRAGMAS.md`, 13, 102 and 103), `#embed` (`ARCHITECTURE_EVAL_EMBED.md`, 97-98) - and the first part of Dumper C's parser, which reads the C tokens of a preprocessed unit or of C source the preprocessor expands, its
 expressions, type names, declarations, records, enums, statements and function definitions
-(`ARCHITECTURE_PARSER.md`, sections 14 to 22, and `ARCHITECTURE_STATEMENTS.md`, section 23), the
+(`ARCHITECTURE_PARSER.md`, sections 14 to 20 and 22, `ARCHITECTURE_RECORDS.md`, section 21, and `ARCHITECTURE_STATEMENTS.md`, section 23), the
 type table built from the parser's tree (`ARCHITECTURE_TYPES.md`, sections 24 to 28 and 60), the
 expressions with their conversions and the unit's C-IR walk (`ARCHITECTURE_EXPRS.md`, sections 38 to
 45), names and places (`ARCHITECTURE_NAMES.md`, 86-88), records and enums (`ARCHITECTURE_RECORDS.md`,
-61-67), initializers (`ARCHITECTURE_INITS.md`, 68-72, 78), constants (`ARCHITECTURE_CONSTS.md`, 73-77),
+21, 61-67), initializers (`ARCHITECTURE_INITS.md`, 68-72, 78), constants (`ARCHITECTURE_CONSTS.md`, 73-77),
 the rest of Dumper A's subset (`ARCHITECTURE_SUBSET.md`, 123-131), the C-IR byte diff (`ARCHITECTURE_DIFF.md`, 89), the layout (`ARCHITECTURE_LAYOUT*.md`, 79-85); no converter pass calls them yet.
 
 ## 1. File charters
@@ -103,8 +103,8 @@ the rest of Dumper A's subset (`ARCHITECTURE_SUBSET.md`, 123-131), the C-IR byte
   path cannot spell the folder `include`, a daslang keyword, so the helper is here.
 - `REVIEW.das` - the mechanical gate of section 2, over every `.das` file under this folder; it also holds `pp_lexer.das`'s identifier and pp-number rules to one non-ASCII continuing class.
 - `tests/test_review_gate.das` - the gate's findings on stand-in files, one per ban.
-  `tests/test_frontend_gate.das` (repo root) runs the gate itself, on this tree and on a stand-in
-  root: a test that starts a process cannot live under this folder.
+  `tests/test_frontend_gate.das` (repo root) runs the gate itself, on this tree and on a stand-in root, and
+  `tests/test_frontend_grammar_peak.das` (repo root) bounds the compile peak of `c_grammar.das` in a child daslang: a test that starts a process cannot live under this folder.
 
 ## 2. No clang, no child process
 
