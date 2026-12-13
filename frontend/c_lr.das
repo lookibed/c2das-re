@@ -4262,8 +4262,9 @@ def private old_style_param(lx : CLrLexer; at : int) : tuple<entry : int; at : i
     while (param >= 0 && lx.cp.ast.nodes[param].a != name) {
         param = lx.cp.ast.nodes[param].next
     }
-    return (entry = param, at = -1, text = "") if (param >= 0 && lx.cp.ast.nodes[param].b < 0)
-    let what = param < 0 ? "a name of the identifier list" : "a parameter declared once"
+    let bound = !empty(c_parameter_redefinition(lx.cp, at))
+    return (entry = param, at = -1, text = "") if (!bound && param >= 0 && lx.cp.ast.nodes[param].b < 0)
+    let what = param < 0 && !bound ? "a name of the identifier list" : "a parameter declared once"
     return (entry = -1, at = at, text = "expected {what}, got '{c_spelling(lx.cp.unit, at)}'")
 }
 

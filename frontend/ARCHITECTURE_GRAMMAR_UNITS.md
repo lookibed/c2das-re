@@ -70,8 +70,8 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   checks wait for it) or by `c_lr_on_error` where that declarator could end. `old_style_open` opens the parameter
   scope and records the function declarator in `CLrLexer.kr_f` - semantic state the grammar's actions keep, as
   `decl_specs` is: the `decl_head` action sets it, `kr_open` (`c_lr_kr_open`) and the entry clear it, and the list's
-  actions read it for the identifier list each declarator types and the body's check; the `decl_head` action gives clang's identifier-list error when the declarator is no definition. Each list declarator types its name in the identifier list once
-  (`old_style_declarator`) and binds it in the parameter scope; its array checks are a parameter's
+  actions read it for the identifier list each declarator types and the body's check; the `decl_head` action gives clang's identifier-list error when the declarator is no definition. Each list declarator types its name in the identifier list once, a name the parameter scope binds already refused as
+  the RD parser refuses it (`old_style_declarator`), and binds it in the parameter scope; its array checks are a parameter's
   (`c_lr_dtor_context`). An asm label after a list declarator is a kind no terminal has
   (`declarator_token`); it, any other token the grammar refuses right after a list declarator, and the end of input
   outside a prefix are refused before the declarator reduces, while the RD parser makes the declarator's checks before

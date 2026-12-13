@@ -1575,12 +1575,6 @@ def c_declarator_name(ast : CAst; d : int) : int {
     return name < 0 ? -1 : ast.nodes[name].a
 }
 
-//! false with clang's redefinition error at its name when declarator `d`'s name, declared as
-//! `binding`, is bound as another kind in the innermost scope (`c_redefinition`); true once the
-//! parse has failed
-def private redeclared(var p : CParser; d : int; binding : CBinding) : bool =>
-    redefined(p, d, c_redefinition(p, c_declarator_name(p.ast, d), binding, false))
-
 // false with redefinition error `text` at declarator `d`'s name unless `text` is empty; false once the parse
 // has failed, so a declaration binds no name past an error, as the LR reading binds none
 def private redefined(var p : CParser; d : int; text : string) : bool {
@@ -2768,8 +2762,8 @@ def private identifier_list_refused(var p : CParser; d : int) : bool {
 }
 
 //! the name declarator `d` declares in an old-style definition's declaration list, typed by `d` in
-//! the identifier list of function declarator `f`; an error at the name when the list does not hold
-//! it or a declaration before typed it
+//! the identifier list of function declarator `f`; an error at the name when the parameter scope binds it
+//! already - a declaration before typed it, an enumerator of the list - or the list does not hold it
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions")]
 def private type_old_style_param(var p : CParser; f, d : int) {
     let name = name_node(p.ast, d)
@@ -2777,9 +2771,10 @@ def private type_old_style_param(var p : CParser; f, d : int) {
     while (param >= 0 && p.ast.nodes[param].a != p.ast.nodes[name].a) {
         param = p.ast.nodes[param].next
     }
-    if (param < 0 || p.ast.nodes[param].b >= 0) {
+    let bound = bound_here(p, p.ast.nodes[name].a)
+    if (bound || param < 0 || p.ast.nodes[param].b >= 0) {
         p.pos = p.ast.nodes[name].tok
-        fail(p, param < 0 ? "a name of the identifier list" : "a parameter declared once")
+        fail(p, param < 0 && !bound ? "a name of the identifier list" : "a parameter declared once")
         return
     }
     p.ast.nodes[param].b = d
@@ -2966,8 +2961,6 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {  // no
                 redefined(p, d, clash)
                 break
             }
-        } elif (!redeclared(p, d, binding)) {
-            break
         } else {
             type_old_style_param(p, f, d)
             c_declare(p, c_declarator_name(p.ast, d), binding)
