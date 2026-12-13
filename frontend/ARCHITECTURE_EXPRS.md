@@ -114,7 +114,7 @@ rank. Rank follows the spelling (`long` above `int` at one width, `long long` ab
 ## 41. Constants {#c-exprs-constants}
 
 `c_fold` evaluates an integer constant expression (C11 6.6) over typed nodes: integer and character
-literals, enumerators, integer casts, `sizeof`, `_Alignof`, `offsetof` (`ARCHITECTURE_CONSTS.md`),
+literals (an `offsetof` member path's `int_lit` in Dumper A's `0x` hexadecimal), enumerators, integer casts, `sizeof`, `_Alignof`, `offsetof` (`ARCHITECTURE_CONSTS.md`),
 the unary, binary, logical and conditional operators, each step held in its node's type (wrapped
 to the width, unsigned arithmetic for unsigned operands), as clang folds them: a signed overflow
 wraps, `LLONG_MIN / -1` is `LLONG_MIN` and `% -1` 0 with no trap, a shift count below 0 shifts the
