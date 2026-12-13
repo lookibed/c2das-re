@@ -2286,3 +2286,9 @@ def test_dumper_c_offsetof_paths(t : T?) {
     t |> equal(both_dumpers("converter/tests/fixtures/offsetof_index.c", DumpInputs()), "")
     matches_native(t, "offsetof_index")
 }
+
+[test(description = "an offsetof member path in every reader of an int_lit's value text - a negation, a truth value, an index, a narrow equality, a union store, a do-while and a macro's, a loop step and start, int and long long shift counts, a setjmp comparison, a large and a wrapped offset - is clang's offset in decimal through Dumper C: the C-IR Dumper A's byte for byte, the output the native build's (row 269)", timeout = 600)]
+def test_dumper_c_int_lit_offsets(t : T?) {
+    t |> equal(both_dumpers("converter/tests/fixtures/int_lit_offsetof.c", DumpInputs()), "")
+    matches_native(t, "int_lit_offsetof")
+}
