@@ -421,6 +421,38 @@ def test_pp2_differences(t : T?) {
     t |> equal("{far[0].clang_at}+{far[0].clang_count} {far[0].pp_at}+{far[0].pp_count}", "0+4 0+4")
 }
 
+[test(description = "the comparison's verdict on two hand-made streams of the expansion oracle, ours with one perturbed token: the unit differs, its difference line is `clang [...] | pp [...]` at that token, and in a strict corpus it fails the run as a difference even when the known differences name it with that line; outside one, unlisted, it fails as a difference, and listed with that line it passes as known")]
+def test_pp6_strict_difference_verdict(t : T?) {
+    let clang <- clang_side("int a = b : : c ;")
+    let ours <- pp_side("int a = b : x c ;")
+    var r = Pp2Result(unit = "compare/pp/fixtures/pp6/perturbed.c", expanded = true)
+    var gave_up = false
+    r.differences <- pp2_differences(clang, ours, 100, gave_up)
+    t |> equal(length(r.differences), 1)
+    let pp_toks <- [for (o in ours); o.tok]
+    r.shown |> reserve(length(r.differences))
+    for (d in r.differences) {
+        d.cls = pp2_difference_class(r, d, clang, ours)
+        r.shown |> push("{d.cls} at pp #{d.pp_at}: clang [{oracle_spellings(clang, d.clang_at, d.clang_count)}] | pp [{oracle_spellings(pp_toks, d.pp_at, d.pp_count)}]")
+    }
+    r.cls = pp2_class(r)
+    t |> equal(r.cls, Pp2Class.differs)
+    let difference = pp6_difference(r)
+    t |> equal(difference, "clang [:] | pp [x]")
+    t |> equal(list_suffix(r.unit), "fixtures/pp6/perturbed.c")
+    let lists <- Pp6Lists(known <- reference_failures("fixtures/pp6/perturbed.c\t{difference}\tthe cause; queue row 1\n"))
+    var strict : Pp6Totals
+    t |> equal(count_pp6(lists, r.unit, difference, Pp6Class.differs, true, strict), "{r.unit}: differs")
+    t |> equal("{strict.differs} {strict.known} {pp6_exit_code(strict)}", "1 0 1")
+    let none <- Pp6Lists()
+    var unlisted : Pp6Totals
+    t |> equal(count_pp6(none, r.unit, difference, Pp6Class.differs, false, unlisted), "{r.unit}: differs")
+    t |> equal("{unlisted.differs} {pp6_exit_code(unlisted)}", "1 1")
+    var known : Pp6Totals
+    t |> equal(count_pp6(lists, r.unit, difference, Pp6Class.differs, false, known), "{r.unit}: differs (known): the cause; queue row 1")
+    t |> equal("{known.known} {pp6_exit_code(known)}", "1 0")
+}
+
 [test(description = "the directive oracle's tokens are the same by kind, spelling and at_bol alone; line, column and space do not count")]
 def test_same_pp2_token(t : T?) {
     let a = OracleToken(kind = 1, spelling = "a", at_bol = true)
