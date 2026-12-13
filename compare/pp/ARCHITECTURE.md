@@ -7,8 +7,8 @@ holds the token oracles of Dumper C's preprocessor: of the pp-token lexer, `fron
 (`frontend/ARCHITECTURE_EXPAND.md`), with the `#if` evaluator, `frontend/pp_eval.das`
 (`frontend/ARCHITECTURE_EVAL.md`): one unit through clang and through the frontend, the two
 token streams compared token by token; and the token oracle of the whole preprocessor over every
-corpus, with gcc as the second reference (section 8, the companion `ARCHITECTURE_TOKEN_ORACLE.md`).
-It starts clang and gcc, so it lives outside `frontend/`, whose code starts no process
+corpus, clang the one reference (section 8, the companion `ARCHITECTURE_TOKEN_ORACLE.md`).
+It starts clang, so it lives outside `frontend/`, whose code starts no process
 (`frontend/ARCHITECTURE.md` section 2).
 
 ## 1. File charters
@@ -34,8 +34,7 @@ It starts clang and gcc, so it lives outside `frontend/`, whose code starts no p
 - `pp_ucn_gen.das` - the named-UCN table `frontend/pp_ucn_names.das` generated from the Unicode
   data the `VERSIONS.md` `unicode:` line pins (`generate_ucn_names`, `write_ucn_names`; section 6).
 - `pp_token_oracle.das` - the token oracle of section 8: the corpora and sets (`Pp6Corpus`,
-  `pp6_corpus`, `pp6_set`), gcc's flags and answer (`gcc_flags`, `pinned_gcc`, `gcc_answer`), the
-  classes and the lists (`refused_alike`, `pp6_class`, `pp_answer`, `pp6_difference`,
+  `pp6_corpus`, `pp6_set`), the classes and the list (`refused_alike`, `Pp6Class`, `pp_answer`, `pp6_difference`,
   `list_suffix`, `known_difference`, `Pp6Lists`, `count_pp6`, `Pp6Totals`, `pp6_exit_code`,
   `pp6_lines_in_no_corpus`), a corpus's run (`run_set_pp6`) and the command line's (`run_pp6`,
   `run_pp6_main`). `pp_oracle.das` keeps the oracle's view of a unit both use: clang's first error
@@ -78,18 +77,17 @@ It starts clang and gcc, so it lives outside `frontend/`, whose code starts no p
 - `fixtures/pp5/copies.c` - a unit for `--pp5` whose calls end in an argument copy and are
   followed by source tokens and by another call, where a copy left on the next token shows.
 - `reference_failures.txt` - the units the reference cannot preprocess, each with its reason
-  (section 3). `implementation_defined.txt` - the units clang and gcc disagree on where the
-  preprocessor gives gcc's answer, each with its difference line; `known_differences.txt` - the
-  units of a corpus list where the preprocessor differs from both, each with its difference line
-  and cause (section 8).
+  (section 3). `known_differences.txt` - the units of a corpus list where the preprocessor's
+  stream is not clang's, each with its difference line and cause (section 8).
 - `corpus/` - the corpus lists of section 8's preprocessor-loading inputs, paths from the
   repository root; `fetch.sh` fetches the outside ones into `compare/pp/fetch/` (gitignored) at
   their `VERSIONS.md` pins. `fixtures/pp6/` - the inputs of those lists written here: the C11
   6.10.3.5 examples and macro tricks (`std/`), the hide-set tests (`hideset/`, `hideset2/`), the
   pragmas whose operands come from a macro, clang's `-E` stream and its refusals
-  (`pragma_operands/`), the macro libraries' units (`macrolibs/`), and the oracle's own units: `impl_line.c`, which clang and
-  gcc disagree on and the preprocessor reads as clang, and `impl_colons.c`, which it reads as gcc
-  (both in `corpus/pp6.txt`), and `impl_ucn.c`, which it reads as clang (a test's unit).
+  (`pragma_operands/`), the macro libraries' units (`macrolibs/`), and the oracle's own units: `impl_line.c`
+  (`__LINE__` in a call over two lines), which the preprocessor reads as clang, and `impl_colons.c`
+  (a colon an argument puts beside a colon of the body), a known difference (both in
+  `corpus/pp6.txt`), and `impl_ucn.c` (a named UCN in a name), which it reads as clang (a test's unit).
 - The tests are `compare/tests/test_pp_oracle.das`.
 
 ## 2. What is compared {#flags}
@@ -289,5 +287,5 @@ A or in error - since such a run has checked nothing (`pp5_exit_code`).
 
 ## 8. The token oracle
 
-The token oracle of the whole preprocessor over every corpus, gcc the second reference, is in
+The token oracle of the whole preprocessor over every corpus, clang the one reference, is in
 `ARCHITECTURE_TOKEN_ORACLE.md`.
