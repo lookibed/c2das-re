@@ -495,7 +495,7 @@ def test_committed_list_runs(t : T?) {
     t |> equal(run_types(TypesArgs(root = root, dialect <- ["linux"], units <- [path_join(folder, "conversions.c"), path_join(folder, "fresh.c")])), 0)
     let committed <- committed_keys(root)
     t |> success(key_exists(committed, "{GCC_TORTURE_LIST} linux refused") && !key_exists(committed, "{GCC_TORTURE_LIST} linux fresh"))
-    let argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "compare/types/run.das", "--",
+    let argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "-load_module", "fetch/dasBison", "compare/types/run.das", "--",
                  "--root", root, "--dialect", "linux", path_join(folder, "refused.c"), path_join(folder, "differs.c"), path_join(folder, "conversions.c")]
     var out : string
     t |> equal(run_and_capture(argv, out, 600.0), 1)
