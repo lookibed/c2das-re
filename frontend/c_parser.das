@@ -1735,8 +1735,12 @@ def private parameters(var p : CParser; f : int; mode : CDeclarator) {
             if (word > 0) {
                 refuse_parameter_word(p, word)
             }
-            redefined(p, d, typed ? c_parameter_redefinition(p, c_declarator_name_tok(p.ast, d)) : "")
-            c_declare(p, c_declarator_name(p.ast, d), CBinding.ORDINARY)
+            let name = c_declarator_name(p.ast, d)
+            let bound = bound_here(p, name)
+            if (bound && typed && !p.failed) {
+                redefined(p, d, c_parameter_redefinition(p, c_declarator_name_tok(p.ast, d)))
+            }
+            c_declare(p, name, CBinding.ORDINARY)
             break if (!typed && untyped_parameter(p, d))
             array_context(p, d, true)
             c_append(p.ast, list, node(p, CNode.PARAM, at, 0, specs, d, attrs))
