@@ -112,16 +112,17 @@ and a character literal (`uint8('a')`). A negative literal is a unary minus, so 
 
 ### Floating constants das rewrites {#fp-constant-kept}
 
-TEMPORARY workaround for lookibed/daScript#98 and lookibed/daScript#119: the constant operand of a
-floating `x * -1`, `-1 * x`, `-0.0 - x` and float `0.0f - x` (#98) and of `x / -1` (#119) is read from a
-private module variable, so das's rewrite to `-x` (#98) and the JIT's and exe's negation for the
-division (#119), which flip a NaN operand's sign where C's run-time operation keeps it, do not apply. The
-constant is a literal, its negation or either converted (`-1`, `-1.0f` in a `double` product); the
-right side of `*=`, `/=` and of the `x = x * c` das spells `x *= c` is read the same way, since the
-JIT's and the C++ compiler's folds give the same flip there. Each variable
-(`var private c2das_fp_minus_one : double = -1.0lf`, `_minus_zero`, `_f` for `float`, `c2das_fp_zero_f`)
-is declared once per module that reads it, and once in a header's module whose macro def reads it,
-since `[c_macro]` spells the body at the call too.
+TEMPORARY workaround for lookibed/daScript#98: the zero operand of a `float` `x + 0.0f`, `0.0f + x`,
+`0.0f - x` and `x - -0.0f`, a volatile `v += 0.0f` and `v -= -0.0f` among them, is read from a private
+module variable, so das's rewrite to `x` or `-x`, which gives a zero result the wrong sign (C's
+`-0.0f + 0.0f` is +0), does not apply. The zero is a literal, its negation or either converted (`f + 0`).
+A `double` and a `long double` operation, das's `+=` and `-=`, and the forms whose rewrite keeps a zero's
+sign (`x - 0.0f`, `x + -0.0f`, `-0.0f - x`, `x * 1`, `x * -1`, `x / -1`) keep their literal. The sign of a
+NaN result is not held: C and IEEE 754 6.3 leave it unspecified, and fix queue rows 294 and 307 wait for
+the owner's ruling. The variable (`var private c2das_fp_zero_f : float = 0.0f`, `c2das_fp_minus_zero_f`)
+takes the first numbered name no identifier of the program declares, is declared once per module that
+reads it, and once in a header's module whose macro def reads it, since `[c_macro]` spells the body at
+the call too.
 
 ### Same-type conversions {#same-type-conversions}
 

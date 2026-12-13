@@ -65,7 +65,7 @@ struct Emitter {
     renames : table<string; string>
     unsafe_used : bool
     empty_literal : bool
-    // TEMPORARY: lookibed/daScript#98 and #119 - each `fp_constant_kept` variable the module reads, by name to its declaration
+    // TEMPORARY: lookibed/daScript#98 - each `fp_constant_kept` variable the module reads, by name to its declaration
     fp_constants : table<string; string>
     global_order : table<string; int>
     global_initialized : table<string>
@@ -247,7 +247,7 @@ struct SharedDefs {
     constants : table<string; string>
     constant_order : array<string>
     requires : table<string>
-    // TEMPORARY: lookibed/daScript#98 and #119 - the `fp_constant_kept` variables the bodies read, by name to the declaration
+    // TEMPORARY: lookibed/daScript#98 - the `fp_constant_kept` variables the bodies read, by name to the declaration
     fp_constants : table<string; string>
 }
 
@@ -413,7 +413,7 @@ let DIALECT_INIT = "c2das_dialect"
 let EMPTY_LITERAL = "c2das_empty"
 
 //! Every name the emitter spells bare in a module besides the program's own (`reserved_das_names`).
-let EMITTED_NAMES <- [VOLATILE_LOAD, VOLATILE_STORE, VA_BEGIN, VA_INT, VA_DOUBLE, VA_POINTER, VA_RECORD, VA_REST, END_INDEX, ENUM_FROM_INT, CSTR_ARRAY, CSTR, INT_OF, DO_WHILE, JMP_TARGET, JMP_RETHROW, UNIT_BYTES, LONG_BITS_GLOBAL, SIGNAL_MSVC, RUNTIME_INIT, ARGC, ARGV, C_MAIN, "main", LAYOUT_CHECK, LATE_BIND, INIT_GLOBALS, DIALECT_INIT, EMPTY_LITERAL, "memcpy", "c2das_fp_minus_one", "c2das_fp_minus_zero", "c2das_fp_minus_one_f", "c2das_fp_minus_zero_f", "c2das_fp_zero_f"]
+let EMITTED_NAMES <- [VOLATILE_LOAD, VOLATILE_STORE, VA_BEGIN, VA_INT, VA_DOUBLE, VA_POINTER, VA_RECORD, VA_REST, END_INDEX, ENUM_FROM_INT, CSTR_ARRAY, CSTR, INT_OF, DO_WHILE, JMP_TARGET, JMP_RETHROW, UNIT_BYTES, LONG_BITS_GLOBAL, SIGNAL_MSVC, RUNTIME_INIT, ARGC, ARGV, C_MAIN, "main", LAYOUT_CHECK, LATE_BIND, INIT_GLOBALS, DIALECT_INIT, EMPTY_LITERAL, "memcpy"]
 
 //! The public names of the c_runtime modules a converted module may require, each top-level
 //! function, global, type and call macro of `c_runtime/c_runtime/*.das` (repo root);
@@ -1523,8 +1523,7 @@ def private assignment_text(var em : Emitter; tu : CirTu; x : CirExpr; loc : Cir
     let compound = empty(x.op) && of_field < 0 && whole < 0 ? self_operation(tu, x) : null
     if (compound != null) {
         // `x = x op y` is das's `x op= y`, `y` the integer it is in the plain form's sum
-        var y = wrap_pair(tu, x.b) != null ? wrap_operand(em, tu, compound.b, x.a.t, loc) : stored(em, emit_expr(em, tu, compound.b, loc), tu, x.a.t)
-        y = fp_constant_kept(em, tu, compound.op, compound.t, compound.b, y, false, loc)
+        let y = wrap_pair(tu, x.b) != null ? wrap_operand(em, tu, compound.b, x.a.t, loc) : stored(em, emit_expr(em, tu, compound.b, loc), tu, x.a.t)
         return "{lhs.text} {BIN_SPELLING?[compound.op] ?? ""}= {wrap(y, (BIN_PREC?[compound.op] ?? 0) + 1)}"
     }
     var rhs = stored(em, emit_expr(em, tu, x.b, loc), tu, x.a.t)
@@ -1537,7 +1536,6 @@ def private assignment_text(var em : Emitter; tu : CirTu; x : CirExpr; loc : Cir
     if (empty(x.op)) {
         return "{lhs.text} = {rhs.text}"
     }
-    rhs = fp_constant_kept(em, tu, x.op, x.b.t, x.b, rhs, false, loc)
     let spelled = BIN_SPELLING?[x.op] ?? ""
     let prec = BIN_PREC?[x.op] ?? 0
     if (kind_of(tu, x.a.t) == "ptr") {
@@ -3283,7 +3281,7 @@ def private emit_binary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc)
 }
 
 // the value of `x`, a floating literal, its negation or either converted to a floating type
-// (`-1`, `-1.0f` in a `double` product), into `v`: false for any other operand
+// (`0`, `-0.0` in a `float` sum), into `v`: false for any other operand
 def private fp_literal_value(x : CirExpr const?; var v : double&) : bool {
     if (x.e == "float_lit") {
         let text = unsafe(reinterpret<uint8?>(x.v))
@@ -3311,30 +3309,26 @@ def private fp_literal_value(x : CirExpr const?; var v : double&) : bool {
     return true
 }
 
-// operand `e` (C-IR `operand`) of operation `op` in type `t`, `left` its left one, an assignment's
-// right side among them: the constant of a floating `x * -1`, `-1 * x`, `x / -1`, `-0.0 - x` and
-// float `0.0f - x` read from a private module variable, any other operand as it is
-// TEMPORARY workaround for lookibed/daScript#98 (`x * -1`, `-1 * x`, `-0.0 - x`, float `0.0f - x`:
-// das rewrites them to `-x`, which flips a NaN operand's sign) and lookibed/daScript#119 (`x / -1`:
-// the JIT and exe compile it as the negation); a module variable is no constant to either
+// operand `e` (C-IR `operand`) of operation `op` in type `t`, `left` its left one, a volatile
+// store's right side among them: the zero of a `float` `x + 0.0f`, `0.0f + x`, `0.0f - x` and
+// `x - -0.0f` read from a private module variable on a name the program leaves free, any other
+// operand as it is
+// TEMPORARY workaround for lookibed/daScript#98: das rewrites those `float` operations to `x` or
+// `-x`, which gives a zero result the wrong sign (`-0.0f + 0.0f` is +0 in C, -0 rewritten); a
+// module variable is no constant to it
 [arch(at="ARCHITECTURE_EMITTER_TEXT.md#fp-constant-kept")]
 def private fp_constant_kept(var em : Emitter; tu : CirTu; op : string; t : int; operand : CirExpr const?; e : Em; left : bool; loc : CirLoc) : Em {
-    let spelled = kind_of(tu, t) == "float" ? das_type(em, tu, t, loc) : ""
     var v = 1.0lf
-    if ((spelled != "double" && spelled != "float") || !fp_literal_value(operand, v)) {
+    if (kind_of(tu, t) != "float" || das_type(em, tu, t, loc) != "float" || !fp_literal_value(operand, v) || v != 0.0lf) {
         return e
     }
-    let single = spelled == "float"
-    let negative_zero = v == 0.0lf && (unsafe(reinterpret<uint64>(v)) >> 63ul) != 0ul
-    let minus_one = v == -1.0lf && (op == "mul" || (op == "div" && !left))
-    let zero_minuend = left && op == "sub" && v == 0.0lf && (negative_zero || single)
-    if (!minus_one && !zero_minuend) {
+    let negative = (unsafe(reinterpret<uint64>(v)) >> 63ul) != 0ul
+    if (!((op == "add" && !negative) || (op == "sub" && left != negative))) {
         return e
     }
-    let stem = minus_one ? "minus_one" : negative_zero ? "minus_zero" : "zero"
-    let name = "c2das_fp_{stem}{single ? "_f" : ""}"
-    let digits = minus_one ? "-1.0" : negative_zero ? "-0.0" : "0.0"
-    em.fp_constants[name] = "var private {name} : {spelled} = {digits}{single ? "f" : "lf"}"
+    var inscope taken := em.prog.declared_names
+    let name = free_name(taken, negative ? "c2das_fp_minus_zero_f" : "c2das_fp_zero_f")
+    em.fp_constants[name] = "var private {name} : float = {negative ? "-0.0f" : "0.0f"}"
     return value(name, PREC_PRIMARY)
 }
 

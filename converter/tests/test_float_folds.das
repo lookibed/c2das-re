@@ -21,7 +21,7 @@ let FIXTURES = "converter/tests/fixtures"
 // the lines of a tier's output a daslang defect parts from the native build on the AOT tier alone:
 // a negative NaN das folds to a constant is written `NAN`, the positive one
 // TEMPORARY: lookibed/daScript#115
-let AOT_NAN_SIGN <- ["u_nan fff8000000000000 -nan", "a_nan fff8000000000000 -nan", "ap_local fff8000000000000 -nan", "ap_arg fff8000000000000 -nan", "p_sqrt fff8000000000000 -nan", "a_n_ptr fff8000000000000", "x_exc_local fff8000000000000 -nan", "x_fc_except fff8000000000000 -nan", "x_inner_local fff8000000000000 -nan", "x_after_local fff8000000000000 -nan", "x_acc_inner fff8000000000000 -nan", "x_acc_after fff8000000000000 -nan", "x_up_arg fff8000000000000 -nan", "fe_local fff8000000000000 -nan", "fe_arg fff8000000000000 -nan", "s_before fff8000000000000 -nan", "s_after_arg fff8000000000000 -nan", "pl_zsub fff8000000000000", "pl_nzsub fff8000000000000", "pl_m_add fff8000000000000", "pl_f_zsub ffc00000"]
+let AOT_NAN_SIGN <- ["u_nan fff8000000000000 -nan", "a_nan fff8000000000000 -nan", "ap_local fff8000000000000 -nan", "ap_arg fff8000000000000 -nan", "p_sqrt fff8000000000000 -nan", "a_n_ptr fff8000000000000", "x_exc_local fff8000000000000 -nan", "x_fc_except fff8000000000000 -nan", "x_inner_local fff8000000000000 -nan", "x_after_local fff8000000000000 -nan", "x_acc_inner fff8000000000000 -nan", "x_acc_after fff8000000000000 -nan", "x_up_arg fff8000000000000 -nan", "fe_local fff8000000000000 -nan", "fe_arg fff8000000000000 -nan", "s_before fff8000000000000 -nan", "s_after_arg fff8000000000000 -nan"]
 
 // the lines of a tier's output a daslang defect parts from the native build on the AOT tier, each as
 // `<tier> <line>`: the C++ compiler folds a run-time division of two zeros it sees through an inlined
@@ -37,26 +37,26 @@ def private program_lines(out : string) : string => join([for (ln in split(out, 
 def private tier_line(tier, w : string) : string {
     // TEMPORARY: lookibed/daScript#115 and queue row 276 - each flips to `w` when its defect is fixed
     let flipped = (tier == "aot" && AOT_NAN_SIGN |> has_value(w)) || BACKEND_ZERO_DIV |> has_value("{tier} {w}")
-    return flipped ? replace(replace(replace(w, "fff8000000000000", "7ff8000000000000"), " ffc00000", " 7fc00000"), " -nan", " nan") : w
+    return flipped ? replace(replace(w, "fff8000000000000", "7ff8000000000000"), " -nan", " nan") : w
 }
 
-// fixture `name` converted through Dumper A and run on the four tiers against its native build
+// fixture `name` converted through `dumper` (Dumper A by default) and run on the four tiers against its native build
 // (the pinned clang, -O0): each tier prints what it prints but for the lines `AOT_NAN_SIGN` and
 // `BACKEND_ZERO_DIV` name
-def private tiers_native(t : T?; work_root, name : string) {
+def private tiers_native(t : T?; work_root, name : string; dumper : string = "a") {
     let native = native_run(default_clang(), ["-w", "-funsigned-char", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0)
     t |> equal(native.built, true, native.output)
-    let res <- convert("{FIXTURES}/{name}.c", path_join(work_root, name), "linux", "", "")
+    let res <- convert("{FIXTURES}/{name}.c", path_join(work_root, "{name}_{dumper}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
     t |> equal(res.error, "")
     let want <- split(native.output, "\n")
     for (tier in ["interp", "jit", "exe", "aot"]) {
         var out : string
-        let rc = run_tier(res.das_path, tier, path_join(work_root, "{name}_{tier}"), out, CONVERTED_MODULES)
-        t |> equal(rc, 0, "{name} {tier}: {out}")
+        let rc = run_tier(res.das_path, tier, path_join(work_root, "{name}_{dumper}_{tier}"), out, CONVERTED_MODULES)
+        t |> equal(rc, 0, "{name} {dumper} {tier}: {out}")
         var inscope have <- split(program_lines(out), "\n")
-        t |> equal(length(have), length(want), "{name} {tier}: {out}")
+        t |> equal(length(have), length(want), "{name} {dumper} {tier}: {out}")
         for (w, h in want, have) {
-            t |> equal(h, tier_line(tier, w), "{name} {tier}")
+            t |> equal(h, tier_line(tier, w), "{name} {dumper} {tier}")
         }
     }
 }
@@ -119,14 +119,16 @@ def private written(work_root, dir : string; files : array<tuple<string; string>
     return <- paths
 }
 
-// TEMPORARY: lookibed/daScript#98 and lookibed/daScript#119 - the arms hold the emitter's workaround
+// TEMPORARY: lookibed/daScript#98 - the arms hold the emitter's workaround
 [test]
 def test_fp_kept_tiers(t : T?) {
     var dir_error : string
     let work_root = create_temp_directory("c2das_fp_kept", dir_error)
     t |> equal(dir_error, "")
-    t |> run("a floating `x * -1`, `-1 * x`, `x / -1`, `-0.0 - x` and float `0.0f - x` of a run-time or folded NaN or signed zero, compound forms among them, keep the operand's bits as natively on the four tiers; controls and integer `* -1` unchanged") @(t : T?) {
-        tiers_native(t, work_root, "float_folds_runtime_ops")
+    t |> run("a zero operand of a float `x + 0.0f`, `0.0f + x`, `0.0f - x`, `x - -0.0f` and a volatile `v += 0.0f`, `v -= -0.0f` gives the zero result C's sign, run-time and literal operands, a block clang's full instruction selector takes among them; double, compound, long double and control rows, a program global on the variable's name, as natively on the four tiers through both dumpers") @(t : T?) {
+        for (dumper in ["a", "c"]) {
+            tiers_native(t, work_root, "float_folds_zero_ops", dumper)
+        }
     }
     rmdir_rec(work_root)
 }
@@ -136,35 +138,36 @@ def test_fp_kept_text(t : T?) {
     var dir_error : string
     let work_root = create_temp_directory("c2das_fp_kept_text", dir_error)
     t |> equal(dir_error, "")
-    t |> run("the constant of a guarded operation is one private module variable however many operations read it; an unguarded floating operation, a double's `0.0 - x`, a `-1` dividend and an integer operation keep their literal") @(t : T?) {
-        let paths <- written(work_root, "one", [("one.c", "#include <stdio.h>\ndouble f(double x, double y, int i) \{ return x * -1.0 + y * -1.0 + x * 2.0 + i * -1 + -1.0 / y + (0.0 - x); \}\nint main(void) \{ printf(\"%g\\n\", f(1.0, 2.0, 3)); return 0; \}\n")])
+    t |> run("the zero of a guarded operation is one private module variable however many operations read it, on a name a program global leaves free; an unguarded float operation, a double sum and an integer one keep their literal") @(t : T?) {
+        let paths <- written(work_root, "one", [("one.c", "#include <stdio.h>\nfloat c2das_fp_zero_f = 1.0f;\nfloat f(float x, float y, double d, int i) \{ return (x + 0.0f) + (y + 0.0f) + (x - 0.0f) + (float)(d + 0.0) + (float)(i + 0) + c2das_fp_zero_f; \}\nint main(void) \{ printf(\"%g\\n\", f(1.0f, 2.0f, 3.0, 4)); return 0; \}\n")])
         let res <- convert(paths[0], path_join(work_root, "one_out"), "linux", "", "")
         t |> equal(res.error, "")
-        occurs(t, res.das_text, "var private c2das_fp_minus_one : double = -1.0lf\n", 1)
-        occurs(t, res.das_text, "c2das_fp_minus_one", 3)
-        // a double's `0.0 - x` and a `-1` dividend are no rewrite of das's
-        for (kept in ["x * 2.0lf", "i * -1", "-1.0lf / y", "(0.0lf - x)"]) {
+        occurs(t, res.das_text, "var private c2das_fp_zero_f1 : float = 0.0f\n", 1)
+        occurs(t, res.das_text, "c2das_fp_zero_f1", 3)
+        for (kept in ["x - 0f", "d + 0.0lf", "i + 0"]) {
             t |> success(res.das_text |> contains(kept), "{kept} in:\n{res.das_text}")
         }
     }
-    t |> run("a header macro's def its header's module holds declares the variable its body reads there; the module calling it declares it too, as `[c_macro]` spells the body at the call; the program prints as natively") @(t : T?) {
-        let header = "struct flip_rec \{ double v; \};\n#define FLIP(v) ((v) * -1.0)\ndouble other(struct flip_rec *p);\n"
-        let paths <- written(work_root, "hosted", [("main.c", "#include <stdio.h>\n#include <string.h>\n#include \"flip.h\"\nint main(void) \{ volatile double z = 0.0; double r = FLIP(z / z); unsigned long long u; memcpy(&u, &r, 8); struct flip_rec q = \{ 2.0 \}; printf(\"%016llx %g\\n\", u, other(&q)); return 0; \}\n"), ("other.c", "#include \"flip.h\"\ndouble other(struct flip_rec *p) \{ return FLIP(p->v); \}\n"), ("flip.h", header)])
+    t |> run("a header macro's def its header's module holds declares the variable its body reads there; the module calling it declares it too, as `[c_macro]` spells the body at the call; the program prints as natively on the four tiers") @(t : T?) {
+        let header = "struct zadd_rec \{ float v; \};\n#define ZADD(v) ((v) + 0.0f)\nfloat other(struct zadd_rec *p);\n"
+        let paths <- written(work_root, "hosted", [("main.c", "#include <stdio.h>\n#include <string.h>\n#include \"zadd.h\"\nint main(void) \{ volatile float z = 0.0f; float r = ZADD(-z); unsigned u; memcpy(&u, &r, 4); struct zadd_rec q = \{ -0.0f \}; float s = other(&q); unsigned w; memcpy(&w, &s, 4); printf(\"%08x %08x\\n\", u, w); return 0; \}\n"), ("other.c", "#include \"zadd.h\"\nfloat other(struct zadd_rec *p) \{ return ZADD(p->v); \}\n"), ("zadd.h", header)])
         let c_paths <- [paths[0], paths[1]]
         let res <- convert_program(c_paths, path_join(work_root, "hosted_out"), "linux", "", "", "", "", "main", "source")
         t |> equal(res.error, "")
         let out_dir = path_join(work_root, "hosted_out")
-        let flip_h = fread(path_join(out_dir, "flip_h.das"))
-        t |> success(flip_h |> contains("def FLIP(v) => v * c2das_fp_minus_one\n"), flip_h)
-        occurs(t, flip_h, "var private c2das_fp_minus_one : double = -1.0lf\n", 1)
+        let zadd_h = fread(path_join(out_dir, "zadd_h.das"))
+        t |> success(zadd_h |> contains("def ZADD(v) => v + c2das_fp_zero_f\n"), zadd_h)
+        occurs(t, zadd_h, "var private c2das_fp_zero_f : float = 0.0f\n", 1)
         for (rel in ["main.das", "other.das"]) {
-            occurs(t, fread(path_join(out_dir, rel)), "var private c2das_fp_minus_one : double = -1.0lf\n", 1)
+            occurs(t, fread(path_join(out_dir, rel)), "var private c2das_fp_zero_f : float = 0.0f\n", 1)
         }
         let no_args : array<string>
         let native = native_run(default_clang(), ["-w", "-funsigned-char", "-lm"], c_paths, path_join(work_root, "hosted_native"), 60.0, no_args)
-        var out : string
-        t |> equal(run_tier(res.das_path, "interp", path_join(work_root, "hosted_interp"), out, CONVERTED_MODULES), 0, out)
-        t |> equal(program_lines(out), native.output)
+        for (tier in ["interp", "jit", "exe", "aot"]) {
+            var out : string
+            t |> equal(run_tier(res.das_path, tier, path_join(work_root, "hosted_{tier}"), out, CONVERTED_MODULES), 0, out)
+            t |> equal(program_lines(out), native.output, tier)
+        }
     }
     rmdir_rec(work_root)
 }
