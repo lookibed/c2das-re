@@ -441,10 +441,10 @@ def test_count_bytes_and_corpus(t : T?) {
     t |> equal(ratchet_key("linux", "x/00012"), "linux 00012")
 }
 
-// a fetched c-testsuite under a new root holding the fixtures `names`, and that root
-def private suite_root(name : string; names : array<string>) : string {
+// a suite fetched into `folder` under a new root holding the fixtures `names`, and that root
+def private suite_root(name, folder_name : string; names : array<string>) : string {
     let root = path_join(test_temp_dir(), name)
-    let folder = path_join(root, "suites/c_testsuite/fetch/c-testsuite/tests/single-exec")
+    let folder = path_join(root, folder_name)
     mkdir_rec(folder)
     for (unit in names) {
         fwrite(path_join(folder, unit), fread("{FIXTURES}/{unit}"))
@@ -454,7 +454,7 @@ def private suite_root(name : string; names : array<string>) : string {
 
 [test(description = "a whole-suite ratchet run: a listed unit no longer byte-identical fails it and nothing is written though another grew; a listed unit the suite no longer holds is reported and the update drops it", timeout = 900)]
 def test_ratchet_suite_runs(t : T?) {
-    let root = suite_root("suite", ["conversions.c", "refused.c"])
+    let root = suite_root("suite", C_TESTSUITE_FOLDER, ["conversions.c", "refused.c"])
     let ratchet = path_join(root, "ratchet.txt")
     let regressed = "# list\nlinux refused\n"
     fwrite(ratchet, regressed)
@@ -463,4 +463,45 @@ def test_ratchet_suite_runs(t : T?) {
     fwrite(ratchet, "# list\nlinux nosuch\n")
     t |> equal(run_types(TypesArgs(c_testsuite = true, root = root, dialect <- ["linux"], ratchet = ratchet, update_ratchet = true)), 0)
     t |> equal(fread(ratchet), "# units whose Dumper C C-IR is Dumper A's byte for byte (compare/types/run.das); the ratchet, kept sorted\nlinux conversions\n")
+}
+
+[test(description = "a unit's suite list: its suite's committed list for a unit in the suite's folder, relative or under the root; none for another unit")]
+def test_suite_list_of(t : T?) {
+    t |> equal(suite_list_of("/r", "/r/{GCC_TORTURE_FOLDER}/pr1.c"), GCC_TORTURE_LIST)
+    t |> equal(suite_list_of("/r", "{C_TESTSUITE_FOLDER}/00001.c"), C_TESTSUITE_LIST)
+    t |> equal(suite_list_of("/r", "{FIXTURES}/differs.c"), "")
+    t |> equal(suite_list_of("/r", "/elsewhere/{GCC_TORTURE_FOLDER}/pr1.c"), "")
+}
+
+[test(description = "a listed unit's stale line: refused by C with the builder's text, refused by A, differs; none for a byte-identical one")]
+def test_stale_list_line(t : T?) {
+    t |> equal(stale_list_line("linux a", TypesResult(builder_error = "builder: x")), "stale identical-list line: linux a: refused by C: builder: x")
+    t |> equal(stale_list_line("msvc b", TypesResult(dumper_error = "boom")), "stale identical-list line: msvc b: refused by A")
+    t |> equal(stale_list_line("linux c", TypesResult(whole = true, cir = true, census = true, difference = "bytes line 1: x")), "stale identical-list line: linux c: differs")
+    t |> equal(stale_list_line("linux d", TypesResult(whole = true, cir = true, census = true, bytes = true)), "")
+}
+
+[test(description = "a unit named in a suite's folder is the suite's: with --ratchet a listed one refused by C or differing fails the run, a listed or unlisted identical one passes; without it the suite's committed list is read and run.das prints each listed unit's stale line and exits 1", timeout = 900)]
+def test_committed_list_runs(t : T?) {
+    let root = suite_root("torture", GCC_TORTURE_FOLDER, ["conversions.c", "refused.c"])
+    let folder = path_join(root, GCC_TORTURE_FOLDER)
+    fwrite(path_join(folder, "fresh.c"), fread("{FIXTURES}/conversions.c"))
+    // a unit the dumpers write apart: a flexible array member initialized from a string literal, as
+    // gcc-torture 20010924-1 holds; once they agree on it, another unit that differs takes its place
+    fwrite(path_join(folder, "differs.c"), "struct \{\n    char c;\n    char p[];\n\} a3 = \{'o', \"wx\"\};\nint main(void) \{ return a3.p[0] != 'w'; \}\n")
+    let list = path_join(root, GCC_TORTURE_LIST)
+    fwrite(list, "# list\nlinux conversions\nlinux differs\nlinux refused\n")
+    t |> equal(run_types(TypesArgs(root = root, dialect <- ["linux"], ratchet = list, units <- [path_join(folder, "refused.c")])), 1)
+    t |> equal(run_types(TypesArgs(root = root, dialect <- ["linux"], ratchet = list, units <- [path_join(folder, "differs.c")])), 1)
+    t |> equal(run_types(TypesArgs(root = root, dialect <- ["linux"], ratchet = list, units <- [path_join(folder, "conversions.c"), path_join(folder, "fresh.c")])), 0)
+    t |> equal(run_types(TypesArgs(root = root, dialect <- ["linux"], units <- [path_join(folder, "conversions.c"), path_join(folder, "fresh.c")])), 0)
+    let committed <- committed_keys(root)
+    t |> success(key_exists(committed, "{GCC_TORTURE_LIST} linux refused") && !key_exists(committed, "{GCC_TORTURE_LIST} linux fresh"))
+    let argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "compare/types/run.das", "--",
+                 "--root", root, "--dialect", "linux", path_join(folder, "refused.c"), path_join(folder, "differs.c"), path_join(folder, "conversions.c")]
+    var out : string
+    t |> equal(run_and_capture(argv, out, 600.0), 1)
+    t |> success(find(out, "stale identical-list line: linux refused: refused by C: builder: ") >= 0, out)
+    t |> success(find(out, "stale identical-list line: linux differs: differs\n") >= 0, out)
+    t |> success(find(out, "linux conversions") < 0, out)
 }
