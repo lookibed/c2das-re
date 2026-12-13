@@ -19,11 +19,13 @@ value. `tests/test_c_consts.das` holds each form and refusal.
   (`a.b`, `a[i]`, a member an anonymous member holds) is the `size_t` `int_lit` of clang's offset,
   as Dumper A writes it: each member's offset from its record's layout, each index an integer
   folded as clang's evaluator folds the whole `offsetof` (Dumper A's `clang_Cursor_Evaluate`): a
-  `const` integer object with a constant initializer read as its value, a comma's discarded operand
-  unread (`CTypes.ignores_discarded`), sign-extended from its own type's width (a `_Bool` 1 bit
-  wide), as clang's evaluator reads it (`getSExtValue`), times its element's size; an index the
-  evaluator does not fold (a run-time read, a `volatile` one, an `extern` with no initializer) is
-  refused, as Dumper A refuses it. A type other than a complete struct or union and a record
+  `const` integer object with a constant initializer read as its value, a comma whose left operand
+  folds too, sign-extended from its own type's width (a `_Bool` 1 bit wide), as clang's evaluator
+  reads it (`getSExtValue`), times its element's size; an index the evaluator does not fold (a
+  run-time read, a `volatile` one, an `extern` the unit never defines) is refused, as Dumper A
+  refuses it. Two indices Dumper A folds are refused with their queue row named: a comma whose left
+  operand does not fold (queue row 298), and a read of a `const` object whose initializer reads
+  another `const` or whose definition follows the use (queue row 300). A type other than a complete struct or union and a record
   defined only after the use (as `sizeof` reads it, `c_defined_later`) are invalid C in the
   builder's words. A member the record lacks, first or deeper, is clang's `no member named` error,
   an unnamed record spelled `struct (unnamed at <file>:<line>:<col>)` from its record declaration's

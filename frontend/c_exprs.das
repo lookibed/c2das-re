@@ -369,8 +369,7 @@ def c_fold(r : CIr; x : CirExpr?; var v : int64&) : bool {
 
 // the value of binary operator node `x` into `v`, and of a `const` object's reference, a member or
 // element read of a `const` aggregate, a read through a pointer and a comma where an array size is
-// folded as GNU's extension folds it (`CTypes.folds_consts`), the comma's discarded operand unread
-// where an `offsetof` index is folded (`CTypes.ignores_discarded`)
+// folded as GNU's extension folds it (`CTypes.folds_consts`)
 def private fold_operation(r : CIr; x : CirExpr?; var v : int64&) : bool {
     var f : CFloatValue
     if (x.e == "bin") {
@@ -383,7 +382,7 @@ def private fold_operation(r : CIr; x : CirExpr?; var v : int64&) : bool {
         let read = item_read(r, x, f) || (through_pointer(x) && active_through(r, x) && read_through(r, object_address(r, x), x.t, f))
         return read && c_float_truncated(f, !r.pool[unq(r, x.t)].is_signed, v)
     }
-    return x.e == "comma" && (r.ignores_discarded || discarded_folds(r, x.a)) && c_fold(r, x.b, v)
+    return x.e == "comma" && discarded_folds(r, x.a) && c_fold(r, x.b, v)
 }
 
 // the value of unary operator node `x` into `v`; `!` reads a pointer operand's truth, a dereference

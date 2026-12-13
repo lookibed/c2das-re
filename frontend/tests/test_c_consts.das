@@ -151,7 +151,7 @@ def test_offsetof_path_errors(t : T?) {
     t |> equal(consts_of(RECORD + PATHS + "int f(int i) \{ return __builtin_offsetof(struct P, arr[i]); \}"), "error: t.c:1:239: an offsetof of a member path whose index clang's evaluator does not fold (a run-time offset) is not typed yet, which Dumper A does not lower")
 }
 
-[test(description = "offsetof of a member path whose index clang's evaluator folds and no integer constant expression gives: a `const` integer object with a constant initializer, at file scope, a block's static or automatic one, of a wider or a narrower type, a member of a `const` struct object, an element of a `const` array, a comma whose discarded operand is a parameter's read or a call - clang's offset, as Dumper A writes it (clang 22.1.8 native: p/i_*.c of the record row249-auditfix-bada99fd)")]
+[test(description = "offsetof of a member path whose index clang's evaluator folds and no integer constant expression gives: a `const` integer object with a constant initializer, at file scope, a block's static or automatic one, of a wider or a narrower type, a member of a `const` struct object, an element of a `const` array - clang's offset, as Dumper A writes it (clang 22.1.8 native: p/i_*.c of the record row249-auditfix-bada99fd)")]
 def test_offsetof_folded_index(t : T?) {
     t |> equal(consts_of(RECORD + PATHS + "static const int k = 2; unsigned long g = __builtin_offsetof(struct P, arr[k]);"),
                "t__k:int=2<int> ; g:unsigned long=0x28<unsigned long>")
@@ -159,19 +159,36 @@ def test_offsetof_folded_index(t : T?) {
                "f_n:char=IntegralCast<char>(1<int>) ; return IntegralCast<int>(binadd<unsigned long>(0x2c<unsigned long>, 0x24<unsigned long>))")
     t |> equal(consts_of(RECORD + PATHS + "static const long long k = 2; static const struct \{ int m; \} ks = \{ 1 \}; static const int ka[] = \{ 0, 3 \}; unsigned long g1 = __builtin_offsetof(struct P, arr[k]); unsigned long g2 = __builtin_offsetof(struct P, arr[ks.m]); unsigned long g3 = __builtin_offsetof(struct P, arr[ka[1]]);"),
                "t__k:long long=IntegralCast<long long>(2<int>) ; t__ks:struct =\{1<int>\} ; t__ka:int[2]=\{0<int>, 3<int>\} ; g1:unsigned long=0x28<unsigned long> ; g2:unsigned long=0x24<unsigned long> ; g3:unsigned long=0x2c<unsigned long>")
-    t |> equal(consts_of(RECORD + PATHS + "int g(void); int f(int argc) \{ return __builtin_offsetof(struct P, arr[(argc, 2)]) + __builtin_offsetof(struct P, arr[(g(), 1)]); \}"),
-               "return IntegralCast<int>(binadd<unsigned long>(0x28<unsigned long>, 0x24<unsigned long>))")
 }
 
-[test(description = "offsetof of a member path whose index clang's evaluator does not fold is refused at the builtin, as Dumper A refuses it: a `const volatile` object, an `extern const` one with no initializer, a `const` one with a run-time initializer, a `const` parameter, a conditional choosing by a run-time value (clang 22.1.8: a static initializer of each is not a compile-time constant, p/i_*.c of the record row249-auditfix-bada99fd; queue row 254)")]
+[test(description = "offsetof of a member path whose index holds a comma whose left operand does not fold - a parameter's read, a call, an assignment, an increment - is refused at the builtin, as on main: clang's code runs a side effect there (native: f called, gz=5) and errs in a constant context, which the builder does not split yet (queue row 298; p/m_comma*.c, p/s_comma*.c of the record audit-row249-delta-a8a9a110)")]
+def test_offsetof_comma_index(t : T?) {
+    t |> equal(consts_of(RECORD + PATHS + "int f(int argc) \{ return __builtin_offsetof(struct P, arr[(argc, 2)]); \}"),
+               "error: t.c:1:242: an offsetof of a member path whose index holds a comma operator the builder does not fold is not typed yet (queue row 298)")
+    for (form in ["int g(void); int f(void) \{ return __builtin_offsetof(struct P, arr[(g(), 1)]); \}",
+                  "int gz; int f(void) \{ return __builtin_offsetof(struct P, arr[(gz = 5, 2)]); \}",
+                  "int gz; int f(void) \{ return __builtin_offsetof(struct P, arr[(gz++, 2)]); \}",
+                  "int g(void); static unsigned long s = __builtin_offsetof(struct P, arr[(g(), 2)]);"]) {
+        // queue row 298
+        t |> success(find(consts_of(RECORD + PATHS + form), "whose index holds a comma operator the builder does not fold is not typed yet (queue row 298)") >= 0, form)
+    }
+}
+
+[test(description = "offsetof of a member path whose index reads a `const` object the builder does not fold is refused at the builtin with queue row 300 named: a `const volatile` object, an `extern const` one the unit never defines, a `const` one with a run-time initializer, a `const` parameter (Dumper A refuses these), and two Dumper A folds - a `const` whose initializer reads another `const`, a `const` defined after the use, `extern` or tentative (native 24: p/m_chain.c, p/m_extern.c, p/m_tentative.c of the record audit-row249-delta-a8a9a110); a conditional choosing by a run-time value is refused as Dumper A refuses it (clang 22.1.8: a static initializer of each is not a compile-time constant, p/i_*.c of the record row249-auditfix-bada99fd; queue row 254)")]
 def test_offsetof_unfolded_index(t : T?) {
+    t |> equal(consts_of(RECORD + PATHS + "int f(void) \{ const int j = 2; const int k = j; return __builtin_offsetof(struct P, arr[k]); \}"),
+               "error: t.c:1:272: an offsetof of a member path whose index reads a `const` object whose value the builder does not fold is not typed yet (queue row 300)")
     for (form in ["const volatile int k = 2; int f(void) \{ return __builtin_offsetof(struct P, arr[k]); \}",
                   "extern const int k; int f(void) \{ return __builtin_offsetof(struct P, arr[k]); \}",
                   "int f(int a) \{ const int k = a; return __builtin_offsetof(struct P, arr[k]); \}",
                   "int f(const int k) \{ return __builtin_offsetof(struct P, arr[k]); \}",
-                  "int f(int a) \{ return __builtin_offsetof(struct P, arr[a ? 2 : 1]); \}"]) {
-        t |> success(find(consts_of(RECORD + PATHS + form), "whose index clang's evaluator does not fold (a run-time offset) is not typed yet, which Dumper A does not lower") >= 0, form)
+                  "extern const int k; int f(void) \{ return __builtin_offsetof(struct P, arr[k]); \} const int k = 2;",
+                  "const int k; int f(void) \{ return __builtin_offsetof(struct P, arr[k]); \} const int k = 2;"]) {
+        // queue row 300
+        t |> success(find(consts_of(RECORD + PATHS + form), "whose index reads a `const` object whose value the builder does not fold is not typed yet (queue row 300)") >= 0, form)
     }
+    // queue row 254: Dumper A refuses it
+    t |> success(find(consts_of(RECORD + PATHS + "int f(int a) \{ return __builtin_offsetof(struct P, arr[a ? 2 : 1]); \}"), "whose index clang's evaluator does not fold (a run-time offset) is not typed yet, which Dumper A does not lower") >= 0)
 }
 
 [test(description = "a static whose `offsetof` member path's offset is 0, written `0x0`, is a zero object: under `#pragma clang section bss` naming a startup table it is refused as Dumper A refuses it, where clang places it in that table and the native run crashes (p/s_bss.c of the record row249-auditfix-bada99fd)")]

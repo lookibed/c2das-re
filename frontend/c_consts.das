@@ -135,9 +135,10 @@ def private offsetof_path(var r : CIr; var p : CParser; rec, d, tok : int) : Cir
             }
             var v = 0l
             var index_t = -1
-            if (!folded_index(r, p, dn.a, v, index_t)) {
+            var what, why : string
+            if (!folded_index(r, p, dn.a, v, index_t, what, why)) {
                 if (empty(r.err)) {
-                    c_refuse(r, p, tok, "an offsetof of a member path whose index clang's evaluator does not fold (a run-time offset)", ", which Dumper A does not lower")
+                    c_refuse(r, p, tok, "an offsetof of a member path whose index {what}", why)
                 }
                 return null
             }
@@ -152,16 +153,36 @@ def private offsetof_path(var r : CIr; var p : CParser; rec, d, tok : int) : Cir
 
 // the value of `offsetof` index node `n` into `v` and its pool type into `t`, folded as clang's
 // evaluator folds the whole `offsetof` (`clang_Cursor_Evaluate`): a `const` integer object with a
-// constant initializer read as its value, a comma's discarded operand unread
-def private folded_index(var r : CIr; var p : CParser; n : int; var v : int64&; var t : int&) : bool {
+// constant initializer read as its value; an index it does not fold names what stops it in `what`
+// and the refusal's reason in `why`: a comma (queue row 298) before a `const` object's read (queue
+// row 300) before a run-time read, which Dumper A refuses too
+def private folded_index(var r : CIr; var p : CParser; n : int; var v : int64&; var t : int&; var what, why : string&) : bool {
     let folds_consts = r.folds_consts
-    let ignores_discarded = r.ignores_discarded
     r.folds_consts = true
-    r.ignores_discarded = true
-    let folded = c_fold_node_type(r, p, n, v, t)
+    var x = c_expr(r, p, n)
+    let folded = x != null && c_fold(r, x, v)
+    t = x != null ? r.unqualified[x.t] : -1
+    if (folded || x == null) {
+        pass
+    } elif (holds(x) $(y) => y.e == "comma") {
+        what = "holds a comma operator the builder does not fold"
+        why = " (queue row 298)"
+    } elif (holds(x) $(y) => y.e == "ref" && (r.quals[y.t] & C_CONST) != 0) {
+        what = "reads a `const` object whose value the builder does not fold"
+        why = " (queue row 300)"
+    } else {
+        what = "clang's evaluator does not fold (a run-time offset)"
+        why = ", which Dumper A does not lower"
+    }
+    delete_expr(x)
     r.folds_consts = folds_consts
-    r.ignores_discarded = ignores_discarded
     return folded
+}
+
+// whether C-IR `x` or an operand under it is a node `found` takes
+def private holds(x : CirExpr?; found : block<(y : CirExpr?) : bool>) : bool {
+    return false if (x == null)
+    return invoke(found, x) || holds(x.a, found) || holds(x.b, found) || holds(x.c, found)
 }
 
 // clang's error that pool record `rec` has no member `name`, at the builtin's token `tok`: a record

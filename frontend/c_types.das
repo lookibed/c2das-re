@@ -198,7 +198,6 @@ struct CTypes {
     size_site : CSizeSite                   //!< where the declarator being typed stands (`c_size_site`)
     size_site_tok : int                     //!< that site's token: the declarator's name, or a static initializer's first token
     folds_consts : bool                     //!< an array size is folded as GNU's extension folds it: a `const` integer object and a comma read as constants
-    ignores_discarded : bool                //!< an `offsetof` index is folded as clang's evaluator folds a whole expression: a comma's discarded operand is not read
     in_array_size : int                     //!< array sizes being typed: a type name inside one at a size site taking no variable-length array is a variable-length type
     tag_defs : table<int; int>              //!< a tag's symbol to its one file-scope definition, built at the tag's first use
     tag_built : table<int; int>             //!< a record or enum specifier with a body to the pool type it defines
