@@ -2911,7 +2911,7 @@ def private file_scope_asm(var p : CParser) {
 //! a declaration at the cursor where `place` says, and its `;`, or a function definition at file
 //! scope; `f` is the function declarator of an old-style declaration list
 [arch(at="ARCHITECTURE_PARSER.md#c-declarations")]
-def private declaration(var p : CParser; place : CPlace; f : int) : int {
+def private declaration(var p : CParser; place : CPlace; f : int) : int {  // nolint:STYLE037 - its checks run inline at each declarator; a split is a call per declarator on the success path
     let at = p.pos
     var extension = 0
     while (accept(p, CTok.EXTENSION)) {
@@ -2954,13 +2954,21 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {
                 break
             }
         }
-        if (identifier_list_refused(p, d) || !redeclared(p, d, binding)) {
+        if (identifier_list_refused(p, d) || p.failed) {
             break
-        } elif (place == CPlace.OLD_STYLE && !p.failed) {
+        } elif (place != CPlace.OLD_STYLE) {
+            let clash = declare_checked(p, c_declarator_name(p.ast, d), binding, false, true)
+            if (!empty(clash)) {
+                redefined(p, d, clash)
+                break
+            }
+        } elif (!redeclared(p, d, binding)) {
+            break
+        } else {
             type_old_style_param(p, f, d)
+            c_declare(p, c_declarator_name(p.ast, d), binding)
         }
         first = false
-        c_declare(p, c_declarator_name(p.ast, d), binding)
         if (binding == CBinding.ORDINARY && place != CPlace.OLD_STYLE && accept(p, CTok.ASSIGN)) {
             let value = kind(p) == int(CTok.LBRACE) ? init_list(p) : c_assignment(p)
             if (id >= 0) {
