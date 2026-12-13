@@ -53,7 +53,10 @@ macro, the outermost, and no copy of another call of that macro, as Dumper A off
 for a macro to no other call of it (`converter/macro_sites.das`, `nested_site`): `ID(ID(v))` marks
 the outer `ID` alone, `ID(ID2(v))` both. A statement takes the function-like
 calls its stretch is whole for - a `do`, an `if`, a block - and an expression statement's marks are
-its expression's.
+its expression's. A `case`, `default` or label, whose node ends with the statement under it, takes
+its whole calls on its marker statement (`case n: return v` of `CASE_RET(n, v)`): the table numbers
+them there and then drops them from the marker, as Dumper A numbers the site of a marker node it
+writes no use on, so the copies under the statement keep their marks.
 
 ## 138. The table {#c-macros-table}
 

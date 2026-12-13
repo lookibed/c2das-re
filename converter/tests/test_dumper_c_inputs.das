@@ -58,7 +58,7 @@ def test_child_input_args(t : T?) {
 [test(description = "the child refuses an unknown option and an option without its value with its usage, exit 1", timeout = 300)]
 def test_child_bad_option(t : T?) {
     for (tail in [["--defin", "X"], ["--define"]]) {
-        var inscope argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "converter/dumper_c_main.das", "--",
+        var inscope argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "-load_module", "fetch/dasBison", "converter/dumper_c_main.das", "--",
                      "x.c", "linux", "clang", path_join(test_temp_dir(), "x.cir.json"), ""]
         argv |> push_from(tail)
         var out : string
