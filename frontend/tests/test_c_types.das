@@ -875,7 +875,7 @@ def test_attribute_startup_sections(t : T?) {
     }
 }
 
-[test(description = "an object its `aligned` - its own, an `aligned` typedef's, the larger - places past what das places it at - a static object past 16, an automatic one or a parameter, an old-style one too, past its type's alignment - is refused once the unit takes its address: under `&`, of a member or an element, or any reference to an array, which decays; at its name, a parameter's at its own attribute, naming fix queue row 295. A static object aligned 8 or 16 whose address the unit takes, an object whose address the unit never takes, a natural alignment, a `sizeof` operand, a shadowing local and a struct copy convert")]
+[test(description = "an object its `aligned` - its own, an `aligned` typedef's, the larger - places past what das places it at - a static object past 16, an automatic one or a parameter, an old-style one too, past its type's alignment - is refused once the unit takes its address: under `&`, of a member or an element, or any reference to an array, which decays; at its name, a parameter's at its own attribute, naming fix queue row 295. An object of external linkage counts as one whose address another unit takes. A static object aligned 8 or 16 whose address the unit takes, an object of internal or no linkage whose address the unit never takes, a natural alignment, a `sizeof` operand, a shadowing local and a struct copy convert")]
 def test_attribute_aligned_objects(t : T?) {
     let tail = " (fix queue row 295) is not typed yet"
     let static_at = "a static object is placed at"
@@ -899,7 +899,10 @@ def test_attribute_aligned_objects(t : T?) {
                  ("typedef struct \{ char c[32]; \} T32 __attribute__((aligned(32)));\nT32 v;\nT32 *w = &v;", "2:5: `v`: an alignment of 32 past the 16 {static_at}"),
                  ("int f(void) \{ static int s __attribute__((aligned(32))); return (int)(long)&s; \}", "1:26: `s`: an alignment of 32 past the 16 {static_at}"),
                  ("typedef struct \{ char c[8]; \} T8 __attribute__((aligned(8)));\nint f(void) \{ T8 v; T8 *w = &v; return w->c[0]; \}", "2:18: `v`: an alignment of 8 past the 1 {automatic_at}"),
-                 ("typedef int I16 __attribute__((aligned(16)));\nint f(I16 v) \{ return (int)(long)&v; \}", "2:11: `v`: an alignment of 16 past the 4 {automatic_at}")]) {
+                 ("typedef int I16 __attribute__((aligned(16)));\nint f(I16 v) \{ return (int)(long)&v; \}", "2:11: `v`: an alignment of 16 past the 4 {automatic_at}"),
+                 // audit probe p/mtu (native 0 0, Dumper C at 1f78674f 0 32 / 32 0): another unit may take the address of an object of external linkage
+                 ("int big __attribute__((aligned(64))) = 5;\nint f(void) \{ return big; \}", "1:5: `big`: an alignment of 64 past the 16 {static_at}"),
+                 ("typedef int ai __attribute__((aligned(64)));\nai x;\nint f(void) \{ return x + 1; \}", "2:4: `x`: an alignment of 64 past the 16 {static_at}")]) {
         t |> equal(types_of("{row._0}{m}"), "error: t.c:{row._1}{tail}", row._0)
     }
     // row292 fixture aligned_objects and gcc_torture 20050215-1 (native 0 for each address, as the converted program prints on four tiers)
@@ -915,15 +918,15 @@ def test_attribute_aligned_objects(t : T?) {
     }
     // probes: j2i_al_global_noaddr, j2i_al_auto_noaddr, j2i_al_block_static_noaddr, j2i_al_struct_copy, j2i_al_natural, j2i_al_sizeof_addr, j2i_al_shadow,
     // j2i_al_typedef_noaddr, j2i_al_param_noaddr, j2i_al_arr_sizeof: converted output = native
-    for (row in ["int big __attribute__((aligned(4096))) = 5;\nint f(void) \{ big += 2; return big; \}",
+    for (row in ["static int big __attribute__((aligned(4096))) = 5;\nint f(void) \{ big += 2; return big; \}",
                  "int f(void) \{ int x __attribute__((aligned(64))) = 3; x *= 5; return x; \}",
                  "int f(void) \{ static char sb __attribute__((aligned(256))) = 4; return ++sb; \}",
-                 "struct P \{ int a, b; \};\nstruct P s __attribute__((aligned(256)));\nint f(void) \{ struct P t = s; return t.a; \}",
+                 "struct P \{ int a, b; \};\nstatic struct P s __attribute__((aligned(256)));\nint f(void) \{ struct P t = s; return t.a; \}",
                  "int four __attribute__((aligned(4))) = 3;\nint one __attribute__((aligned(1))) = 4;\nint *p = &four, *q = &one;",
-                 "int x __attribute__((aligned(64))) = 3;\nunsigned long f(void) \{ return sizeof(&x); \}",
-                 "int arr[4] __attribute__((aligned(64)));\nunsigned long f(void) \{ return sizeof arr / sizeof arr[0]; \}",
-                 "int x __attribute__((aligned(64))) = 3;\nint f(void) \{ int x = 4; int *p = &x; return *p; \}",
-                 "typedef int ai __attribute__((aligned(64)));\nai x;\nint f(void) \{ return x + 1; \}",
+                 "static int x __attribute__((aligned(64))) = 3;\nunsigned long f(void) \{ return sizeof(&x); \}",
+                 "static int arr[4] __attribute__((aligned(64)));\nunsigned long f(void) \{ return sizeof arr / sizeof arr[0]; \}",
+                 "static int x __attribute__((aligned(64))) = 3;\nint f(void) \{ int x = 4; int *p = &x; return *p; \}",
+                 "typedef int ai __attribute__((aligned(64)));\nstatic ai x;\nint f(void) \{ return x + 1; \}",
                  "int f(char c, int p __attribute__((aligned(64)))) \{ return c + p * 3; \}",
                  // probes: j2j_al_kr_param_value, j2j_al_kr_param_natural
                  "int f(a) int a __attribute__((aligned(64))); \{ return a + 1; \}", "int f(a) int a __attribute__((aligned(4))); \{ return (int)(long)&a + a; \}"]) {

@@ -16,14 +16,14 @@ require ../../frontend/diff.das
 
 let FIXTURE = "converter/tests/fixtures/aligned_objects.c"
 
-[test(description = "file-scope objects, a file-scope `static`, a `_Thread_local`, block statics and an array of an aligned typedef, aligned 8 or 16 by their own `aligned` or an `aligned` typedef's, with their addresses taken, convert through Dumper A and Dumper C to the same C-IR, and every address modulo its alignment is the native build's 0 under interp, jit, exe and aot (row292 fixture aligned_objects; clang 22.1.8 native)", timeout = 3600)]
+[test(description = "file-scope objects, a file-scope `static`, a `_Thread_local`, block statics and an array of an aligned typedef, aligned 8 or 16 by their own `aligned` or an `aligned` typedef's (a bare one's 16 too), with their addresses taken, convert through Dumper A and Dumper C to the same C-IR, and every address modulo its alignment is the native build's 0 under interp, jit, exe and aot (row292 fixture aligned_objects; clang 22.1.8 native)", timeout = 3600)]
 def test_aligned_objects(t : T?) {
     var dir_error : string
     let work_root = create_temp_directory("c2das_aligned_objects", dir_error)
     t |> equal(dir_error, "")
     let native = native_run(default_clang(), ["-O0", "-w", "-funsigned-char"], FIXTURE, path_join(work_root, "native"), 60.0)
     t |> equal(native.built, true, native.output)
-    t |> equal(length([for (ln in split(native.output, "\n")); ln; where ends_with(ln, ": 0 0 0 0 0 0 0 0")]), 12, native.output)
+    t |> equal(length([for (ln in split(native.output, "\n")); ln; where ends_with(ln, ": 0 0 0 0 0 0 0 0")]), 13, native.output)
     var cirs : array<string>
     cirs |> reserve(2)
     for (dumper in ["a", "c"]) {

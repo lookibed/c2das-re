@@ -9,6 +9,7 @@ typedef struct { char c[64]; } T64 __attribute__((aligned(64)));
 typedef int I16 __attribute__((aligned(16)));
 typedef int I64 __attribute__((aligned(64)));
 typedef T8 VA8[2];
+typedef short IB __attribute__((aligned));
 static void row(const char *what, const void *const *p, unsigned long n) {
     printf("%s:", what);
     for (int i = 0; i < 8; i++) {
@@ -89,6 +90,14 @@ char gun_f1_4; char gun_f3_4[3]; int gun_4 __attribute__((aligned(1)));
 char gun_f1_5; char gun_f3_5[3]; int gun_5 __attribute__((aligned(1)));
 char gun_f1_6; char gun_f3_6[3]; int gun_6 __attribute__((aligned(1)));
 char gun_f1_7; char gun_f3_7[3]; int gun_7 __attribute__((aligned(1)));
+char gib_f1_0; char gib_f3_0[3]; IB gib_0 = 0;
+char gib_f1_1; char gib_f3_1[3]; IB gib_1 = 1;
+char gib_f1_2; char gib_f3_2[3]; IB gib_2 = 2;
+char gib_f1_3; char gib_f3_3[3]; IB gib_3 = 3;
+char gib_f1_4; char gib_f3_4[3]; IB gib_4 = 4;
+char gib_f1_5; char gib_f3_5[3]; IB gib_5 = 5;
+char gib_f1_6; char gib_f3_6[3]; IB gib_6 = 6;
+char gib_f1_7; char gib_f3_7[3]; IB gib_7 = 7;
 static void file_rows(void) {
     { const void *p[8] = {&gt8_0, &gt8_1, &gt8_2, &gt8_3, &gt8_4, &gt8_5, &gt8_6, &gt8_7}; row("file typedef 8", p, 8); }
     { const void *p[8] = {&gt16_0, &gt16_1, &gt16_2, &gt16_3, &gt16_4, &gt16_5, &gt16_6, &gt16_7}; row("file typedef 16", p, 16); }
@@ -99,6 +108,7 @@ static void file_rows(void) {
     { const void *p[8] = {&gtl16_0, &gtl16_1, &gtl16_2, &gtl16_3, &gtl16_4, &gtl16_5, &gtl16_6, &gtl16_7}; row("file thread_local typedef 16", p, 16); }
     { const void *p[8] = {gva_0, gva_1, gva_2, gva_3, gva_4, gva_5, gva_6, gva_7}; row("file typedef array of typedef 8", p, 8); }
     { const void *p[8] = {&gun_0, &gun_1, &gun_2, &gun_3, &gun_4, &gun_5, &gun_6, &gun_7}; row("file own 1 on int (not raised)", p, 4); }
+    { const void *p[8] = {&gib_0, &gib_1, &gib_2, &gib_3, &gib_4, &gib_5, &gib_6, &gib_7}; row("file typedef bare aligned 16", p, 16); }
 }
 static void block_static_t8(int depth) {
     static char st8_f1_0; static char st8_f3_0[3]; static T8 st8_0;

@@ -28,11 +28,16 @@ enter. `object_alignment_refusal` states the rule both dumpers read: an object o
 converts while that alignment is at most `STATIC_OBJECT_ALIGN` or its type's, an automatic one while
 it is at most its type's; past that the object is refused with one text, ``<name>`: an alignment of
 <N> past the <G> a static object is placed at (fix queue row 295)` (for an automatic object `an
-automatic object of its type`), each dumper's own ending after it. Dumper C refuses only where a
-reference takes the object's address (`ARCHITECTURE_TYPES.md`): nothing else observes it, since
-`_Alignof` and `__alignof__` fold to clang's constants and offsets are clang's. Dumper A has no
-address analysis and refuses at the declaration, so an object past the guarantee whose address the
-unit never takes is a named divergence: Dumper A refuses it, Dumper C converts it. Dumper A refuses
+automatic object of its type`), each dumper's own ending after it. Dumper C refuses such an object where a reference takes its
+address or where it has external linkage, since another unit of the program may take its address
+(`references_unread`); nothing else observes an object of internal or no linkage, since `_Alignof`
+and `__alignof__` fold to clang's constants and offsets are clang's. Dumper A has no address
+analysis and refuses at the declaration, so an object of internal or no linkage past the guarantee
+whose address the unit never takes is a named divergence: Dumper A refuses it, Dumper C converts it.
+Dumper C reads a typedef's `aligned` through the specifiers' typedef names only: an object whose
+type `__typeof__` names (`__typeof__(*q)` of a pointer to an aligned typedef, `__typeof__(I32)`)
+converts in Dumper C with the alignment dropped, where Dumper A applies the rule (fix queue row
+292's hand-in names it). Dumper A refuses
 `_Alignas` and any alignment attribute not spelled `aligned` or `__aligned__` (`gnu_aligned_value`
 reads the spelling at the attribute's location), and an `aligned` typedef whose value the dump does
 not give.

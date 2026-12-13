@@ -1267,7 +1267,7 @@ def test_dumper_c_attributes_rejected(t : T?) {
     }
 }
 
-[test(description = "an object its `aligned`, its own or an `aligned` typedef's, places past what das places it at whose address the program takes - a global past 16 under `&`, an array, which decays, a block's array past its type's alignment and a `static` past 16, an aligned typedef's global past 16 and local past its type's - is refused at its name with the text Dumper A refuses it with, naming fix queue row 295: the converted program would print another address; one whose address the program never takes converts through Dumper C where Dumper A refuses it, the named divergence (probes: j2i_p30_aligned_global_addr, j2i_q17_aligned_global_arr, j2i_p15_aligned_local_addr, row292 typedef_over, no_address)", timeout = 600)]
+[test(description = "an object its `aligned`, its own or an `aligned` typedef's, places past what das places it at whose address the program takes - a global past 16 under `&`, an array, which decays, a block's array past its type's alignment and a `static` past 16, an aligned typedef's global past 16 and local past its type's - is refused at its name with the text Dumper A refuses it with, naming fix queue row 295: the converted program would print another address; an object of external linkage, whose address another unit may take, is refused by both; one of internal or no linkage whose address the program never takes converts through Dumper C where Dumper A refuses it, the named divergence (probes: audit p/mtu, p/ibloc, j2i_p30_aligned_global_addr, j2i_q17_aligned_global_arr, j2i_p15_aligned_local_addr, row292 typedef_over, no_address)", timeout = 600)]
 def test_dumper_c_aligned_objects_refused(t : T?) {
     let tail = " (fix queue row 295) is not typed yet"
     let static_at = "a static object is placed at"
@@ -1278,13 +1278,16 @@ def test_dumper_c_aligned_objects_refused(t : T?) {
         ("j2i_p15.c", "#include <stdio.h>\n#include <stdint.h>\nint main(void)\{ char pad = 1; char buf[3] __attribute__((aligned(64))) = \{1,2,3\}; static char sb __attribute__((aligned(256)));\n  printf(\"%d %d %d\\n\", (int)((uintptr_t)buf % 64), (int)((uintptr_t)&sb % 256), pad + buf[2]); return 0; \}\n", "3:36: `buf`: an alignment of 64 past the 1 {automatic_at}{tail}"),
         ("r292_t64.c", "#include <stdio.h>\n#include <stdint.h>\ntypedef struct \{ char c[64]; \} T64 __attribute__((aligned(64)));\nchar c0 = 1;\nT64 v;\nint main(void)\{ printf(\"%d\\n\", (int)((uintptr_t)&v % 64) + c0); return 0; \}\n", "5:5: `v`: an alignment of 64 past the 16 {static_at}{tail}"),
         ("r292_t8_local.c", "#include <stdio.h>\n#include <stdint.h>\ntypedef struct \{ char c[8]; \} T8 __attribute__((aligned(8)));\nint main(void)\{ char pad = 1; T8 v; printf(\"%d\\n\", (int)((uintptr_t)&v % 8) + pad); return 0; \}\n", "4:34: `v`: an alignment of 8 past the 1 {automatic_at}{tail}"),
-        // the named divergence: Dumper A refuses at the declaration, Dumper C converts an object whose address nothing takes
-        ("r292_no_address.c", "int big __attribute__((aligned(64))) = 5;\ntypedef int I64 __attribute__((aligned(64)));\nint main(void)\{ I64 x = 2; return big + x - 7; \}\n", "")
+        // audit probes p/mtu and p/ibloc: an object of external linkage another unit may take the address of; a local of a bare `aligned` typedef
+        ("r292_external.c", "int big __attribute__((aligned(64))) = 5;\nint main(void)\{ return big - 5; \}\n", "1:5: `big`: an alignment of 64 past the 16 {static_at}{tail}"),
+        ("r292_bare_local.c", "#include <stdint.h>\ntypedef short IB __attribute__((aligned));\nint main(void)\{ IB l = 7; return (int)((uintptr_t)&l % 16) + l - 7; \}\n", "3:20: `l`: an alignment of 16 past the 2 {automatic_at}{tail}"),
+        // the named divergence: Dumper A refuses at the declaration, Dumper C converts an object of internal or no linkage whose address nothing takes
+        ("r292_no_address.c", "static int big __attribute__((aligned(64))) = 5;\ntypedef int I64 __attribute__((aligned(64)));\nint main(void)\{ I64 x = 2; return big + x - 7; \}\n", "")
     ]
     for (row in rows) {
         t |> equal(both_refuse(row._0, row._1), row._2)
         let a_error = dumper_a_error(row._0)
-        t |> equal(a_error, empty(row._2) ? "1:5: `big`: an alignment of 64 past the 16 {static_at} (fix queue row 295) is not lowered yet" : replace(row._2, " is not typed yet", " is not lowered yet"), row._0)
+        t |> equal(a_error, empty(row._2) ? "1:12: `big`: an alignment of 64 past the 16 {static_at} (fix queue row 295) is not lowered yet" : replace(row._2, " is not typed yet", " is not lowered yet"), row._0)
     }
 }
 

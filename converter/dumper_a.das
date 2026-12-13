@@ -350,8 +350,8 @@ struct Dumper {
     // names as `typeAliasDeclId`
     va_ids : table<string>
     // the JSON ids of the typedef declarations whose type carries `__attribute__((aligned(N)))`,
-    // their own or one down their chain (an array's element too), to clang's alignment (N; 0 for an
-    // attribute the dumper does not read: no value), and their names to the same, 0 where two
+    // their own or one down their chain (an array's element too), to clang's alignment (N, 16 for a
+    // bare one; 0 where only a spelled name reaches one), and their names to the same, 0 where two
     // declarations of one name differ
     aligned_ids : table<string; int>
     aligned_names : table<string; int>
@@ -5549,7 +5549,9 @@ def private collect_aligned_typedefs(var d : Dumper; js : JsonValue?) {
         for (idx in range(child_count(js))) {
             let kid = (js?["inner"] as _array)[idx]
             if (node_kind(kid) == "AlignedAttr") {
-                let value = child_count(kid) > 0 ? (kid?["inner"] as _array)[0]?["value"] ?? "" : ""
+                // a bare `aligned` is the target's largest, 16 (`gnu_aligned_value`)
+                let bare = child_count(kid) == 0 || !is_present((kid?["inner"] as _array)[0]?["kind"])
+                let value = bare ? "16" : (kid?["inner"] as _array)[0]?["value"] ?? ""
                 own = max(own, empty(value) ? 0 : to_int(value))
             }
         }

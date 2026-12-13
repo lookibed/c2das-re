@@ -1830,6 +1830,7 @@ def private first_reference_in(r : CIr; linked : table<string; int>; s : CirStmt
 // the name the C runtime calls; at the `section`, or the name a `#pragma clang section` placed, of a
 // name in a section the C runtime calls through that clang emits - an external or `used` one, a
 // static a reference names; or at an object `CId.aligned_at` marks whose address a reference takes
+// or that has external linkage
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def private references_unread(var r : CIr; p : CParser) : bool {
     return true if (empty(r.references) && empty(r.startup_sections) && empty(r.aligned_names))
@@ -1851,6 +1852,10 @@ def private references_unread(var r : CIr; p : CParser) : bool {
         }
     }
     for (d in r.tu.decls) {
+        if (d.k == "global" && !d.is_static && key_exists(r.aligned_objects, d.name)) {
+            // another unit of the program may take the address of an object of external linkage
+            at = earliest(at, r.aligned_objects?[d.name] ?? -1)
+        }
         at = first_reference(r, linked, d.init, at)
         at = first_reference_in(r, linked, d.body, at)
     }
