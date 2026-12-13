@@ -31,21 +31,17 @@ call or a copy only the record knows.** Dumper A's marks are the
 only outside check of the record; an oracle that forgives a mismatch passes a wrong record into
 the C-IR.
 
-**A diff to `implementation_defined.txt` or `known_differences.txt` writes a line only as the
-`--pp6` run prints it (`list it:`, `known difference:`), a known difference's cause read from its
-differences, and drops every line the run prints as clean, refused or in no corpus; a diff to the
-token oracle's classes (`pp6_class`, `refused_alike`, `count_pp6`) never lets an unlisted
-disagreement, a unit listed with another difference, a unit where the preprocessor's stream is
-neither clang's nor gcc's, a refusal at another place than clang's, or any unit of a strict
-corpus pass.** The list is the only thing that turns a difference from clang into a pass; a line nobody
-re-derives from a run hides the preprocessor's defect behind the standard's latitude.
-
-**A diff to `gcc_flags` keeps every flag gcc spells as clang does and drops only a flag gcc has no
-twin of, which `ARCHITECTURE_TOKEN_ORACLE.md#pp6` names.** gcc under other flags than clang's is no second
-opinion on the same preprocessing.
+**A diff to `known_differences.txt` writes a line only as the `--pp6` run prints it (`known
+difference:`), its cause read from its differences and naming the queue row that closes it, and
+drops every line the run prints as clean, refused or in no corpus; a diff to the token oracle's
+classes (`Pp6Class`, `refused_alike`, `count_pp6`) never lets an unlisted difference from clang, a
+unit listed with another difference, a unit clang refuses and the preprocessor accepts, a refusal
+at another place than clang's, or any unit of a strict corpus pass, and never asks a second
+preprocessor to vote.** The list is the only thing that turns a difference from clang into a pass; a line
+nobody re-derives from a run hides the preprocessor's defect behind a cause nobody checked.
 
 **A diff that adds a corpus names its inputs by paths from the repository root - files under
 `fixtures/pp6/`, or a fetch at a `VERSIONS.md` pin (`fetch.sh`, a suite's or a program's fetch) -
 never a machine path, and makes a suite's or a project's corpus strict.** A corpus only one machine
-holds checks nothing in CI, and a project unit excused as implementation-defined is a converter
+holds checks nothing in CI, and a project unit excused as a known difference is a converter
 input read otherwise than clang reads it.

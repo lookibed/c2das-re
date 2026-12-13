@@ -538,7 +538,7 @@ struct OracleArgs {
     pp4 : bool
     @clarg_doc = "compare the expansion record, frontend/pp_record.das, with Dumper A's marks of function-like expansions (corpus fixtures is the converter's test units)"
     pp5 : bool
-    @clarg_doc = "the token oracle of the whole preprocessor: the expansion oracle with gcc -E as the second reference and the implementation-defined list (compare/pp/implementation_defined.txt)"
+    @clarg_doc = "the token oracle of the whole preprocessor: the expansion oracle over every corpus, clang the one reference, and the known-difference list (compare/pp/known_differences.txt)"
     pp6 : bool
     @clarg_doc = "with --pp6, the fast set: the fixtures, the own headers and c-testsuite"
     fast : bool
@@ -546,7 +546,7 @@ struct OracleArgs {
     full : bool
     @clarg_doc = "with --pp6 and --fast or --full, print the set's corpora one a line and exit: a caller runs each in a process of its own"
     print_corpora : bool
-    @clarg_doc = "with --pp6, compare nothing: fail when a line of the implementation-defined, known-difference or reference-failure list names no unit of the full set's corpora"
+    @clarg_doc = "with --pp6, compare nothing: fail when a line of the known-difference or reference-failure list names no unit of the full set's corpora"
     check_lists : bool
     @clarg_doc = "with --pp6, the known-difference list read in place of compare/pp/known_differences.txt"
     known_differences : string
