@@ -629,7 +629,7 @@ def test_attribute_refusals(t : T?) {
     t |> equal(types_of("struct S \{ int m; \} s;\nint __attribute__((aligned(8))) g;\nint a = __alignof__(s.m);"), "error: t.c:2:33: `g`: the attribute 'aligned'{read}")
     t |> equal(types_of("int __attribute__((aligned(8))) g __attribute__((__aligned__(16)));\nint a = _Alignof(g);"), "error: t.c:1:33: `g`: the attribute 'aligned'{read}")
     t |> equal(types_of("int g __attribute__((aligned(8)));\nint h;\nint a = __alignof__((h));"), "error: t.c:3:9: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
-    t |> equal(types_of("int * __attribute__((aligned(16))) p;\nint g __attribute__((aligned(64)));\nint s = sizeof(g);\nint a = __alignof__(int);"), "int:32:true:int ptr:0 int:64:false:unsigned long")
+    t |> equal(types_of("int * __attribute__((aligned(16))) p;\nstatic int g __attribute__((aligned(64)));\nint s = sizeof(g);\nint a = __alignof__(int);"), "int:32:true:int ptr:0 int:64:false:unsigned long")
     t |> equal(types_of("# 1 \"/lib/h.h\" 1\nunion W \{ int a; \} __attribute__((transparent_union));\nvoid f(void) __attribute__((constructor));\n# 2 \"t.c\" 2\nunion W w;\n", false, "/lib/"), "tag:0 int:32:true:int")
 }
 
