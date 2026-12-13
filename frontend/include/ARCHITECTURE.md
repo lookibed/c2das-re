@@ -59,8 +59,13 @@ host's `long`, is no C name and has no macro.
 it that need no function behind them (`NULL`, `offsetof`, the `va_` macros, `EOF`, `SEEK_SET`,
 the limits of `<limits.h>`, `<float.h>` and `<stdint.h>`, the format macros of `<inttypes.h>`,
 `bool`), and those of glibc's that a program of the suites or of a converted project uses (`M_PI`
-and its family, `EISDIR`, `CLOCK_MONOTONIC`, `struct timespec`). No test bounds this part; the
-checklist does. A macro whose expansion calls a function exists only over a name the emitter maps:
+and its family, `CLOCK_MONOTONIC`, `struct timespec`). `<errno.h>` holds every error number
+glibc's `<errno.h>` defines on linux x86_64, 134 names at glibc's values, the three aliases
+spelled as glibc spells them (`EWOULDBLOCK` is `EAGAIN`, `EDEADLOCK` is `EDEADLK`, `ENOTSUP` is
+`EOPNOTSUPP`): the converted projects use them beyond C99's `EDOM`, `EILSEQ` and `ERANGE`
+(wasm3's WASI layer 77 of them, doomgeneric `EISDIR`, PureDOOM `EWOULDBLOCK`), the preprocessor
+corpus of `compare/pp` (repo root) every one but `ENOTSUP`, and a name the header lacked was a
+refusal of a program clang takes over glibc's. No test bounds this part; the checklist does. A macro whose expansion calls a function exists only over a name the emitter maps:
 `errno`, `assert`, `HUGE_VAL` (`__builtin_huge_val`), `signbit` (`__builtin_signbit`), `alloca`
 (`__builtin_alloca`, in `<alloca.h>`, which `<stdlib.h>` includes as glibc's does), `offsetof` and
 the `va_` macros. So `<math.h>` has no `NAN`, `INFINITY` or `isnan`, whose builtins nothing
