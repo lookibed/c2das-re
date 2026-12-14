@@ -173,7 +173,7 @@ def test_lane_verdicts(t : T?) {
         }
     }
     t |> run("the default limits are converter/tests 4800 s and ports/tests 3300 s, the env override replacing them") @(t : T?) {
-        t |> success(fread("scripts/preflight.sh") |> contains("PREFLIGHT_SUITE_TIMEOUTS-compare/tests=3600 converter/tests=4800 ports/tests=3300}"), "the default suite_timeouts of scripts/preflight.sh")
+        t |> success(fread("scripts/preflight.sh") |> contains("PREFLIGHT_SUITE_TIMEOUTS-compare/tests=3600 converter/tests=4800 ports/tests=3300 c_import/tests=1800}"), "the default suite_timeouts of scripts/preflight.sh")
     }
     rmdir_rec(dir)
 }
@@ -327,6 +327,26 @@ def test_per_file_lane(t : T?) {
         t |> success(fread("scripts/preflight.sh") |> contains("PREFLIGHT_PER_FILE_SUITES-lua/tests}"), "the default per-file list of scripts/preflight.sh")
     }
     rmdir_rec(dir)
+}
+
+// the words of the line of `script` that starts `prefix`, up to the `close` byte that ends the list
+def private listed_words(script, prefix, close : string) : array<string> {
+    for (line in split(script, "\n")) {
+        if (starts_with(line, prefix)) {
+            let rest = slice(line, length(prefix))
+            return <- [for (word in split(slice(rest, 0, find(rest, close)), " ")); word; where !empty(word)]
+        }
+    }
+    return <- array<string>()
+}
+
+[test(description = "c_import/tests is a default suite of the tests lane with a budget of its own, and c_import a folder the format, lint and compile gates read")]
+def test_c_import_in_lanes(t : T?) {
+    let script = fread("scripts/preflight.sh")
+    t |> success(has_value(listed_words(script, "suite_order=(", ")"), "c_import/tests"), "suite_order")
+    t |> success(has_value(listed_words(script, "test_groups=(", ")"), "c_import/tests"), "test_groups")
+    t |> success(has_value(listed_words(script, "read -ra suite_timeouts <<< \"$\{PREFLIGHT_SUITE_TIMEOUTS-", "\}"), "c_import/tests=1800"), "suite_timeouts")
+    t |> success(has_value(listed_words(script, "das_dirs=(); for d in $\{PREFLIGHT_DAS_DIRS-", "\}"), "c_import"), "das_dirs")
 }
 
 // `scripts/preflight.sh --only lint` over the `.das` files of `dir` alone, at env.sh's log level
