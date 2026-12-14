@@ -9,11 +9,12 @@ require dumper_c
 
 //! The child `pipeline.das` runs for `--dumper c` (`ARCHITECTURE_DUMPER_C.md`), a thin command line
 //! over `dumper_c_tu`: `daslang -load_module dasCRuntime -load_module c_runtime -load_module
-//! fetch/dasFlex converter/dumper_c_main.das -- <file.c> <linux|msvc> <clang> <out.cir.json>
-//! [<program root>] [--define <entry>] [--include-dir <folder>] [--include-file <file>]` writes the
-//! unit's C-IR text to `<out.cir.json>` and exits 0, or prints why it failed and exits 1; the program
-//! root is the sidecar's `program_root` ("" or none: the file's folder), and each option, repeated
-//! in order, one entry of the sidecar's `defines`, `include_dirs` or `include_files`.
+//! fetch/dasFlex -load_module fetch/dasBison converter/dumper_c_main.das -- <file.c> <linux|msvc>
+//! <clang> <out.cir.json> [<program root>] [--define <entry>] [--include-dir <folder>]
+//! [--include-file <file>]` writes the unit's C-IR text to `<out.cir.json>` and exits 0, or prints
+//! why it failed and exits 1; the program root is the sidecar's `program_root` ("" or none: the
+//! file's folder), and each option, repeated in order, one entry of the sidecar's `defines`,
+//! `include_dirs` or `include_files`.
 
 let USAGE = "usage: dumper_c_main.das -- <file.c> <linux|msvc> <clang> <out.cir.json> [<program root>] [--define <entry>] [--include-dir <folder>] [--include-file <file>]\n"
 

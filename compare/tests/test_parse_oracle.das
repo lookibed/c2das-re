@@ -363,7 +363,7 @@ def test_extra_line_differs(t : T?) {
 def test_parser_error(t : T?) {
     let r <- compare_texts("u.i", "# 1 \"u.c\"\nint x = ;\n", "\{\"kind\": \"TranslationUnitDecl\", \"inner\": []\}")
     t |> equal(r.verdict, "parser refused")
-    t |> equal(r.message, "u.c:1:9: expected an expression, got ';'")
+    t |> equal(r.message, "u.c:1:9: expected expression")
 }
 
 [test(description = "a dump that is no JSON is clang's refusal, nothing compared")]

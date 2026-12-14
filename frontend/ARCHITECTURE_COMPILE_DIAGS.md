@@ -115,7 +115,7 @@ builder each stop at their first error, and the unit's error is chosen from them
   body the item of the innermost compound statement (`items`). A loop's options' check
   (`loop_checked`) raised after the loop keeps the loop too.
 - `c_ir_unit_error` hands the unit's error out: after a parse error, or the read's, it reads the
-  first cut again as a unit (`c_parse_prefix`), the second when the first does not parse, and builds
+  first cut again as a unit (`c_parse_prefix`, by the parser that read the unit), the second when the first does not parse, and builds
   it; an error of the builder there that clang raises (`rejected`: `c_reject`, `c_clang_error`) comes
   first, as Sema raised it before the parser met its error. A refusal of ours there, or no cut that
   parses, leaves the parse's error.
@@ -127,7 +127,86 @@ builder each stop at their first error, and the unit's error is chosen from them
   declaration with its initializer, a member, a parameter, a return or expression statement -
   stands; what it has not finished reading - a call, a subscript, a parenthesized expression, an
   initializer list, an array declarator, an operator still waiting on its right operand - is an open
-  node (`open_nodes`, `cut_operands`), whose operands the builder builds for their errors and then
+  node (`open_nodes`, `cut_operands`; not one an error inside it stops), whose operands the builder builds for their errors and then
   refuses (`c_cut_short`), so no check of the construct itself, or of one around it, fires. A
   statement expression's value is refused, and its statements are built before (`statement_value`),
   so an error clang raises in them stands.
+
+## 145. Missing tokens clang words {#c-missing-semi}
+
+A `;` missing where a construct ends is clang's error in both parsers, worded and placed by one
+function, `c_semi_missed`: the RD parser's `take_semi` hands it the words of the construct the `;`
+ends, and the LR grammar's hook reads them off the parse stack (`ARCHITECTURE_GRAMMAR.md#c-lr-errors`).
+The text is `expected ';'` and the words: `after expression`, `after return statement`, `after break
+statement`, `after continue statement`, `after goto statement`, `after do/while statement`, `after asm
+statement`, `after top level declarator` at file scope, `at end of declaration` in a block or an
+old-style declaration list, `at end of declaration list` after a member, `after '_Static_assert'`,
+`after top-level asm block`; a `for` header's clause is `expected ';' in 'for' statement specifier` at
+the token. The place is the one clang's `ExpectAndConsume` gives a missing token (`c_missing_place`):
+the end of the token before in its file's bytes - past the line splices inside it, on the line of its last byte
+(`pp_spliced_end`, which reads a closed file's splice table the preprocessor keeps per buffer, `closed_splices`) -,
+across a newline too, or the end of the macro expansion that token ends. A `,` or `:` there is a mistyped `;` and its own place; a `)` or `]` right before a `;` that ends
+an expression statement, a declaration or a `_Static_assert` - the constructs clang ends with
+`ExpectAndConsumeSemi` - is `extraneous ')' before ';'` at it (`c_missing_semi`).
+
+Three declaration errors stand there instead, as clang raises them first: an `=` after a typedef's
+declarator is `illegal initializer (only variables can be initialized)` at its name; after the first
+declarator of a file-scope declaration, a function's with no asm label (`c_name_function`), a `{`
+under `typedef` is `function definition declared 'typedef'` at that keyword, and a token that starts
+no declaration specifier is `expected function body after function declarator` at it, as clang wants
+the function's body there. The declarator is the init-declarator's made last, or, in the LR grammar,
+which refuses the token before it makes one, the declarator node made last past its attributes and
+asm label. None of this runs on valid input: the RD parser reaches it once `take` refused the token
+(`take_failed`), the LR grammar once its driver did.
+
+The `:` of a `case` or `default` label is `expected ':' after 'case'` or `after 'default'` where clang
+places a missing token, a `;` there taken for a mistyped `:` at its own place (`c_missing_label_colon`):
+the RD parser's `take_ending` passes the words, the LR grammar's hook finds the label right after
+`default` or at the `case` label's bracket count with no conditional's bracket open above it
+(`label_words`).
+
+A missing `)` is clang's `expected ')'` at the token, from `c_missing_rparen` in both parsers: a storage
+class or function specifier right after a type name's specifiers is clang's `type name does not allow
+storage class to be specified` (or `function specifier`) there instead, and a `;` right before the `)`
+stays `unexpected ';' before ')'`. A missing `(` is clang's at the token, named by the keyword before it (`c_missing_lparen`):
+`expected '(' after 'if'` (`switch`, `for`, `while`, `do/while`, `typeof` as spelled, `__builtin_va_arg`,
+`__builtin_offsetof`, an asm label's `asm`), an asm statement's `expected 'volatile', 'inline', 'goto', or
+'('`, else `expected '('`; after `__attribute__`, `_Alignas` or `__builtin_types_compatible_p` it stands
+where clang places a missing token (`expected '(' after 'attribute'`, `expected '('`), the second `(` of an
+attribute as `expected '(' after '('`. A `do`'s missing `while` is `expected 'while' in do/while loop` at the token. A conditional's missing `:` is
+`expected ':'` at the token. A missing `}` is `expected '}'` at the token (`c_missing_rbrace`), a `;` right before one
+`unexpected ';' before '}'`, and in an enum's body a name `missing ',' between enumerators` where clang places
+a missing token, another token `expected '}' or ','` after an enumerator's value, else `expected '=
+constant-expression' or end of enumerator definition`. A missing `]` is clang's `expected ']'` at the token. The `,` of `_Static_assert`, `__builtin_offsetof` and `__builtin_va_arg` is
+`expected ','` where clang places a missing token, and that of `__builtin_types_compatible_p` clang's
+missing `)` at the token; the LR grammar's hook finds the builtin on the parse stack (`builtin_comma`).
+
+A missing expression is clang's `expected expression` at the token (`c_missing_expression`), a typedef
+name there `unexpected type name 'T': expected expression`, and a type name right after `sizeof`,
+`_Alignof` or `__alignof__` `expected parentheses around type name in sizeof expression` (`_Alignof`,
+`__alignof`) where clang places a missing token.
+
+Right after a tag's body and its attributes clang takes a token on only where a declaration goes on
+(`isValidAfterTypeSpecifier`): `;`, `*`, `(`, `)`, `,`, `[`, `...`, `}`, an identifier, an attribute, a
+qualifier or a storage class but `_Thread_local` or `inline` that no type specifier keyword follows, an
+enum's `:` in a record body; the end of input is an entry's end. Any other token is `expected ';' after
+struct|union|enum` where clang places the missing `;` (`c_tag_end_refused`; both parsers ask only for the
+kinds `C_TAG_END_ASKS` marks). An identifier among the specifiers after a tag's definition that an
+identifier or `*` follows is the same error at the end of the definition's `}`
+(`c_tag_definition_unended`), where the parsers would raise a missing `;` or a redefinition at the name. Where
+the end of input stands for the declarator right after a tag's body and its attributes, it is the same error at
+the place of a token missing before the end, not the end of input's (`c_tag_definition_at_end`); a qualifier after
+the body leaves clang's missing declarator.
+
+An error at the end of input stands where clang's lexer puts it (`c_error_where`, `c_end_where`): at the
+main file's last newline when the file ends with one - its `\r` when `\r\n` ends it, a line splice's newline too,
+on the line of the splice's backslash (`end_in_splice`) - else past its last byte - past trailing blanks,
+comments, empty lines and line splices, in the main file even when an include ends the unit, on a line
+marker's presumed line. The EOF token itself keeps the end of the last token, which the token dumps and
+the missing-token place (`c_missing_place`) read.
+
+An old-style definition whose identifier list names a parameter no declaration typed is clang's
+`parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int` at that
+name - the last such name, as clang reports them last first - and the definition's own redefinition
+error comes after it: both parsers raise it once the declaration list is read (`definition`,
+`c_old_style_redefinition`; `old_style_redeclared` after `listed_typed`).

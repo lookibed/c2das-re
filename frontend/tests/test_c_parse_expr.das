@@ -33,12 +33,12 @@ def private parsed(text : string; places : bool = false) : string {
 }
 
 // each node of expression `text` as `<name>=<its tokens>`, in the order the parser made them: the
-// stretch from the token it starts at to the one it ends at
+// stretch from the token it starts at to the one it ends at, `-` for a node with no end (a type name's)
 def private ends(text : string) : string {
     var p : CParser
     opened(p, text)
     c_expression(p)
-    return join([for (n in p.ast.nodes); "{NODE_FORMS[int(n.kind)]._0}={c_range_text(p.unit, n.tok, n.last)}"], " ")
+    return join([for (n in p.ast.nodes); "{NODE_FORMS[int(n.kind)]._0}={c_node_has_last(n.kind) ? c_range_text(p.unit, n.tok, n.last) : "-"}"], " ")
 }
 
 [test(description = "an expression ends at its last token: a binary operator's right operand's, a member's name, a call's and a subscript's closing token, a postfix operator, a parenthesized group's `)`, a cast's operand's, a conditional's last arm's")]
@@ -46,7 +46,7 @@ def test_expression_ends(t : T?) {
     t |> equal(ends("a * b + c"), "ident=a ident=b binary=a * b ident=c binary=a * b + c")
     t |> equal(ends("s.m->n"), "ident=s member=s.m member=s.m->n")
     t |> equal(ends("f(x)[1]++"), "ident=f ident=x call=f(x) int=1 index=f(x)[1] postfix=f(x)[1]++")
-    t |> equal(ends("x = (T)(a) ? b : c"), "ident=x typedef_name= type_name=T ident=a paren=(a) cast=(T)(a) ident=b ident=c cond=(T)(a) ? b : c assign=x = (T)(a) ? b : c")
+    t |> equal(ends("x = (T)(a) ? b : c"), "ident=x typedef_name=- type_name=- ident=a paren=(a) cast=(T)(a) ident=b ident=c cond=(T)(a) ? b : c assign=x = (T)(a) ? b : c")
 }
 
 [test(description = "every primary expression: an identifier, each constant, adjacent string literals as one node, `__func__` and its GNU spellings, a parenthesised expression")]
@@ -66,9 +66,9 @@ def test_postfix(t : T?) {
     t |> equal(parsed("a[i]"), "(index (ident a) (ident i))")
     t |> equal(parsed("f()"), "(call (ident f) [])")
     t |> equal(parsed("f(a, b = 1)"), "(call (ident f) [(ident a) (assign = (ident b) (int 1))])")
-    t |> equal(parsed("f(a,)"), "error: t.c:1:5: expected an expression, got ')'")
-    t |> equal(parsed("f(a, b,)"), "error: t.c:1:8: expected an expression, got ')'")
-    t |> equal(parsed("f(,)"), "error: t.c:1:3: expected an expression, got ','")
+    t |> equal(parsed("f(a,)"), "error: t.c:1:5: expected expression")
+    t |> equal(parsed("f(a, b,)"), "error: t.c:1:8: expected expression")
+    t |> equal(parsed("f(,)"), "error: t.c:1:3: expected expression")
     t |> equal(parsed("s.x"), "(member . (ident s) x)")
     t |> equal(parsed("p->x"), "(member -> (ident p) x)")
     t |> equal(parsed("i++"), "(postfix ++ (ident i))")
@@ -95,7 +95,7 @@ def test_compound_literal_operands(t : T?) {
     t |> equal(parsed("++(int)x"), "error: t.c:1:8: expected '\{' after a parenthesised type name, got 'x'")
 }
 
-[test(description = "the type specifiers of a list combine by C11 6.7.2p2 or the one that does not is an error at its token; a typedef name after a type specifier is no type; a list with no type specifier is refused")]
+[test(description = "the type specifiers of a list combine by C11 6.7.2p2 or the one that does not is an error at its token; a typedef name after a type specifier is no type; a list with no type specifier is clang's error where its declarator would hold a name, or `expected a type` past it where clang reads a bare type name")]
 def test_specifier_combinations(t : T?) {
     t |> run("the combinations 6.7.2p2 lists, in any order, GNU `_Complex` beside every integer type, and `_Complex` alone") @(t : T?) {
         t |> equal(parsed("(long long int)x"), "(cast (type_name [(spec long) (spec long) (spec int)] -) (ident x))")
@@ -127,15 +127,25 @@ def test_specifier_combinations(t : T?) {
         }
     }
     t |> run("a typedef name after a type specifier is no type specifier") @(t : T?) {
-        t |> equal(parsed("(long T)x"), "error: t.c:1:7: expected ')', got 'T'")
-        t |> equal(parsed("(typeof(x) T)x"), "error: t.c:1:12: expected ')', got 'T'")
-        t |> equal(parsed("(int static)x"), "error: t.c:1:6: expected ')', got 'static'")
+        t |> equal(parsed("(long T)x"), "error: t.c:1:7: expected ')'")
+        t |> equal(parsed("(typeof(x) T)x"), "error: t.c:1:12: expected ')'")
+        t |> equal(parsed("(int static)x"), "error: t.c:1:6: type name does not allow storage class to be specified")
     }
     t |> run("no type specifier at all: C99 has no implicit int") @(t : T?) {
-        t |> equal(parsed("(const)x"), "error: t.c:1:2: a specifier list with no type specifier is not parsed")
-        t |> equal(parsed("sizeof(const)"), "error: t.c:1:8: a specifier list with no type specifier is not parsed")
-        t |> equal(parsed("(_Alignas(8))x"), "error: t.c:1:2: a specifier list with no type specifier is not parsed")
-        t |> equal(parsed("(void (*)(register x))f"), "error: t.c:1:11: a specifier list with no type specifier is not parsed")
+        t |> equal(parsed("(const)x"), "error: t.c:1:7: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("sizeof(const)"), "error: t.c:1:13: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("sizeof(const *)"), "error: t.c:1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("(const [2])x"), "error: t.c:1:8: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("(const (*)(int))x"), "error: t.c:1:10: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("(const (int))x"), "error: t.c:1:9: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("(const * const)x"), "error: t.c:1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("(const * __attribute__((unused)))x"), "error: t.c:1:33: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("_Alignof(const)"), "error: t.c:1:15: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+        t |> equal(parsed("__builtin_va_arg(ap, const *)"), "error: t.c:1:28: expected a type")
+        t |> equal(parsed("__builtin_offsetof(const, a)"), "error: t.c:1:25: expected a type")
+        t |> equal(parsed("__builtin_types_compatible_p(int, const [2])"), "error: t.c:1:41: expected a type")
+        t |> equal(parsed("(const x)1"), "error: t.c:1:8: expected ')'")
+        t |> equal(parsed("(void (*)(register x))f"), "error: t.c:1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
     }
 }
 
@@ -176,7 +186,7 @@ def test_ambiguities(t : T?) {
         t |> equal(parsed("(x)\{0\}"), "error: t.c:1:4: expected end of input, got '\{'")
     }
     t |> run("a typedef name after a type specifier is no type: `(long T)` leaves `T` unread") @(t : T?) {
-        t |> equal(parsed("(long T)x"), "error: t.c:1:7: expected ')', got 'T'")
+        t |> equal(parsed("(long T)x"), "error: t.c:1:7: expected ')'")
         t |> equal(parsed("(const T)x"), "(cast (type_name [(spec const) (typedef_name T)] -) (ident x))")
     }
     t |> run("an ordinary identifier in an inner scope shadows the typedef name until the scope closes") @(t : T?) {
@@ -253,7 +263,7 @@ def test_precedence(t : T?) {
 def test_gnu_forms(t : T?) {
     t |> equal(parsed("a ?: b"), "(cond (ident a) - (ident b))")
     t |> equal(parsed("(\{ x; \})"), "(stmt_expr (compound [(expr_stmt (ident x))]))")
-    t |> equal(parsed("a + (\{ int T = 1; T; \}) * T"), "error: t.c:1:27: expected an expression, got 'T'")
+    t |> equal(parsed("a + (\{ int T = 1; T; \}) * T"), "error: t.c:1:27: unexpected type name 'T': expected expression")
     t |> equal(parsed("__extension__ (a + b)"), "(extension (paren (binary + (ident a) (ident b))))")
     t |> equal(parsed("__extension__ (int)x"), "(extension (cast (type_name [(spec int)] -) (ident x)))")
     t |> equal(parsed("-(int)x"), "(unary - (cast (type_name [(spec int)] -) (ident x)))")
@@ -261,6 +271,9 @@ def test_gnu_forms(t : T?) {
     t |> equal(parsed("__builtin_offsetof(struct S, a.b[2].c)"),
                "(offsetof (type_name [(record struct S 0 [])] -) [(field a) (field b) (index_desig (int 2) -) (field c)])")
     t |> equal(parsed("__builtin_types_compatible_p(int, T)"), "(types_compatible (type_name [(spec int)] -) (type_name [(typedef_name T)] -))")
+    t |> equal(parsed("__builtin_va_arg(ap, _Alignas(8) int)"), "(va_arg (ident ap) (type_name [(alignas_expr (int 8)) (spec int)] -))")
+    t |> equal(parsed("__builtin_offsetof(_Alignas(8) struct S, a)"), "(offsetof (type_name [(alignas_expr (int 8)) (record struct S 0 [])] -) [(field a)])")
+    t |> equal(parsed("__builtin_types_compatible_p(_Alignas(8) int, int)"), "(types_compatible (type_name [(alignas_expr (int 8)) (spec int)] -) (type_name [(spec int)] -))")
     t |> equal(parsed("__builtin_choose_expr(1, a, b)"), "(call (ident __builtin_choose_expr) [(int 1) (ident a) (ident b)])")
     t |> equal(parsed("(typeof(x))y"), "(cast (type_name [(typeof_expr (ident x))] -) (ident y))")
     t |> equal(parsed("(__typeof__(int *))p"), "(cast (type_name [(typeof_type (type_name [(spec int)] (d_pointer - [])))] -) (ident p))")
@@ -299,8 +312,9 @@ def test_type_names(t : T?) {
     t |> equal(parsed("(enum \{ A \})1"), "(cast (type_name [(enum - 1 [(enumerator A -)])] -) (int 1))")
     t |> equal(parsed("(_Bool)x"), "(cast (type_name [(spec _Bool)] -) (ident x))")
     t |> equal(parsed("(_Atomic int)x"), "(cast (type_name [(spec _Atomic) (spec int)] -) (ident x))")
-    t |> equal(parsed("(_Alignas(8) int)x"), "(cast (type_name [(alignas_expr (int 8)) (spec int)] -) (ident x))")
-    t |> equal(parsed("(_Alignas(T) int)x"), "(cast (type_name [(alignas_type (type_name [(typedef_name T)] -)) (spec int)] -) (ident x))")
+    t |> equal(parsed("(const _Alignas(8) int)x"), "(cast (type_name [(spec const) (alignas_expr (int 8)) (spec int)] -) (ident x))")
+    t |> equal(parsed("(int _Alignas(T))x"), "(cast (type_name [(spec int) (alignas_type (type_name [(typedef_name T)] -))] -) (ident x))")
+    t |> equal(parsed("sizeof(const _Alignas(8) int)"), "(sizeof_type (type_name [(spec const) (alignas_expr (int 8)) (spec int)] -))")
     t |> equal(parsed("(void (*)(int (x)))f"),
                "(cast (type_name [(spec void)] (d_function 0 (d_paren (d_pointer - []) []) [(param [(spec int)] (d_paren (d_name x) []))])) (ident f))")
     t |> equal(parsed("(void (*)(int (T)))f"),
@@ -318,7 +332,7 @@ def test_refusals(t : T?) {
     t |> equal(parsed("_Generic(x, int: 1)"), "error: t.c:1:1: a generic selection (_Generic) is not parsed")
     t |> equal(parsed("(__int128)x"), "error: t.c:1:2: the __int128 type is not parsed")
     t |> equal(parsed("(unsigned __int128)x"), "error: t.c:1:11: the __int128 type is not parsed")
-    t |> equal(parsed("(_Atomic(int))x"), "error: t.c:1:2: the _Atomic(type) specifier is not parsed")
+    t |> equal(parsed("(_Atomic(int))x"), "(cast (type_name [(atomic_type (type_name [(spec int)] -))] -) (ident x))")
     t |> equal(parsed("(_Imaginary)x"), "error: t.c:1:2: the _Imaginary type is not parsed")
     t |> equal(parsed("(__auto_type)x"), "error: t.c:1:2: __auto_type is not parsed")
     t |> equal(parsed("__real__ x"), "error: t.c:1:1: __real__ is not parsed")
@@ -329,49 +343,61 @@ def test_refusals(t : T?) {
 [test(description = "malformed input ends with a located error naming what was expected: truncated at each nesting level, unbalanced, or a stray token")]
 def test_malformed(t : T?) {
     let cases = fixed_array(
-        ("", "t.c:1:1: expected an expression, got end of input"),
-        ("(a", "t.c:1:3: expected ')', got end of input"),
-        ("((a", "t.c:1:4: expected ')', got end of input"),
+        ("", "t.c:1:1: expected expression"),
+        ("(a", "t.c:1:3: expected ')'"),
+        ("((a", "t.c:1:4: expected ')'"),
         ("a)", "t.c:1:2: expected end of input, got ')'"),
-        ("f(g(", "t.c:1:5: expected an expression, got end of input"),
-        ("f(a, ", "t.c:1:5: expected an expression, got end of input"),
-        ("a[1", "t.c:1:4: expected ']', got end of input"),
-        ("a ? b", "t.c:1:6: expected ':', got end of input"),
-        ("a +", "t.c:1:4: expected an expression, got end of input"),
-        ("a = = b", "t.c:1:5: expected an expression, got '='"),
+        ("f(g(", "t.c:1:5: expected expression"),
+        ("f(a, ", "t.c:1:6: expected expression"),
+        ("a[1", "t.c:1:4: expected ']'"),
+        ("a ? b", "t.c:1:6: expected ':'"),
+        ("a +", "t.c:1:4: expected expression"),
+        ("a = = b", "t.c:1:5: expected expression"),
         ("1 2", "t.c:1:3: expected end of input, got '2'"),
-        ("(int)", "t.c:1:6: expected an expression, got end of input"),
-        ("(T)\{1, ", "t.c:1:7: expected an expression, got end of input"),
+        ("(int)", "t.c:1:6: expected expression"),
+        ("(T)\{1, ", "t.c:1:8: expected expression"),
         ("(T)\{.x", "t.c:1:7: expected '=', got end of input"),
-        ("(T)\{[1 = 2\}", "t.c:1:8: expected ']', got '='"),
-        ("sizeof(int", "t.c:1:11: expected ')', got end of input"),
-        ("sizeof(T)\{", "t.c:1:11: expected an expression, got end of input"),
-        ("(int [3)x", "t.c:1:8: expected ']', got ')'"),
+        // clang 22.1.8 reads a designator's index as an assignment expression: "expression is not assignable" at 1:8, a
+        // check the parser does not make; its missing `]` is the same place
+        ("(T)\{[1 = 2\}", "t.c:1:8: expected ']'"),
+        ("sizeof(int", "t.c:1:11: expected ')'"),
+        ("sizeof(T)\{", "t.c:1:11: expected expression"),
+        ("(int [3)x", "t.c:1:8: expected ']'"),
         ("(int (*)(int,))f", "t.c:1:14: expected a parameter declaration, got ')'"),
-        ("(struct)x", "t.c:1:8: expected a tag name or '\{' after 'struct', got ')'"),
+        ("(struct)x", "t.c:1:2: declaration of anonymous struct must be a definition"),
         ("s.", "t.c:1:3: expected a member name, got end of input"),
         ("p->1", "t.c:1:4: expected a member name, got '1'"),
         ("__builtin_offsetof(T, )", "t.c:1:23: expected a member name, got ')'"),
-        ("__builtin_offsetof(T, a+)", "t.c:1:24: expected ')', got '+'"),
-        ("__builtin_va_arg(ap)", "t.c:1:20: expected ',', got ')'"),
+        ("__builtin_offsetof(T, a+)", "t.c:1:24: expected ')'"),
+        ("__builtin_va_arg(ap)", "t.c:1:20: expected ','"),
         ("__builtin_va_arg(ap, 1)", "t.c:1:22: expected a type name, got '1'"),
         ("(T)\{. = 2\}", "t.c:1:7: expected a member name, got '='"),
         // clang refuses, probe: j2c_unclosed_expr
         ("(__attribute__((x int)x", "t.c:1:18: expected ')'"),
-        ("(int __attribute__ x)y", "t.c:1:20: expected '((' after __attribute__, got 'x'"),
-        ("T", "t.c:1:1: expected an expression, got 'T'"),
-        ("(static int)x", "t.c:1:2: expected an expression, got 'static'"),
-        ("if", "t.c:1:1: expected an expression, got 'if'"),
-        ("(int __attribute__(x))y", "t.c:1:19: expected '((' after __attribute__, got '('"),
-        ("(typeof x)y", "t.c:1:9: expected '(', got 'x'"),
-        ("(_Alignas(1, 2) int)x", "t.c:1:12: expected ')', got ','"),
-        ("__builtin_offsetof(T, a[1 ... 2])", "t.c:1:27: expected ']', got '...'"),
-        ("(T)\{1", "t.c:1:6: expected '\}', got end of input"),
-        ("__builtin_types_compatible_p(int T)", "t.c:1:34: expected ',', got 'T'"),
-        ("__builtin_types_compatible_p(int, int", "t.c:1:38: expected ')', got end of input"),
-        ("__builtin_offsetof(T a)", "t.c:1:22: expected ',', got 'a'"),
-        ("(void (*)(int (*, int))f", "t.c:1:17: expected ')', got ','"),
-        ("(int (*)(int, ...[2]))f", "t.c:1:18: expected ')', got '['"))
+        ("(int __attribute__ x)y", "t.c:1:19: expected '(' after 'attribute'"),
+        ("T", "t.c:1:1: unexpected type name 'T': expected expression"),
+        ("(static int)x", "t.c:1:2: expected expression"),
+        ("if", "t.c:1:1: expected expression"),
+        ("(int __attribute__(x))y", "t.c:1:20: expected '(' after '('"),
+        ("(typeof x)y", "t.c:1:9: expected '(' after 'typeof'"),
+        ("(_Alignas(1, 2) int)x", "t.c:1:2: expected expression"),
+        ("(_Alignas(8))x", "t.c:1:2: expected expression"),
+        ("(_Alignas(8) int)x", "t.c:1:2: expected expression"),
+        ("(_Alignas(T) int)x", "t.c:1:2: expected expression"),
+        ("(int)(_Alignas(8))1", "t.c:1:7: expected expression"),
+        ("(int)(_Alignas)1", "t.c:1:7: expected expression"),
+        ("(_Alignas(8) int[])\{1\}", "t.c:1:2: expected expression"),
+        ("sizeof(_Alignas(8) int)", "t.c:1:8: expected expression"),
+        ("sizeof (_Alignas(8) int) + 1", "t.c:1:9: expected expression"),
+        ("sizeof(_Alignas(8))", "t.c:1:8: expected expression"),
+        ("_Alignof(_Alignas(8) int)", "t.c:1:10: expected expression"),
+        ("__builtin_offsetof(T, a[1 ... 2])", "t.c:1:27: expected ']'"),
+        ("(T)\{1", "t.c:1:6: expected '\}'"),
+        ("__builtin_types_compatible_p(int T)", "t.c:1:34: expected ')'"),
+        ("__builtin_types_compatible_p(int, int", "t.c:1:38: expected ')'"),
+        ("__builtin_offsetof(T a)", "t.c:1:21: expected ','"),
+        ("(void (*)(int (*, int))f", "t.c:1:17: expected ')'"),
+        ("(int (*)(int, ...[2]))f", "t.c:1:18: expected ')'"))
     for (c in cases) {
         t |> equal(parsed(c._0), "error: {c._1}", c._0)
     }
@@ -397,9 +423,11 @@ def test_nesting_bound(t : T?) {
         t |> success(parsed(nested("a[{ladder}", 127, "x", ")]")) |> starts_with("(index (ident a)"))
         t |> success(parsed(nested("f({ladder}", 127, "x", "))")) |> starts_with("(call (ident f)"))
     }
-    t |> run("the deepest frames per level, `__builtin_offsetof` designators, at the bound") @(t : T?) {
+    t |> run("the deepest frames per level, `__builtin_offsetof` designators, at the bound; an `_Atomic(` type name chain, a cast's type name and 254 levels of it, at the bound too") @(t : T?) {
         t |> success(parsed(nested("__builtin_offsetof(T, a[", 255, "0", "])")) |> starts_with("(offsetof"))
         t |> equal(parsed(nested("__builtin_offsetof(T, a[", 256, "0", "])")), "error: t.c:1:{255 * 24 + 20}: nesting deeper than 256 levels is not parsed")
+        t |> success(parsed("({nested("_Atomic(", 253, "int", ")")})x") |> starts_with("(cast"))
+        t |> equal(parsed("({nested("_Atomic(", 254, "int", ")")})x"), "error: t.c:1:{1 + 254 * 8 + 1}: nesting deeper than 256 levels is not parsed")
     }
     t |> run("a compound literal where a unary expression stands, a cast and a nested abstract declarator each refuse the level they open") @(t : T?) {
         t |> equal(parsed("- - {repeat("++(T)\{", 3000)}"), "error: t.c:1:385: nesting deeper than 256 levels is not parsed")
@@ -411,7 +439,8 @@ def test_nesting_bound(t : T?) {
             "{repeat("a ? b : ", 3000)}c", "{repeat("a ? ", 3000)}c", "{repeat("a = ", 3000)}c", "{repeat("(T)", 3000)}x", "{repeat("f(", 3000)}",
             "(int {repeat("(int ", 3000)})x", "{repeat("sizeof ", 3000)}x", "(typeof({repeat("typeof(", 3000)}", "{repeat("a[", 3000)}",
             "{repeat("++(T)\{", 3000)}", "{repeat("sizeof(typeof(", 3000)}", "{repeat("__builtin_offsetof(T, a[", 3000)}",
-            "(int {repeat("(*", 3000)}", "{repeat("a ?: ", 3000)}c")
+            "(int {repeat("(*", 3000)}", "{repeat("a ?: ", 3000)}c", "({repeat("_Atomic(", 3000)}", "sizeof({repeat("_Atomic(", 3000)}",
+            "(int {repeat("(*)(int ", 3000)}")
         for (text in chains) {
             t |> success(parsed(text) |> ends_with("nesting deeper than 256 levels is not parsed"), slice(text, 0, 12))
         }
@@ -430,7 +459,7 @@ def test_deep_dump(t : T?) {
 def test_places(t : T?) {
     t |> equal(parsed("a +\n  b * c", true), "(binary@1:1 + (ident@1:1 a) (binary@2:3 * (ident@2:3 b) (ident@2:7 c)))")
     t |> equal(parsed("# 7 \"x.h\"\n  f(\n(T)1)", true), "(call@7:3 (ident@7:3 f) [(cast@8:1 (type_name@8:2 [(typedef_name@8:2 T)] -) (int@8:4 1))])")
-    t |> equal(parsed("# 7 \"x.h\"\na +"), "error: x.h:7:4: expected an expression, got end of input")
+    t |> equal(parsed("# 7 \"x.h\"\na +"), "error: x.h:7:4: expected expression")
     t |> equal(parsed("(x @)"), "error: t.c:1:4: expected ')'")
 }
 

@@ -49,6 +49,9 @@ def test_records(t : T?) {
                    "(decl 0 [(record struct S 1 [(member_decl 0 [(spec int)] [(member (d_name a) -)]) (member_decl 0 [(spec char)] [(member (d_pointer (d_name b) []) -) (member (d_array 0 (d_name c) (int 3) []) -)])])] [(init_decl (d_name s) - -)]) (decl 0 [(record union U 1 [(member_decl 0 [(spec int)] [(member (d_name i) -)]) (member_decl 0 [(spec float)] [(member (d_name f) -)])])] [])")
     }
     t |> run("bit-fields: named, unnamed, zero-width") @(t : T?) {
+        // the last member's `;` missing before the `}`: clang warns and takes the member
+        t |> equal(unit("struct S \{ int a \}; struct T \{ int a; __extension__ int b, c \} t;"),
+                   "(decl 0 [(record struct S 1 [(member_decl 0 [(spec int)] [(member (d_name a) -)])])] []) (decl 0 [(record struct T 1 [(member_decl 0 [(spec int)] [(member (d_name a) -)]) (member_decl 1 [(spec int)] [(member (d_name b) -) (member (d_name c) -)])])] [(init_decl (d_name t) - -)])")
         t |> equal(unit("struct B \{ unsigned a : 3, : 0; int : 2; signed b : 1; \};"),
                    "(decl 0 [(record struct B 1 [(member_decl 0 [(spec unsigned)] [(member (d_name a) (int 3)) (member - (int 0))]) (member_decl 0 [(spec int)] [(member - (int 2))]) (member_decl 0 [(spec signed)] [(member (d_name b) (int 1))])])] [])")
     }
@@ -100,9 +103,10 @@ def test_enums(t : T?) {
         t |> equal(unit("enum __attribute__((packed)) E \{ A __attribute__((deprecated)) = 1, B \} __attribute__((aligned(4)));"),
                    "(decl 0 [(enum E 1 [(enumerator A (int 1) [(attribute __attribute__((deprecated)))]) (enumerator B -)] [(attribute __attribute__((packed))) (attribute __attribute__((aligned(4))))])] [])")
     }
-    t |> run("an enumerator shadows a typedef name after its own value: `enum \{ T = sizeof(T) \}` reads the type, the next use the constant") @(t : T?) {
-        t |> equal(unit("enum \{ T = sizeof(T), U = T \}; int x = T;"),
-                   "(decl 0 [(enum - 1 [(enumerator T (sizeof_type (type_name [(typedef_name T)] -))) (enumerator U (ident T))])] []) (decl 0 [(spec int)] [(init_decl (d_name x) (ident T) -)])")
+    t |> run("an enumerator shadows a typedef name after its own value: `enum \{ T = sizeof(T) \}` in a block reads the type, the next use the constant; in the typedef's own scope it is clang's redefinition") @(t : T?) {
+        t |> equal(unit("void f(void) \{ enum \{ T = sizeof(T), U = T \}; int x = T; \}"),
+                   "(func_def 0 [(spec void)] (init_decl (d_function 0 (d_name f) [(param [(spec void)] -)]) - -) [] (compound [(decl 0 [(enum - 1 [(enumerator T (sizeof_type (type_name [(typedef_name T)] -))) (enumerator U (ident T))])] []) (decl 0 [(spec int)] [(init_decl (d_name x) (ident T) -)])]))")
+        t |> equal(unit("enum \{ T = sizeof(T), U = T \}; int x = T;"), "error: t.c:1:8: redefinition of 'T'")
     }
 }
 
@@ -129,8 +133,9 @@ def test_scopes(t : T?) {
         t |> equal(next_decl(p), "(decl 0 [(typedef_name T)] [(init_decl (d_name t) - -)])")
     }
     t |> run("an enumerator of a member's enum binds in the scope around the record") @(t : T?) {
-        t |> equal(unit("struct S \{ enum \{ T \} e; \} s; int x = T;"),
-                   "(decl 0 [(record struct S 1 [(member_decl 0 [(enum - 1 [(enumerator T -)])] [(member (d_name e) -)])])] [(init_decl (d_name s) - -)]) (decl 0 [(spec int)] [(init_decl (d_name x) (ident T) -)])")
+        t |> equal(unit("struct S \{ enum \{ U \} e; \} s; int x = U;"),
+                   "(decl 0 [(record struct S 1 [(member_decl 0 [(enum - 1 [(enumerator U -)])] [(member (d_name e) -)])])] [(init_decl (d_name s) - -)]) (decl 0 [(spec int)] [(init_decl (d_name x) (ident U) -)])")
+        t |> equal(unit("struct S \{ enum \{ T \} e; \} s; int x = T;"), "error: t.c:1:19: redefinition of 'T'")
     }
     t |> run("a tag defined in a parameter list; an enumerator declared there ends with the prototype") @(t : T?) {
         t |> equal(unit("void f(struct S \{ int a; \} x);"),
@@ -143,29 +148,43 @@ def test_scopes(t : T?) {
 [test(description = "a malformed record or enum ends with a located error at each position: the tag, a member's specifiers, declarator, width and end, the body's end, an enumerator, its value and the list")]
 def test_malformed_records(t : T?) {
     let cases = fixed_array(
-        ("struct;", "t.c:1:7: expected a tag name or '\{' after 'struct', got ';'"),
+        ("struct;", "t.c:1:1: declaration of anonymous struct must be a definition"),
+        ("union *p;", "t.c:1:1: declaration of anonymous union must be a definition"),
+        ("struct 1 x;", "t.c:1:1: declaration of anonymous struct must be a definition"),
+        ("void f(struct *p);", "t.c:1:8: declaration of anonymous struct must be a definition"),
+        ("struct", "t.c:1:1: declaration of anonymous struct must be a definition"),
+        ("enum *p;", "t.c:1:6: expected a tag name or '\{' after 'enum', got '*'"),
         ("enum = 1;", "t.c:1:6: expected a tag name or '\{' after 'enum', got '='"),
-        ("struct S \{ int a \};", "t.c:1:18: expected ';', got '\}'"),
-        ("struct S \{ int a;", "t.c:1:18: expected a member declaration, got end of input"),
+        ("struct S \{ int a;", "t.c:1:18: expected '\}'"),
         ("struct S \{ static int a; \};", "t.c:1:12: expected a member declaration, got 'static'"),
         ("struct S \{ x; \};", "t.c:1:12: expected a member declaration, got 'x'"),
-        ("struct S \{ int a : ; \};", "t.c:1:20: expected an expression, got ';'"),
+        ("struct S \{ int a : ; \};", "t.c:1:20: expected expression"),
         ("struct S \{ int a, ; \};", "t.c:1:19: expected a declarator, got ';'"),
-        ("struct S \{ int a __asm__(\"x\"); \};", "t.c:1:18: expected ';', got '__asm__'"),
+        ("struct S \{ int a __asm__(\"x\"); \};", "t.c:1:17: expected ';' at end of declaration list"),
         ("struct S __attribute__((packed)) \{ int a; \};", "t.c:1:34: expected a declarator, got '\{'"),
         ("enum E \{ \};", "t.c:1:10: expected an enumerator, got '\}'"),
-        ("enum E \{ A B \};", "t.c:1:12: expected '\}', got 'B'"),
-        ("enum E \{ A = \};", "t.c:1:14: expected an expression, got '\}'"),
+        ("enum E \{ A B \};", "t.c:1:11: missing ',' between enumerators"),
+        ("enum E \{ A = \};", "t.c:1:14: expected expression"),
         ("enum E \{ 1 \};", "t.c:1:10: expected an enumerator, got '1'"),
         ("enum E \{ A,, \};", "t.c:1:12: expected an enumerator, got ','"),
-        ("enum E \{ A", "t.c:1:11: expected '\}', got end of input"))
+        ("enum E \{ A", "t.c:1:11: expected '= constant-expression' or end of enumerator definition"))
     for (c in cases) {
         t |> equal(unit(c._0), "error: {c._1}", c._0)
     }
-    t |> equal(unit("struct S \{ const; \};"), "error: t.c:1:12: a specifier list with no type specifier is not parsed")
-    t |> equal(unit("struct S \{ int (*fp)(a); \};"), "error: t.c:1:22: an identifier list outside a function definition is not parsed")
-    t |> equal(unit("struct S \{ __attribute__((packed)) x; \};"), "error: t.c:1:12: a specifier list with no type specifier is not parsed")
-    t |> equal(unit("struct S \{ __attribute__((unused)) const; \};"), "error: t.c:1:12: a specifier list with no type specifier is not parsed")
+    t |> success(!starts_with(unit("struct S \{ const; \};"), "error"), unit("struct S \{ const; \};"))
+    t |> equal(unit("struct S \{ int (*fp)(a); \};"), "error: t.c:1:22: a parameter list without types is only allowed in a function definition")
+    t |> equal(unit("struct S \{ __attribute__((packed)) x; \};"), "error: t.c:1:36: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+    t |> success(!starts_with(unit("struct S \{ __attribute__((unused)) const; \};"), "error"), unit("struct S \{ __attribute__((unused)) const; \};"))
+    // clang 22.1.8: a member list with no type specifier reads as a declaration's - unknown type name, implicit int
+    t |> equal(unit("struct S \{ const m; \};"), "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+    t |> equal(unit("struct S \{ const x ++; \};"), "error: t.c:1:18: unknown type name 'x'")
+    t |> equal(unit("struct S \{ const x : 3; \};"), "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+    t |> equal(unit("struct S \{ const *p; \};"), "error: t.c:1:19: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+    t |> equal(unit("struct S \{ const x y; \};"), "error: t.c:1:18: unknown type name 'x'")
+    t |> equal(unit("struct S \{ const (x); \};"), "error: t.c:1:19: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+    t |> equal(unit("struct S \{ const x[2] ++; \};"), "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+    t |> success(!starts_with(unit("struct S \{ const; int a; \};"), "error"), unit("struct S \{ const; int a; \};"))
+
 }
 
 [test(description = "function definitions: a prototype's, with specifiers, attributes after the declarator and `__extension__`, one returning a function pointer; the body a compound statement")]
@@ -208,39 +227,70 @@ def test_body_scope(t : T?) {
                "(func_def 0 [(spec int)] (init_decl (d_function 0 (d_name g) [(param [(enum - 1 [(enumerator T (int 1))])] (d_name x)) (param [(spec int)] (d_name y))]) - -) [] (compound [(return (binary + (sizeof_expr (paren (ident T))) (ident y)))])) (decl 0 [(typedef_name T)] [(init_decl (d_name later) - -)])")
     t |> equal(unit("void f(int T) \{\} void g(int x) \{ sizeof(T); \}"),
                "(func_def 0 [(spec void)] (init_decl (d_function 0 (d_name f) [(param [(spec int)] (d_name T))]) - -) [] (compound [])) (func_def 0 [(spec void)] (init_decl (d_function 0 (d_name g) [(param [(spec int)] (d_name x))]) - -) [] (compound [(expr_stmt (sizeof_type (type_name [(typedef_name T)] -)))]))")
-    t |> equal(unit("int T(void) \{ return 0; \} int y = T;"),
-               "(func_def 0 [(spec int)] (init_decl (d_function 0 (d_name T) [(param [(spec void)] -)]) - -) [] (compound [(return (int 0))])) (decl 0 [(spec int)] [(init_decl (d_name y) (ident T) -)])")
+    t |> equal(unit("int T(void) \{ return 0; \} int y = T;"), "error: t.c:1:5: redefinition of 'T' as different kind of symbol")
+}
+
+[test(description = "a parameter named twice in one prototype scope, named as an earlier parameter's enumerator, or named twice in an identifier list is clang's redefinition error at the second name; a parameter with no type specifier reports the missing type first")]
+def test_parameter_redefinition(t : T?) {
+    let cases = fixed_array(
+        ("void f(int a, int a);", "t.c:1:19: redefinition of parameter 'a'"),
+        ("void f(enum \{ A \} x, int A);", "t.c:1:26: redefinition of parameter 'A'"),
+        ("void f(enum \{ A \} A);", "t.c:1:19: redefinition of parameter 'A'"),
+        ("void f(int (*p)(int a, int a __attribute__((unused))));", "t.c:1:28: redefinition of parameter 'a'"),
+        ("void f(int a, int a) \{\}", "t.c:1:19: redefinition of parameter 'a'"),
+        ("void f(enum \{ A \} x, const A);", "t.c:1:28: {IMPLICIT_INT}"),
+        ("int f(a, b, a) int a, b; \{ return a; \}", "t.c:1:13: redefinition of parameter 'a'"),
+        ("int f(a, a);", "t.c:1:10: redefinition of parameter 'a'"),
+        ("void f(int a, int a @);", "t.c:1:19: redefinition of parameter 'a'"),
+        ("void f(int a, int (a) @);", "t.c:1:20: redefinition of parameter 'a'"),
+        ("void f(int a, const a @);", "t.c:1:21: unknown type name 'a'"),
+        ("void f(int a, const a[2] @);", "t.c:1:21: {IMPLICIT_INT}"),
+        ("void f(int a, const *a @);", "t.c:1:22: {IMPLICIT_INT}"))
+    for (c in cases) {
+        t |> equal(unit(c._0), "error: {c._1}", c._0)
+    }
+    t |> equal(unit("void f(int a); void g(int a, int (*h)(int a));"),
+               "(decl 0 [(spec void)] [(init_decl (d_function 0 (d_name f) [(param [(spec int)] (d_name a))]) - -)]) (decl 0 [(spec void)] [(init_decl (d_function 0 (d_name g) [(param [(spec int)] (d_name a)) (param [(spec int)] (d_function 0 (d_paren (d_pointer (d_name h) []) []) [(param [(spec int)] (d_name a))]))]) - -)])")
 }
 
 [test(description = "a malformed definition ends with a located error: a declarator a body cannot follow, an unbalanced body, and every rule of an old-style declaration list")]
 def test_malformed_definitions(t : T?) {
     let cases = fixed_array(
-        ("int f(void) __asm__(\"g\") \{\}", "t.c:1:26: expected ';', got '\{'"),
-        ("typedef int F(void) \{\}", "t.c:1:21: expected ';', got '\{'"),
-        ("int a, f(void) \{\}", "t.c:1:16: expected ';', got '\{'"),
-        ("int (*fp)(void) \{\}", "t.c:1:17: expected ';', got '\{'"),
-        ("int f(void) int x; \{\}", "t.c:1:13: expected ';', got 'int'"),
-        ("int f(void) \{ \{ return 0; \}", "t.c:1:28: expected '\}', got end of input"),
-        ("int f(a) int a = 1; \{\}", "t.c:1:16: expected ';', got '='"),
+        ("int f(void) __asm__(\"g\") \{\}", "t.c:1:25: expected ';' after top level declarator"),
+        ("typedef int F(void) \{\}", "t.c:1:1: function definition declared 'typedef'"),
+        ("int a, f(void) \{\}", "t.c:1:15: expected ';' after top level declarator"),
+        ("int (*fp)(void) \{\}", "t.c:1:16: expected ';' after top level declarator"),
+        ("int f(void) int x; \{\}", "t.c:1:12: expected ';' after top level declarator"),
+        ("int f(void) \{ \{ return 0; \}", "t.c:1:28: expected '\}'"),
+        ("int f(a) int a = 1; \{\}", "t.c:1:15: expected ';' at end of declaration"),
         ("int f(a) static int a; \{\}", "t.c:1:10: expected 'register' as a parameter's storage class, got 'static'"),
+        ("int f3(a) register a; \{ return a; \}", "t.c:1:20: {IMPLICIT_INT}"),
+        ("int f(a) const *a; \{ return 0; \}", "t.c:1:17: {IMPLICIT_INT}"),
         ("int f(a) typedef int a; \{\}", "t.c:1:10: expected 'register' as a parameter's storage class, got 'typedef'"),
-        ("int f(a, b) int a; \{\}", "t.c:1:20: expected a declaration of parameter 'b', got '\{'"),
-        ("int f(a) \{\}", "t.c:1:10: expected a declaration of parameter 'a', got '\{'"),
+        ("int f(a, b) int a; \{\}", "t.c:1:10: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int"),
+        ("int f(a) \{\}", "t.c:1:7: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int"),
         ("int f(a) int c; \{\}", "t.c:1:14: expected a name of the identifier list, got 'c'"),
         ("int f(a) int a, a; \{\}", "t.c:1:17: expected a parameter declared once, got 'a'"),
+        ("int f(a, b) enum \{ a \} b; int a; \{ return 0; \}", "t.c:1:31: expected a parameter declared once, got 'a'"),
+        ("int f(a, b) enum \{ b \} a; int b; \{ return 0; \}", "t.c:1:31: expected a parameter declared once, got 'b'"),
+        ("int f(a, b) enum E \{ a \} b; double a; \{ return 0; \}", "t.c:1:36: expected a parameter declared once, got 'a'"),
+        ("int f(a, b) struct S \{ enum \{ a \} m; \} b; int a; \{ return 0; \}", "t.c:1:47: expected a parameter declared once, got 'a'"),
+        ("int f(a, b) enum \{ a \} b, a; \{ return 0; \}", "t.c:1:27: expected a parameter declared once, got 'a'"),
+        ("int f(a) enum \{ b \} a; int b; \{ return 0; \}", "t.c:1:28: expected a parameter declared once, got 'b'"),
+        ("int f(a, b) enum \{ a \} b; int a[2]; \{ return 0; \}", "t.c:1:31: expected a parameter declared once, got 'a'"),
         ("int f(a) _Static_assert(1, \"\"); int a; \{\}", "t.c:1:10: expected a declaration, got '_Static_assert'"),
         ("int f(a) int a;", "t.c:1:16: expected a declaration, got end of input"),
         ("int f(a) x; \{\}", "t.c:1:10: expected a declaration, got 'x'"),
-        ("int f(a) int a __asm__(\"x\"); \{\}", "t.c:1:16: expected ';', got '__asm__'"),
-        ("int f(a) int; int a; \{\}", "t.c:1:10: expected a declaration of a parameter, got 'int'"),
-        ("int f(a) struct S \{ int z; \}; int a; \{\}", "t.c:1:10: expected a declaration of a parameter, got 'struct'"),
-        ("int f(a) enum \{ Q \}; int a; \{\}", "t.c:1:10: expected a declaration of a parameter, got 'enum'"))
+        ("int f(a) int a __asm__(\"x\"); \{\}", "t.c:1:15: expected ';' at end of declaration"),
+        ("int f(a) int; int a; \{\}", "t.c:1:10: declaration does not declare a parameter"),
+        ("int f(a) struct S \{ int z; \}; int a; \{\}", "t.c:1:10: declaration does not declare a parameter"),
+        ("int f(a) enum \{ Q \}; int a; \{\}", "t.c:1:10: declaration does not declare a parameter"))
     for (c in cases) {
         t |> equal(unit(c._0), "error: {c._1}", c._0)
     }
-    t |> equal(unit("int f(a) int a; __attribute__((x)) \{\}"), "error: t.c:1:17: a specifier list with no type specifier is not parsed")
-    t |> equal(unit("int (*f(int a))(b) \{\}"), "error: t.c:1:17: an identifier list outside a function definition is not parsed")
-    t |> equal(unit("int f(a) int g(b); \{\}"), "error: t.c:1:16: an identifier list outside a function definition is not parsed")
+    t |> equal(unit("int f(a) int a; __attribute__((x)) \{\}"), "error: t.c:1:36: expected a declarator, got '\{'")
+    t |> equal(unit("int (*f(int a))(b) \{\}"), "error: t.c:1:17: a parameter list without types is only allowed in a function definition")
+    t |> equal(unit("int f(a) int g(b); \{\}"), "error: t.c:1:16: a parameter list without types is only allowed in a function definition")
 }
 
 [test(description = "file-scope forms: `;` alone, `__extension__` before a declaration and alone, `_Static_assert`, a declaration of attributes alone, an empty unit; a file-scope asm is refused after its string literal is read, a wide or Unicode one clang's error, a concatenation of two prefixes clang's error; a declaration with no type specifier still is (clang 22 -fsyntax-only)")]
@@ -263,17 +313,20 @@ def test_file_scope(t : T?) {
     t |> equal(unit("const void *e = u\"a\" u8\"b\";"), "error: t.c:1:22: unsupported non-standard concatenation of string literals")
     t |> success(!starts_with(unit("const void *c = L\"a\" \"b\" L\"c\";"), "error"), unit("const void *c = L\"a\" \"b\" L\"c\";"))
     t |> success(!starts_with(unit("const void *d = u8\"a\" \"b\" u8\"c\";"), "error"), unit("const void *d = u8\"a\" \"b\" u8\"c\";"))
-    t |> equal(unit("const;"), "error: t.c:1:1: a specifier list with no type specifier is not parsed")
-    t |> equal(unit("__attribute__((x)) x;"), "error: t.c:1:1: a specifier list with no type specifier is not parsed")
-    t |> equal(unit("__attribute__((unused)) const;"), "error: t.c:1:1: a specifier list with no type specifier is not parsed")
+    t |> equal(unit("const;"), "(decl 0 [(spec const)] [])")
+    // clang 22.1.8: a file-scope function declarator with no type specifier keeps a typed one's order - a token no
+    // declaration specifier starts after it wants the function's body
+    t |> equal(unit("static x(void) ++;"), "error: t.c:1:16: expected function body after function declarator")
+    t |> equal(unit("__attribute__((x)) x;"), "error: t.c:1:20: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int")
+    t |> equal(unit("__attribute__((unused)) const;"), "(decl 0 [(attribute __attribute__((unused))) (spec const)] [])")
     for (text in fixed_array("int f(a);", "int f(a), g;", "int f(a) = 0;")) {
-        t |> equal(unit(text), "error: t.c:1:7: an identifier list outside a function definition is not parsed", text)
+        t |> equal(unit(text), "error: t.c:1:7: a parameter list without types is only allowed in a function definition", text)
     }
     t |> equal(unit("int x; \}"), "error: t.c:1:8: expected a declaration, got '\}'")
     var p : CParser
     opened(p, "__attribute__((unused));")
     c_scope_open(p)
-    t |> equal(next_decl(p), "error: t.c:1:1: a specifier list with no type specifier is not parsed")
+    t |> equal(next_decl(p), "(decl 0 [(attribute __attribute__((unused)))] [])")
 }
 
 [test(description = "record nesting is bounded: 256 nested bodies parse in the test's 256 KiB stack and the 257th is refused at its brace; a body in a member function's parameter list holds two levels a cycle; long chains end in the refusal")]
@@ -721,7 +774,16 @@ def test_bad_byte_by_site(t : T?) {
         ("void f(void) \{ for (int i = 0, j @; ;) ; \}\n", "main.c:1:34: expected ';' in 'for' statement specifier"),
         ("enum E \{ A, B @ \};\n", "main.c:1:15: expected '= constant-expression' or end of enumerator definition"),
         ("#define X 1\nvoid f(int x) \{ switch (x) \{ case X @: ; \} \}\n", "main.c:2:36: expected ':' after 'case'"),
-        ("struct S \{ int @; \};\n", "main.c:1:16: expected member name or ';' after declaration specifiers"))
+        ("struct S \{ int @; \};\n", "main.c:1:16: expected member name or ';' after declaration specifiers"),
+        ("struct S \{ int *@; \} s;\n", "main.c:1:17: expected member name or ';' after declaration specifiers"),
+        ("struct S \{ int (@); \} s;\n", "main.c:1:17: expected member name or ';' after declaration specifiers"),
+        ("struct S \{ int (*@)(void); \} s;\n", "main.c:1:18: expected member name or ';' after declaration specifiers"),
+        ("void f(void) \{ struct S \{ int *@; \} s; \}\n", "main.c:1:32: expected member name or ';' after declaration specifiers"),
+        ("struct S \{ int a : @; \} s;\n", "main.c:1:20: expected expression"),
+        ("int *@;\n", "main.c:1:6: expected identifier or '('"),
+        ("void g(void) \{ struct S \{ int a : sizeof((\{ int *@; 1; \})); \} s; \}\n", "main.c:1:50: expected identifier or '('"),
+        ("struct S \{ void (*f)(int *@); \} s;\n", "main.c:1:27: expected ')'"),
+        ("struct S \{ void (*f)(int (@)); \} s;\n", "main.c:1:27: expected ')'"))
     for (c in cases) {
         t |> equal(source_error(c._0), c._1, c._0)
     }
@@ -883,8 +945,12 @@ def test_bad_byte_site_texts(t : T?) {
         ("union @ \{ int a; \} u;\n", "main.c:1:1: declaration of anonymous union must be a definition"),
         ("enum @ \{ A \} e;\n", "main.c:1:6: expected identifier or '\{'"),
         ("void f(int (@));\n", "main.c:1:13: expected ')'"),
+        ("void f(int (__attribute__((unused)) @));\n", "main.c:1:37: expected ')'"),
+        ("int n = sizeof(int (__attribute__((unused)) @));\n", "main.c:1:45: expected ')'"),
         ("int a = sizeof(int (@));\n", "main.c:1:21: expected ')'"),
-        ("void f(int (*)(@));\n", "main.c:1:16: expected parameter declarator"))
+        ("void f(int (*)(@));\n", "main.c:1:16: expected parameter declarator"),
+        ("void f(int x, __attribute__((unused)) @);\n", "main.c:1:15: expected parameter declarator"),
+        ("void f(__attribute__((unused)) @);\n", "main.c:1:8: expected parameter declarator"))
     for (c in cases) {
         t |> equal(source_error(c._0), c._1, c._0)
     }
