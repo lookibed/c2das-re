@@ -2181,7 +2181,7 @@ def c_postfix_after_type_operand(unit : CUnit; t : int) : string {
 def private size_or_align(var p : CParser; at, k : int) : int {
     let is_size = k == int(CTok.SIZEOF)
     let op = is_size ? 0 : k
-    if (kind(p) == int(CTok.LPAREN) && paren_type_at(p, p.pos + 1)) {
+    if (kind(p) == int(CTok.LPAREN) && p.unit.toks[min(p.pos + 1, p.last)].kind != int(CTok.ALIGNAS) && type_starts_at(p, p.pos + 1)) {
         let lp = p.pos
         p.pos++
         let t = c_type_name(p, true)
