@@ -51,7 +51,7 @@ static int wr_redecl(void) __attribute__((weakref("wr_fn_missing")));
 static int wr_redecl(void);
 static int wr_shadow __attribute__((weakref("wr_missing")));
 int g_hooked __attribute__((section("hk"))) = 20;
-long g_page __attribute__((aligned(4096))) = 21;
+static long g_page __attribute__((aligned(4096))) = 21;
 static int fall(int r) {
     switch (r) {
     case 0: r = 1; __attribute__((fallthrough));

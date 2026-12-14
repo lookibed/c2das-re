@@ -57,7 +57,8 @@ and found nothing at, once each, by full path: a query's absent target, and each
 candidate of a file the search found (the includer's folder for a `"..."` name, the include
 folders before the one that holds it); clang's `-M` lists none of them, and none is in `files`.
 A consumer that keeps a unit's output depends on both: a file of `files` changed or gone, or a
-file created at a path of `absent`, changes what the unit reads. A failed run gives what was
+file created at a path of `absent`, changes what the unit reads; `c_import` is such a consumer
+(`c_import/ARCHITECTURE.md` section 2). A failed run gives what was
 touched up to the failure; a run refused before the preprocessor opens the main file gives
 none. `dumper_c_tu` is the same run without the lists.
 

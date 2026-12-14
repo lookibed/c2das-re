@@ -202,10 +202,10 @@ clang warns and attaches nothing: dropped, as Dumper A drops it.
 
 `packed`, `aligned`, `ms_struct`, `mode`, `vector_size` and `ext_vector_type` are read by the layout
 readers (`ARCHITECTURE_RECORDS.md` section 64) and the type refusal (section 25). The C-IR holds no
-object's alignment: an object an `aligned` (its own largest, or its typedef's) places past its
-type's is refused once a reference takes its address (`raised_alignment`, `first_reference`) - under
-`&`, as the base of a member or element whose address is taken, an array's decay - at its name, a
-parameter's (old-style too) at the attribute. A `section` the target's C runtime calls at startup or
+object's alignment: an object its `aligned` (its own largest, or its typedef's) places past what das
+places it at (`object_alignment_refusal`, `converter/ARCHITECTURE_OBJECT_ALIGNMENT.md`) is refused
+when it has external linkage or a reference takes its address (`raised_alignment`, `first_reference`) - under `&`,
+as the base of a member or element whose address is taken, an array's decay - at its name, a parameter's at its own attribute. A `section` the target's C runtime calls at startup or
 exit (`c_startup_section_name`: `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`,
 `.init`, `.fini`, alone or `.`-suffixed, on linux; `.CRT$X` ones on msvc) on a function or a
 static-storage variable is refused at its name; Dumper A drops it. A `#pragma clang section` places
