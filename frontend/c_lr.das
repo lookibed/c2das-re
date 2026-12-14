@@ -1292,7 +1292,7 @@ def private attributed_name(lx : CLrLexer; last, t : int) : bool {
     let b = lx.nest[last]
     let sym = lx.cp.unit.toks[t].sym
     return (b.kind == CLrNest.DECL && !b.file && !b.member && !b.old_style && !b.for_init && kind_at(lx, b.at) == int(CTok.ATTRIBUTE)
-        && sym >= 0 && sym < length(lx.cp.scopes.binding) && lx.cp.scopes.binding[sym] == CBinding.ORDINARY)
+        && c_binding(lx.cp, sym) == CBinding.ORDINARY)
 }
 
 //! the specifiers of the top bracket ended at token `t` of kind `k`: -3 with its declarator part begun, or -1
