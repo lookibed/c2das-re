@@ -790,7 +790,7 @@ def private closing(var p : CParser; k : CTok; n : int) : int {
 }
 
 def private accept(var p : CParser; k : CTok) : bool {
-    return false if (kind(p) != int(k))
+    return false if (p.unit.toks[p.pos].kind != int(k))
     p.pos++
     return true
 }
