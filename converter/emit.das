@@ -420,6 +420,22 @@ let EMITTED_NAMES <- [VOLATILE_LOAD, VOLATILE_STORE, VA_BEGIN, VA_INT, VA_DOUBLE
 //! `converter/tests/test_link.das` fails when a definition there is missing from it.
 let C_RUNTIME_EXPORTS <- ["BitAccess", "BitStore", "CBitfieldsAnnotation", "CCompare", "CDoWhileMacro", "CFormatDirective", "CFunctionAnnotation", "CJmpBuf", "CMacroAnnotation", "CSignalHandler", "CStorage", "CSwitchMacro", "CUnionAnnotation", "CVaCursor", "CVaList", "CVaRecord", "CVal", "CVolatileLoadMacro", "C_EINVAL", "C_EOF", "C_SIGNAL_LIMIT", "C_SIG_ERR_BITS", "C_SIG_IGN_BITS", "C_STORAGES", "CstrArrayMacro", "CstrMacro", "EnumFromIntMacro", "IntOfMacro", "VaNone", "VariadicAnnotation", "VariadicCallMacro", "add_bit_pair", "bit_getter", "bit_setter", "c_abort", "c_add_overflow", "c_argc", "c_argv", "c_assert_fail", "c_atexit", "c_bsearch", "c_bswap16", "c_bswap32", "c_bswap64", "c_clrsb", "c_clz", "c_ctz", "c_dialect_spec", "c_do_while", "c_exit", "c_ffs", "c_is_float_conversion", "c_is_int_conversion", "c_is_wide_length", "c_jmp_rethrow", "c_jmp_target", "c_long_bits", "c_longjmp", "c_mul_overflow", "c_parity", "c_parse_directive", "c_popcount", "c_prefetch", "c_qsort", "c_run_atexit", "c_runtime_init", "c_signal", "c_signal_msvc", "c_signbit", "c_sub_overflow", "c_switch", "c_unit_bytes", "c_unreachable", "c_vformat", "c_vfprintf", "c_vfscanf", "c_volatile_load", "c_volatile_load_jit", "c_volatile_read", "c_volatile_store", "c_vprintf", "c_vscanf", "c_vsnprintf", "c_vsprintf", "c_vsscanf", "cstr", "cstr_array", "end_index", "enum_from_int", "field_index", "fprintf", "fscanf", "int_of", "printf", "register_llvm_code_generators", "scanf", "snprintf", "sprintf", "sscanf", "storage_of", "storage_of_bytes", "to_cvalist", "va_args", "va_begin", "va_d", "va_i", "va_p", "va_r", "va_rest"]
 
+//! The names no identifier of the program keeps: each the emitter spells bare (`EMITTED_NAMES`;
+//! C `main` is the wrapper's `c_main`) and each public name of the c_runtime modules
+//! (`C_RUNTIME_EXPORTS`), which a converted module requires (`rename_emitted_names`).
+def emitted_names : table<string> {
+    var names : table<string>
+    for (name in EMITTED_NAMES) {
+        if (name != "main") {
+            names |> insert(name)
+        }
+    }
+    for (name in C_RUNTIME_EXPORTS) {
+        names |> insert(name)
+    }
+    return <- names
+}
+
 let PREC_PRIMARY = 14
 let PREC_UNARY = 13
 let PREC_MUL = 12
@@ -8894,6 +8910,8 @@ struct ScopeWalk {
     decl_count : table<string; int>
     // the references named like a libc object (`stderr`) that a parameter or local binds
     bound_objects : table<uint64>
+    // the names a parameter or local takes a free name from (`emitted_names`)
+    emitted : table<string>
 }
 
 def private scoped_name(w : ScopeWalk; name : string) : string {
@@ -8933,7 +8951,7 @@ def private unshadow_stmt(var w : ScopeWalk; var st : CirStmt?) {
         // C's scope of a local starts at its declarator, so its own initializer sees it; a local
         // the lowering moves out of its block also hides a global and another local of its name
         let moved = key_exists(w.moved, intptr(st)) && (key_exists(w.globals, st.name) || (w.decl_count?[st.name] ?? 0) > 1)
-        let hides = moved || !empty(scoped_name(w, st.name))
+        let hides = moved || !empty(scoped_name(w, st.name)) || key_exists(w.emitted, st.name)
         let name = hides ? free_name(w.taken, st.name) : st.name
         w.scopes[length(w.scopes) - 1][st.name] = name
         st.name = name
@@ -8960,7 +8978,77 @@ def private unshadow_stmt(var w : ScopeWalk; var st : CirStmt?) {
     }
 }
 
-// every function body of the unit with its hiding locals renamed, before anything reads a name;
+// a record or enum of the program, or a function or object it defines, named like an emitted name
+// (`emitted_names`) takes the first numbered name no identifier of the program spells
+// (`c2das_empty1`), and so does every declaration and reference of that name, a parameter's and a
+// local's included, so C's scopes stay as they were; a static keeps its name, since its unit's
+// stem prefixes it, a typedef keeps its name (das reads it beside the module's type of that name),
+// and a parameter or local alone of such a name takes a free name of its function
+// (`unshadow_locals`)
+def private is_tagged(t : CirType) : bool => t.k == "struct" || t.k == "union" || t.k == "enum"
+
+[arch(at="ARCHITECTURE_EMITTER_TEXT.md#emitted-names")]
+def private rename_emitted_names(var tu : CirTu) {
+    let emitted <- emitted_names()
+    var taken, clashing : table<string>
+    for (d in tu.decls) {
+        taken |> insert(d.name)
+        for (p in d.params) {
+            taken |> insert(p.name)
+        }
+        collect_spelled_names(d.body, taken)
+        let defined = (d.k == "func" && d.body != null) || (d.k == "global" && !d.is_extern)
+        if (defined && !d.is_static && key_exists(emitted, d.name)) {
+            clashing |> insert(d.name)
+        }
+    }
+    for (t in tu.types) {
+        taken |> insert(t.name)
+        if (is_tagged(t) && key_exists(emitted, t.name)) {
+            clashing |> insert(t.name)
+        }
+    }
+    if (empty(clashing)) {
+        return
+    }
+    for (name in keys(emitted)) {
+        taken |> insert(name)
+    }
+    var names <- [for (name in keys(clashing)); name]
+    sort(names)
+    let renames <- {for (name in names); name => free_name(taken, name)}
+    for (t in tu.types) {
+        if (is_tagged(t)) {
+            t.name = renames?[t.name] ?? t.name
+        }
+    }
+    for (d in tu.decls) {
+        if (!d.is_static) {
+            d.name = renames?[d.name] ?? d.name
+        }
+        for (p in d.params) {
+            p.name = renames?[p.name] ?? p.name
+        }
+        walk_subexprs(d.init) $(var x : CirExpr?) {
+            if (x.e == "ref") {
+                x.name = renames?[x.name] ?? x.name
+            }
+        }
+        walk_stmts(d.body) $(var s : CirStmt?) {
+            if (s.s == "decl") {
+                s.name = renames?[s.name] ?? s.name
+            }
+        }
+        each_expr_mut(d.body) $(var x : CirExpr?) {
+            if (x.e == "ref") {
+                x.name = renames?[x.name] ?? x.name
+            }
+        }
+    }
+}
+
+// every function body of the unit with its hiding locals, and its parameters and locals named like an
+// emitted name (`emitted_names`), renamed, before anything reads a name;
 // `carried` gets the declarations a lowered switch declares before itself, `bound_objects` the
 // references named like a libc object that a parameter or local binds
 def private unshadow_locals(var tu : CirTu; var carried : table<uint64>; var bound_objects : table<uint64>; switch_dispatch : string) {
@@ -8970,11 +9058,13 @@ def private unshadow_locals(var tu : CirTu; var carried : table<uint64>; var bou
             globals |> insert(d.name)
         }
     }
+    let emitted <- emitted_names()
     for (d in tu.decls) {
         continue if (d.k != "func" || d.body == null)
         var inscope w : ScopeWalk
         collect_spelled_names(d.body, w.taken)
         w.globals := globals
+        w.emitted := emitted
         count_decls(d.body, w.decl_count)
         // the blocks a goto enters lose their braces, which `plan_labels` decides at emission; the
         // planning emitter lives on the heap, as the module's own does (`emit_unit`), so that neither
@@ -8991,8 +9081,12 @@ def private unshadow_locals(var tu : CirTu; var carried : table<uint64>; var bou
         }
         w.scopes |> resize(1)
         for (p in d.params) {
-            w.scopes[0][p.name] = p.name
             w.taken |> insert(p.name)
+        }
+        for (p in d.params) {
+            let name = key_exists(w.emitted, p.name) ? free_name(w.taken, p.name) : p.name
+            w.scopes[0][p.name] = name
+            p.name = name
         }
         unshadow_stmt(w, d.body)
         for (x in keys(w.bound_objects)) {
@@ -11041,6 +11135,7 @@ def private take_hosted_needs(var em : Emitter; tu : CirTu; use : CirMacroUse; x
 // is renamed in `tu` itself first (`unshadow_locals`)
 def private prepare_program(var em : Emitter; var tu : CirTu; side : Sidecar) {
     complete_extern_arrays(em, tu)
+    rename_emitted_names(tu)
     unshadow_locals(tu, em.prog.carried, em.prog.bound_objects, side.switch_dispatch)
     check_reserved_renames(em, tu)
     for (d in tu.decls) {

@@ -36,6 +36,25 @@ its header (lines holding a comment and no code), above the specifiers' own line
 between functions elsewhere, of globals, types and directives, and after a function's last
 statement, are not carried.
 
+### Emitted names {#emitted-names}
+
+A converted module shares its name space with the names the emitter spells bare (`EMITTED_NAMES`:
+the c_runtime helpers it calls, `c2das_empty`, `c2das_layout_check`, the `main` wrapper's calls)
+and with every public name of the c_runtime modules it requires (`C_RUNTIME_EXPORTS`); together
+they are `emitted_names`, C `main` aside (the wrapper's `c_main`). A function or object the
+program defines, or a record or enum, named like one takes the first numbered name no
+identifier of the program spells (`c2das_empty1`), and so does every declaration and reference
+of that name, a parameter's or local's of it included, so C's scopes stay as they were; a
+parameter or local alone of such a name takes the first numbered name its function leaves free.
+A static keeps its name: the unit's stem prefixes it (`a__c2das_empty`), and the link renames a
+static that meets a reserved name (`ARCHITECTURE_LINK.md#link`). The step (`rename_emitted_names`
+and `unshadow_locals`) runs on the program `prepare_program` reads, so one file and a linked
+program of several are renamed alike; a name that meets no emitted name keeps its spelling. A
+field, an enumerator and a label keep theirs: das spells them qualified or numbered; so does a
+typedef, which das reads beside a module's type of its name. The emitted
+names themselves are then free by construction; the temporaries (`_t<n>`, `_cl<n>`) and the kept
+floating constants take a name the function or module leaves free.
+
 ### Constant names {#constant-names}
 
 A node of a function body that carries a `macro` (`ARCHITECTURE_DUMPER.md`, "Macro names") and
