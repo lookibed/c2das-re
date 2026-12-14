@@ -159,22 +159,20 @@ def c_redefinition(var p : CParser; sym : int; binding : CBinding; enumerator : 
     return c_redefines_kind(p, sym, binding) ? c_kind_redefinition(c_symbol_text(p.unit, sym)) : ""
 }
 
-// symbol `sym` bound as `binding` - an enumerator's when `enumerator` - in the innermost scope, unless `check` and
-// `c_redefinition` refuses it there: its text returned and nothing bound. The check reads the entries the bind logs.
+// symbol `sym` bound as `binding` in the innermost scope, unless the scope binds it already as an enumerator or as
+// another kind: then true and nothing bound, so `c_redefinition` words the error from the unchanged table
 [arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
-def private declare_checked(var p : CParser; sym : int; binding : CBinding; enumerator, check : bool) : string {
-    return "" if (sym < 0)
+def private declare_checked(var p : CParser; sym : int; binding : CBinding) : bool {
+    return false if (sym < 0)
     if (sym >= length(p.scopes.word)) {
         scopes_grow(p, sym)
     }
     let was = p.scopes.word[sym]
-    let now = (length(p.scopes.marks) << C_SCOPE_LEVEL) | int(binding) | (enumerator ? C_SCOPE_ENUMERATOR : 0)
-    if (check && (was & C_SCOPE_KIND) != 0 && (was >> C_SCOPE_LEVEL) == (now >> C_SCOPE_LEVEL) && (enumerator || was != now)) {
-        return c_redefinition(p, sym, binding, enumerator)
-    }
+    let now = (length(p.scopes.marks) << C_SCOPE_LEVEL) | int(binding)
+    return true if ((was & C_SCOPE_KIND) != 0 && (was >> C_SCOPE_LEVEL) == (now >> C_SCOPE_LEVEL) && was != now)
     p.scopes.undo |> push((sym = sym, was = was))
     p.scopes.word[sym] = now
-    return ""
+    return false
 }
 
 // symbol `sym` bound as an enumerator in the innermost scope, unless `check` and the scope binds it already: then
@@ -2840,9 +2838,10 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
         p.pos = p.last
         return -1
     } else {
-        let clash = declare_checked(p, fname, CBinding.ORDINARY, false, true)
-        if (!empty(clash)) {
-            redefined(p, p.ast.nodes[id].a, clash)
+        let clash = declare_checked(p, fname, CBinding.ORDINARY)
+        if (clash) {
+            let refusal = c_redefinition(p, fname, CBinding.ORDINARY, false)
+            redefined(p, p.ast.nodes[id].a, refusal)
             return -1
         }
     }
@@ -2973,9 +2972,9 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {  // no
         if (identifier_list_refused(p, d) || p.failed) {
             break
         } elif (place != CPlace.OLD_STYLE) {
-            let clash = declare_checked(p, c_declarator_name(p.ast, d), binding, false, true)
-            if (!empty(clash)) {
-                redefined(p, d, clash)
+            let clash = declare_checked(p, c_declarator_name(p.ast, d), binding)
+            if (clash) {
+                redefined(p, d, c_redefinition(p, c_declarator_name(p.ast, d), binding, false))
                 break
             }
         } else {
