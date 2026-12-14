@@ -93,6 +93,22 @@ def type_align(tu : CirTu; t : int) : int {
     return k == "struct" || k == "union" ? tu.types[t].align : -1
 }
 
+//! The alignment every tier gives an object of static storage: a das module global's.
+let STATIC_OBJECT_ALIGN = 16
+
+//! The refusal both dumpers give object `name` of a type aligned `natural` that its `aligned`
+//! attributes, its own and its typedef's, place at `required`, an `automatic` one where it stands
+//! past `natural`, one of static storage past `STATIC_OBJECT_ALIGN`; "" where das places it so.
+[arch(at="ARCHITECTURE_OBJECT_ALIGNMENT.md#object-alignment")]
+def object_alignment_refusal(name : string; required, natural : int; automatic : bool) : string {
+    let guaranteed = automatic ? natural : max(natural, STATIC_OBJECT_ALIGN)
+    if (required <= guaranteed) {
+        return ""
+    }
+    let storage = automatic ? "an automatic object of its type" : "a static object"
+    return "`{name}`: an alignment of {required} past the {guaranteed} {storage} is placed at (fix queue row 295)"
+}
+
 //! The alignment das gives a value of type `t`: a record's is its das mirror's, which for a
 //! record holding bitfields can be below clang's (`docs/probe-findings.md` F5), so a record
 //! nested in another is placed by the alignment its mirror has; a union's is clang's, which

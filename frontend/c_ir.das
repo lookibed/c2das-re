@@ -13,6 +13,7 @@ require c_records public
 require c_inits public
 require c_consts public
 require c_grammar
+require ../converter/bit_units.das
 
 //! A unit's C-IR from the parser's tree as Dumper A writes it (`ARCHITECTURE_TYPES.md`,
 //! `ARCHITECTURE_EXPRS.md`): its declarations, the statements of its function bodies, their
@@ -189,7 +190,7 @@ def private parameter(var r : CIr; var p : CParser; param : int; var into : arra
     var aligned_at = -1
     if (defines) {
         let base = c_specifier_type(r, p, pn.a)
-        aligned_at = raised_alignment(r, p, pn.a, pn.c, pn.b, base, pt, name_tok(p, pn.b, pn.tok), true)
+        aligned_at = raised_alignment(r, p, pn.a, pn.c, pn.b, base, pt, name_tok(p, pn.b, pn.tok), true, true)
         return false if (aligned_at == -2)
     }
     c_ir_bind(r, psym, CId(t = pt, old_style = -1, name = local, automatic = true, aligned_at = aligned_at))
@@ -819,7 +820,7 @@ def private object_declaration(var r : CIr; var p : CParser; specs, id, base, t,
     let d = p.ast.nodes[id].a
     let local = !empty(fn)
     let automatic = local && !is_static && !is_extern
-    let aligned_at = (automatic || !after_definition) ? raised_alignment(r, p, specs, p.ast.nodes[id].d, d, base, t, name_tok(p, d, p.ast.nodes[id].tok), false) : -1
+    let aligned_at = (automatic || !after_definition) ? raised_alignment(r, p, specs, p.ast.nodes[id].d, d, base, t, name_tok(p, d, p.ast.nodes[id].tok), false, automatic) : -1
     return false if (aligned_at == -2)
     let ti = c_types_use(r, t)
     let global = empty(fn)
@@ -863,11 +864,11 @@ def private static_object_sections(var r : CIr; p : CParser; specs : int; name :
 
 // the token an object of pool type `t` is refused at once the unit takes its address, declared by
 // specifiers `specs` of pool type `base`, attribute list `after` and declarator `d` named at `name`,
-// when an alignment past its type's places it: its own largest `aligned` (at that attribute where
-// `at_attribute`, else at `name`) or an `aligned` typedef's (at `name`); -1 for none, -2 with the
-// error set
+// when the larger of its own largest `aligned` and an `aligned` typedef's places it past what das
+// places an `automatic` or static object at (`object_alignment_refusal`): at its own attribute
+// where that one does and `at_attribute`, else at `name`; -1 for none, -2 with the error set
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def private raised_alignment(var r : CIr; var p : CParser; specs, after, d, base, t, name : int; at_attribute : bool) : int {
+def private raised_alignment(var r : CIr; var p : CParser; specs, after, d, base, t, name : int; at_attribute, automatic : bool) : int {
     var own = 0
     var own_at = -1
     var failed = false
@@ -884,12 +885,12 @@ def private raised_alignment(var r : CIr; var p : CParser; specs, after, d, base
     }
     return -2 if (failed)
     let natural = c_type_align(r, t)
-    let at = own > natural && at_attribute ? own_at : name
-    let raised = own > natural || c_typedef_alignment(r, p, specs, base, t, 0).x > natural
-    if (raised) {
-        r.aligned_names[at] = c_spelling(p.unit, name)
-    }
-    return raised ? at : -1
+    let spelled = c_typedef_alignment(r, p, specs, base, t, 0).x
+    let what = object_alignment_refusal(c_spelling(p.unit, name), max(own, spelled), natural, automatic)
+    return -1 if (empty(what))
+    let at = !empty(object_alignment_refusal("", own, natural, automatic)) && at_attribute ? own_at : name
+    r.aligned_names[at] = what
+    return at
 }
 
 // the name of the first `fallthrough` among attributes `at`, -1 for none
@@ -1524,7 +1525,7 @@ def private old_style_type(var r : CIr; var p : CParser; n : CNodeRec; param : i
     let specs = p.ast.nodes[old].a
     let base = c_specifier_type(r, p, specs)
     r.mode_applied = false
-    aligned_at = raised_alignment(r, p, specs, p.ast.nodes[typed_by].d, typing, base, pt, name_tok(p, typing, p.ast.nodes[typed_by].tok), true)
+    aligned_at = raised_alignment(r, p, specs, p.ast.nodes[typed_by].d, typing, base, pt, name_tok(p, typing, p.ast.nodes[typed_by].tok), true, true)
     return false if (aligned_at == -2)
     c_ir_bind(r, p.ast.nodes[param].a, CId(t = pt, old_style = -1, name = c_symbol_text(p.unit, p.ast.nodes[param].a), automatic = true))
     return true
@@ -1868,6 +1869,7 @@ def private first_reference_in(r : CIr; linked : table<string; int>; s : CirStmt
 // the name the C runtime calls; at the `section`, or the name a `#pragma clang section` placed, of a
 // name in a section the C runtime calls through that clang emits - an external or `used` one, a
 // static a reference names; or at an object `CId.aligned_at` marks whose address a reference takes
+// or that has external linkage
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def private references_unread(var r : CIr; p : CParser) : bool {
     return true if (empty(r.references) && empty(r.startup_sections) && empty(r.aligned_names))
@@ -1889,12 +1891,16 @@ def private references_unread(var r : CIr; p : CParser) : bool {
         }
     }
     for (d in r.tu.decls) {
+        if (d.k == "global" && !d.is_static && key_exists(r.aligned_objects, d.name)) {
+            // another unit of the program may take the address of an object of external linkage
+            at = earliest(at, r.aligned_objects?[d.name] ?? -1)
+        }
         at = first_reference(r, linked, d.init, at)
         at = first_reference_in(r, linked, d.body, at)
     }
     return true if (at < 0)
     if (key_exists(r.aligned_names, at)) {
-        c_refuse(r, p, at, "`{r.aligned_names?[at] ?? ""}`: an alignment past its type's on an object whose address the unit takes")
+        c_refuse(r, p, at, r.aligned_names?[at] ?? "")
     } elif (key_exists(r.pragma_placed, at)) {
         c_refuse(r, p, at, "`{c_spelling(p.unit, at)}`: the section '{r.pragma_placed?[at] ?? ""}' a `#pragma clang section` gives it, which acts outside the C-IR,")
     } else {
