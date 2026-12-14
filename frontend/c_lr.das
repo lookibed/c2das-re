@@ -1695,7 +1695,7 @@ def private keep_scope_bindings(var cp : CParser) {
     let mark = cp.scopes.marks[length(cp.scopes.marks) - 1]
     for (at in range(mark, length(cp.scopes.undo))) {
         let sym = cp.scopes.undo[at].sym
-        cp.prototype_bindings |> push(int2(sym, c_prototype_binding(cp, sym))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
+        cp.prototype_bindings |> push(int2(sym, c_prototype_binding(cp.scopes.word[sym]))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
     }
 }
 

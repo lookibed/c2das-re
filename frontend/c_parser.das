@@ -259,10 +259,9 @@ def c_binding(p : CParser; sym : int) : CBinding {
     return kind == int(CBinding.TYPEDEF) ? CBinding.TYPEDEF : kind == int(CBinding.ORDINARY) ? CBinding.ORDINARY : CBinding.NONE
 }
 
-//! A `prototype_bindings` entry's binding for symbol `sym`, which the innermost scope binds:
-//! `C_PROTOTYPE_ENUMERATOR` for an enumerator's, else its `CBinding`.
-def c_prototype_binding(p : CParser; sym : int) : int =>
-    (p.scopes.word[sym] & C_SCOPE_ENUMERATOR) != 0 ? C_PROTOTYPE_ENUMERATOR : p.scopes.word[sym] & C_SCOPE_KIND
+//! A `prototype_bindings` entry's binding for a symbol whose table word is `word`: `C_PROTOTYPE_ENUMERATOR` for an
+//! enumerator's, else its `CBinding`.
+def c_prototype_binding(word : int) : int => (word & C_SCOPE_ENUMERATOR) != 0 ? C_PROTOTYPE_ENUMERATOR : word & C_SCOPE_KIND
 
 //! Symbol `sym` names a typedef where the parser stands.
 def c_is_typedef(p : CParser; sym : int) : bool => sym >= 0 && sym < length(p.scopes.word) && (p.scopes.word[sym] & C_SCOPE_KIND) == int(CBinding.TYPEDEF)
@@ -1665,7 +1664,7 @@ def private keep_prototype_scope(var p : CParser; f : int) {
     p.ast.nodes[f].c = length(p.prototype_bindings)
     for (at in range(mark, length(p.scopes.undo))) {
         let sym = p.scopes.undo[at].sym
-        p.prototype_bindings |> push(int2(sym, c_prototype_binding(p, sym))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
+        p.prototype_bindings |> push(int2(sym, c_prototype_binding(p.scopes.word[sym]))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
     }
     p.ast.nodes[f].d = length(p.prototype_bindings) - p.ast.nodes[f].c
 }
