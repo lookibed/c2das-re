@@ -25,8 +25,8 @@ def private gate_piece_tests {
 def main : int {
     gate_descriptor_census("c_runtime/.das_module", ["c_runtime/c_runtime"], {"c_runtime"})
     gate_piece_tests()
-    // the import closure check (`converter/REVIEW.md`), run here so a diff touching only c_runtime/ runs it; the
-    // closure of `IMPORT_ENTRIES` (converter/dumper_c.das) requires no c_runtime piece, so it finds what converter/REVIEW.das finds
+    // the import closure check (`converter/REVIEW.md`), run here so a diff touching only c_runtime/ runs it: the
+    // closure of `IMPORT_ENTRIES` reaches the c_runtime pieces c_import/c_import.das requires
     check_import_closures()
     return gate_verdict("c_runtime")
 }

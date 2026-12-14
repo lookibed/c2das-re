@@ -67,7 +67,7 @@ struct CId {
     thread_local : bool //!< a `_Thread_local` object, whose address is no constant either
     fold_at : int = -1  //!< a `const` arithmetic object's value clang's evaluator folds: its index in `CTypes.const_folds`; -1 for none
     init_at : int = -1  //!< a `const` aggregate's or pointer's initializer clang's evaluator reads: its index in `CTypes.const_inits`; -1 for none
-    aligned_at : int = -1   //!< a parameter or a block's automatic object an alignment past its type's places: the token it is refused at once the unit takes its address; -1 for none
+    aligned_at : int = -1   //!< an object its `aligned` places past what das places it at (`object_alignment_refusal`): the token it is refused at once the unit takes its address; -1 for none
 }
 
 //! The table entry Dumper A writes for a record it holds opaque: its name, its one field and the
@@ -147,8 +147,8 @@ struct CTypes {
     alias_targets : table<string; string>   //!< per name a file-scope declaration carrying `alias` declares, the target its string names
     references : table<string; int>         //!< per name an `alias` or `weakref` converts on, the attribute's token, refused where the program uses the name
     aligned_refs : table<uint64; int>       //!< per reference node built (by its address) to an automatic object `CId.aligned_at` marks, that token
-    aligned_names : table<int; string>      //!< per token `CId.aligned_at` holds, the object's name as the source spells it
-    aligned_objects : table<string; int>    //!< per C-IR name of an object of static storage any declaration before its definition places past its type's alignment, the token it is refused at
+    aligned_names : table<int; string>      //!< per token `CId.aligned_at` holds, the refusal `object_alignment_refusal` gives the object
+    aligned_objects : table<string; int>    //!< per C-IR name of an object of static storage any declaration before its definition places past what das places it at, the token it is refused at
     startup_sections : table<string; int>   //!< per file-scope name the C runtime calls through at startup or exit by its section, the token it is refused at: the `section`'s, or the name a `#pragma clang section` placed
     used_names : table<string>              //!< the file-scope names a declaration marks `used`
     explicit_sections : table<string>       //!< the file-scope names a declaration gives a `section` attribute

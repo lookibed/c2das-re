@@ -2322,7 +2322,7 @@ def p4_matrix_fixtures(t : T?) {
         rejects(t, "alignas_over", "struct over \{ char c; _Alignas(8) char d; \};\nint main(void) \{ struct over o = \{ 1, 2 \}; return o.d - 2; \}\n", "record `over` is not laid out naturally: a packed record is marshal-only")
         let aligned_rows = "typedef struct \{ char c[16]; \} B __attribute__((aligned(16)));\n"
         rejects(t, "alignof_aligned_rows", aligned_rows + "int main(void) \{ return (int) _Alignof(B[2]) - 16; \}\n", "`_Alignof(B[2])`: an `aligned` typedef whose alignment the dump does not give (an array's element, or one with no value) is not lowered yet; an aligned type is marshal-only")
-        rejects(t, "alignof_aligned_rows_typedef", aligned_rows + "typedef B B2[2];\nint main(void) \{ return (int) _Alignof(B2) - 16; \}\n", "`_Alignof(B2)`: an `aligned` typedef")
+        has_text(t, converts(t, "alignof_aligned_rows_typedef", aligned_rows + "typedef B B2[2];\nint main(void) \{ return (int) _Alignof(B2) - 16; \}\n"), "return int(uint64(16)) - 16") // clang 22.1.8: 16, native exit 0
         // `cstr_array` gives `uint8` bytes: a `signed char` array from a literal, a row, a field, a
         // whole declaration and a compound literal's
         rejects(t, "signed_char_rows", "int main(void) \{ signed char m[2][3] = \{ \"ab\", \"cd\" \}; return m[1][0]; \}\n", "`m`: a string literal initializing a `signed char` array is not lowered yet")
@@ -2644,7 +2644,10 @@ def p5_lua_fixtures(t : T?) {
     }
     t |> run("lua's shapes the converter refuses, each naming the construct") @(t : T?) {
         rejects(t, "aligned_global", "_Alignas(16) static int g;\nint main(void) \{ return g; \}\n", "`g`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet")
-        rejects(t, "aligned_local", "int main(void) \{ int x __attribute__((aligned(32))) = 1; return x - 1; \}\n", "`x`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet")
+        rejects(t, "aligned_local", "int main(void) \{ int x __attribute__((aligned(32))) = 1; return x - 1; \}\n", "`x`: an alignment of 32 past the 4 an automatic object of its type is placed at (fix queue row 295) is not lowered yet")
+        rejects(t, "aligned_typedef_local", "typedef int I8 __attribute__((aligned(8)));\nint main(void) \{ I8 x = 1; return x - 1; \}\n", "`x`: an alignment of 8 past the 4 an automatic object of its type is placed at (fix queue row 295) is not lowered yet")
+        rejects(t, "aligned_typedef_global", "typedef int I32 __attribute__((aligned(32)));\nI32 g;\nint main(void) \{ return g; \}\n", "`g`: an alignment of 32 past the 16 a static object is placed at (fix queue row 295) is not lowered yet")
+        rejects(t, "aligned_bare_local", "int main(void) \{ int x __attribute__((aligned)) = 1; return x - 1; \}\n", "`x`: an alignment of 16 past the 4 an automatic object of its type is placed at (fix queue row 295) is not lowered yet")
         rejects(t, "aligned_static_local", "int main(void) \{ static _Alignas(8) int s = 2; return s - 2; \}\n", "`s`: an alignment on a variable (`_Alignas`, `aligned`) is not lowered yet")
         rejects(t, "jmp_buf_member", "#include <setjmp.h>\nstruct __attribute__((packed)) lj \{ char c; jmp_buf b; int status; \};\nint main(void) \{ struct lj l; l.status = 0; return l.status; \}\n", "record `lj` holds a `jmp_buf` (`b`), which das spells as `CJmpBuf`, not at the C library's size; not lowered yet")
     }
