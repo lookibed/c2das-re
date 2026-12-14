@@ -1861,6 +1861,29 @@ def test_pp6_listed_difference_pinned(t : T?) {
     t |> success(find(out, "paste16.c: differs, listed as a known difference with another one: pp accepts what clang refuses at paste16.c:6: pasting formed 'ab##', an invalid preprocessing token") >= 0, out)
 }
 
+[test(description = "with no --known-differences the run reads compare/pp/known_differences.txt under its working folder: from a root whose own list names a unit's difference the unit passes as known, and with that line gone it differs", timeout = 1200)]
+def test_pp6_default_known_differences_read(t : T?) {
+    let repo = getcwd()
+    let root = path_join(test_temp_dir(), "pp6_default_root")
+    file_at("pp6_default_root/compare/pp/reference_failures.txt", fread("compare/pp/reference_failures.txt"))
+    let header = "# a known-difference list of the test's own root\n"
+    let unit = file_at("pp6_default/cpp/c89_comment.c", "int z = 2 //* x */ 1;\n")
+    let list = file_at("pp6_default/list.txt", "{unit} -std=c89\n")
+    var argv <- ["bash", "-c", "cd \"$0\" && exec \"$@\"", root]
+    argv |> push_from(daslang_cmd([for (m in ["dasCRuntime", "c_runtime", "fetch/dasFlex"]); path_join(repo, m)]),
+                      [path_join(repo, "compare/pp/run.das"), "--", "--pp6", "--work", path_join(test_temp_dir(), "pp6_default_work"), "--list", list])
+    let known = "cpp/c89_comment.c\tclang [/ 1 ;] | pp []\tclang reads C89 here; queue row 1\n"
+    file_at("pp6_default_root/compare/pp/known_differences.txt", "{header}{known}")
+    var out : string
+    let rc_listed = run_and_capture(argv, out, 600.0)
+    t |> equal(rc_listed, 0, out)
+    t |> success(find(out, "c89_comment.c: differs (known): clang reads C89 here; queue row 1") >= 0, out)
+    file_at("pp6_default_root/compare/pp/known_differences.txt", header)
+    let rc_unlisted = run_and_capture(argv, out, 600.0)
+    t |> equal(rc_unlisted, 1, out)
+    t |> success(find(out, "c89_comment.c: differs\n") >= 0, out)
+}
+
 // the pin line of `name` in the VERSIONS text `versions`
 def private pin_line(versions, name : string) : string {
     for (l in split(versions, "\n")) {
