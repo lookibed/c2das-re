@@ -889,19 +889,20 @@ def private raised_alignment(var r : CIr; var p : CParser; specs, after, d, base
     return at
 }
 
-// `c_compound_literal` of node `n`, refused where das places the literal short of its `aligned`
-// typedef's alignment (`object_alignment_refusal`): one outside every function is of static
-// storage, any other one automatic
+// `c_compound_literal` of node `n`, its refusal held where das places the literal short of its
+// `aligned` typedef's alignment (`object_alignment_refusal`), given where its address escapes
+// (`c_literal_escapes`): one outside every function is of static storage, any other one automatic
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def private placed_compound_literal(var r : CIr; var p : CParser; n : int) : CirExpr? {
     var x = c_compound_literal(r, p, n)
     return x if (x == null)
     let required = c_written_alignment(r, p, x.t).x
     let what = object_alignment_refusal("", required, c_type_align(r, x.t), !empty(r.id_marks))
-    return x if (empty(what))
-    delete_expr(x)
-    c_refuse(r, p, p.ast.nodes[n].tok, what)
-    return null
+    r.literal_refusals |> erase(intptr(x))
+    if (!empty(what)) {
+        r.literal_refusals[intptr(x)] = (what = what, place = c_where(p.unit, p.ast.nodes[n].tok))
+    }
+    return x
 }
 
 // the name of the first `fallthrough` among attributes `at`, -1 for none

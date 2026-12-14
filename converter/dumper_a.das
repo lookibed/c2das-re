@@ -128,6 +128,7 @@ struct Dumper {
     clang_names : ClangNames
     linkage_names : table<string; string>
     current_fn : string
+    literal_refusals : table<uint64; tuple<what : string; at : CirLoc>> // per compound literal node dumped (by its address) that das places short of its alignment, the error and its place, given where its address escapes
     // the C-IR name of every declaration of the program by clang's declaration id: a reference
     // binds by the id clang resolved, never by its spelling, so a local hiding a static keeps
     // its own binding (`docs/probe-findings.md` F47)
@@ -6595,6 +6596,9 @@ def private dump_cast(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : C
     var inner = child_expr(d, js?["inner"], 0)
     if (inner == null) {
         return null
+    } elif (ck == "ArrayToPointerDecay" && !literal_kept(d, inner)) {
+        delete_expr(inner)
+        return null
     }
     return new CirExpr(e = "cast", t = t, cast_kind = ck, explicit_cast = node_kind(js) == "CStyleCastExpr", a = inner)
 }
@@ -6618,6 +6622,9 @@ def private dump_unary(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : 
     }
     var a = child_expr(d, js?["inner"], 0)
     if (a == null) {
+        return null
+    } elif (op == "addr" && !literal_kept(d, a)) {
+        delete_expr(a)
         return null
     }
     return new CirExpr(e = "un", t = t, op = op, a = a)
@@ -7154,10 +7161,9 @@ def private dump_compound_literal(var d : Dumper; js : JsonValue?; t : int; at :
         fail(d, "a compound literal without an initializer list", at)
         return null
     }
-    // an object outside every function is of static storage, any other one automatic
-    if (!object_aligned(d, "", js?["type"], 0, t, !empty(d.current_fn), at)) {
-        return null
-    }
+    // an object outside every function is of static storage, any other one automatic; refused where
+    // its address escapes (`literal_kept`)
+    let error = object_alignment_error(d, "", js?["type"], 0, t, !empty(d.current_fn))
     let list = (js?["inner"] as _array)[0]
     var init : CirExpr?
     let k = d.tu.types[t].k
@@ -7181,7 +7187,27 @@ def private dump_compound_literal(var d : Dumper; js : JsonValue?; t : int; at :
     if (init == null) {
         return null
     }
-    return new CirExpr(e = "compound_lit", t = t, init = init)
+    var x = new CirExpr(e = "compound_lit", t = t, init = init)
+    d.literal_refusals |> erase(intptr(x))
+    if (!empty(error)) {
+        d.literal_refusals[intptr(x)] = (what = error, at = at)
+    }
+    return x
+}
+
+// false with the error set where the compound literal lvalue `x` names (`compound_literal_root`)
+// lets its address escape - under `&` or an array's decay - and das places it short of its alignment
+[arch(at="ARCHITECTURE_OBJECT_ALIGNMENT.md#object-alignment")]
+def private literal_kept(var d : Dumper; x : CirExpr?) : bool {
+    let root = compound_literal_root(x)
+    var kept = true
+    if (root != 0ul) {
+        get(d.literal_refusals, root) $(held) {
+            fail(d, held.what, held.at)
+            kept = false
+        }
+    }
+    return kept
 }
 
 // a union's initializer: clang names the member it initializes under `field` and gives at
@@ -9389,27 +9415,32 @@ def private initializer_of(var d : Dumper; js : JsonValue?; at : CirLoc; t : int
         }
     }
     let place = at_attribute && !empty(object_alignment_refusal(name, own, type_align(d.tu, t), automatic)) ? own_at : at
-    ok = ok && object_aligned(d, name, js?["type"], own, t, automatic, place)
+    // an unnamed parameter is no object anything addresses
+    ok = ok && ((at_attribute && empty(name)) || object_aligned(d, name, js?["type"], own, t, automatic, place))
     return init
 }
 
-// false with the error set at `at` where das places object `name` (a compound literal's "") of
-// C-IR type `t` and dump type `spelled`, an `automatic` or a static one, short of the larger of
-// its own `aligned` value `own` and an `aligned` typedef's, or where that typedef's has no value
-[arch(at="ARCHITECTURE_OBJECT_ALIGNMENT.md#object-alignment")]
+// false with the error set at `at` where `object_alignment_error` gives one
 def private object_aligned(var d : Dumper; name : string; spelled : JsonValue?; own, t : int; automatic : bool; at : CirLoc) : bool {
+    let error = object_alignment_error(d, name, spelled, own, t, automatic)
+    if (!empty(error)) {
+        fail(d, error, at)
+    }
+    return empty(error)
+}
+
+// the error where das places object `name` (a compound literal's "") of C-IR type `t` and dump type
+// `spelled`, an `automatic` or a static one, short of the larger of its own `aligned` value `own`
+// and an `aligned` typedef's, or where that typedef's has no value; "" for none
+[arch(at="ARCHITECTURE_OBJECT_ALIGNMENT.md#object-alignment")]
+def private object_alignment_error(d : Dumper; name : string; spelled : JsonValue?; own, t : int; automatic : bool) : string {
     let typedef_align = object_typedef_alignment(d, spelled)
     if (typedef_align == 0) {
         let object = empty(name) ? "a compound literal" : "`{name}`"
-        fail(d, "{object}: an `aligned` typedef whose alignment the dump does not give is not lowered yet", at)
-        return false
+        return "{object}: an `aligned` typedef whose alignment the dump does not give is not lowered yet"
     }
     let what = object_alignment_refusal(name, max(own, typedef_align), type_align(d.tu, t), automatic)
-    if (!empty(what)) {
-        fail(d, "{what} is not lowered yet", at)
-        return false
-    }
-    return true
+    return empty(what) ? "" : "{what} is not lowered yet"
 }
 
 // the value of `AlignedAttr` node `js` written as GNU `aligned` or `__aligned__`, 16 (the target's

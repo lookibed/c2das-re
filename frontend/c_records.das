@@ -224,9 +224,8 @@ def c_typedef_alignment(var b : CTypes; var p : CParser; specs, base, t, own : i
 }
 
 //! `c_typedef_alignment`'s answer for the typedef name pool type `t` is written with, as a `typeof`
-//! names it: the first one its qualifiers, `typeof` entries and array elements lead to (`typeof`'s
-//! operand keeps the typedef its type is written with: a name's declared one, a dereference's
-//! pointee, a cast's); `x` 0 for none.
+//! names it: the first one its qualifiers, `typeof` entries and array elements lead to (a `typeof`
+//! of an expression holds the type clang gives it, its typedef kept: `typeof_type`); `x` 0 for none.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def c_written_alignment(var b : CTypes; var p : CParser; t : int) : int2 {
     var w = t

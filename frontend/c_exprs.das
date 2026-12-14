@@ -10,6 +10,7 @@ require c_types public
 require c_records public
 require c_macros public
 require c_diag_state
+require ../converter/bit_units.das
 
 //! The expressions of a unit as Dumper A writes them (`ARCHITECTURE_EXPRS.md`): each parser
 //! expression a C-IR expression node whose `t` is its pool type, with every conversion clang makes
@@ -184,6 +185,19 @@ def c_implicit(r : CIr; var x : CirExpr?; t : int; kind : string) : CirExpr? {
 // materializes), a dereference
 def private is_lvalue(x : CirExpr?) : bool => x.e == "ref" || x.e == "index" || x.e == "str_lit" || x.e == "member" || x.e == "compound_lit" || (x.e == "un" && x.op == "deref")
 
+//! The refusal `placed_compound_literal` holds for the compound literal lvalue `x` names
+//! (`compound_literal_root`), given as the first error: its address escapes under `&` or an
+//! array's decay; a literal read only as a value, or in an operand no run evaluates, is no object
+//! whose address anything observes.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_literal_escapes(var r : CIr; x : CirExpr?) {
+    let root = compound_literal_root(x)
+    return if (root == 0ul)
+    get(r.literal_refusals, root) $(held) {
+        c_refuse_where(r, held.place, held.what)
+    }
+}
+
 //! `x` as a value (C11 6.3.2.1): a function decays to a pointer to it, an array lvalue to a
 //! pointer to its first element, any other lvalue is read (`LValueToRValue`, its type unqualified).
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-casts")]
@@ -192,6 +206,7 @@ def c_rvalue(var r : CIr; var x : CirExpr?) : CirExpr? {
     if (k == "func") {
         return cast_node(x, c_pointer(r, x.t), "FunctionToPointerDecay")
     } elif (k == "array") {
+        c_literal_escapes(r, x)
         return cast_node(x, c_pointer(r, r.pool[x.t].elem), "ArrayToPointerDecay")
     } elif (is_lvalue(x)) {
         return cast_node(x, unq_value(r, x.t), "LValueToRValue")
@@ -1020,13 +1035,81 @@ def private folds_floating(r : CIr; x : CirExpr?) : bool {
 //! which clang rejects.
 def c_expr_type(var r : CIr; var p : CParser; n : int) : int {
     var x = c_expr(r, p, n)
-    var t = x != null ? x.t : -1
+    var t = x != null ? typeof_type(r, x) : -1
     if (x != null && bitfield_width(r, x) >= 0) {
         c_reject(r, p, p.ast.nodes[n].tok, "typeof of a bit-field")
         t = -1
     }
     delete_expr(x)
     return t
+}
+
+// the type a `typeof` of expression `x` names: clang's type of it, which keeps the typedef name the
+// type is written with where an rvalue's pool type is canonical - a cast's type name, a read
+// lvalue's declared type, a written pointer's pointee under a subscript or a dereference, a call's
+// declared result, a comma's right operand, an assignment's (a compound one's too) and an increment's
+// operand, an arithmetic operator's or a conditional's common type (`common_written`), a shift's or
+// a unary `-`, `+` or `~`'s operand unless promoted, pointer arithmetic's pointer; `x.t` where none is
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private typeof_type(var r : CIr; x : CirExpr?) : int {
+    var w = -1
+    if (x.e == "cast" && x.explicit_cast) {
+        w = r.cast_types?[intptr(x)] ?? -1
+    } elif (x.e == "cast" && x.cast_kind == "LValueToRValue") {
+        w = unq_written(r, typeof_type(r, x.a))
+    } elif (x.e == "index" || (x.e == "un" && x.op == "deref")) {
+        let held = typeof_type(r, x.e == "index" ? x.base : x.a)
+        w = kind_of(r, held) == "ptr" ? r.pool[held].to : -1
+    } elif (x.e == "call" && is_ptr(r, x.fn.t)) {
+        w = unq_written(r, r.pool[r.pool[x.fn.t].to].ret)
+    } elif (x.e == "comma") {
+        w = typeof_type(r, x.b)
+    } elif (x.e == "assign" || (x.e == "un" && key_exists(STEP_OPS, x.op))) {
+        w = unq_written(r, typeof_type(r, x.a))
+    } elif (x.e == "un" && (x.op == "neg" || x.op == "plus" || x.op == "bnot")) {
+        w = operand_written(r, x.a)
+    } elif (x.e == "bin" && (x.op == "shl" || x.op == "shr")) {
+        w = operand_written(r, x.a)
+    } elif (x.e == "bin" && is_ptr(r, x.t)) {
+        w = operand_written(r, is_ptr(r, x.a.t) ? x.a : x.b)
+    } elif ((x.e == "bin" && key_exists(COMMON_TYPE_OPS, x.op)) || (x.e == "cond" && is_arith(r, x.t))) {
+        w = common_written(r, x.a, x.b)
+    } elif (x.e == "cond") {
+        let a = typeof_type(r, x.a)
+        w = a == typeof_type(r, x.b) ? a : -1
+    }
+    return w >= 0 && c_same_type(r, w, x.t) ? w : x.t
+}
+
+// the increments and decrements, typed by their operand
+let private STEP_OPS <- {"preinc", "predec", "postinc", "postdec"}
+
+// the binary operators typed by the usual arithmetic conversions' common type
+let private COMMON_TYPE_OPS <- {"add", "sub", "mul", "div", "rem", "band", "bor", "bxor"}
+
+// the type `typeof_type` gives operand `x` of an operator, -1 where an implicit conversion made its
+// type (a promotion, the usual arithmetic conversions): clang's type then names no typedef
+def private operand_written(var r : CIr; x : CirExpr?) : int {
+    return -1 if (x.e == "cast" && !x.explicit_cast && x.cast_kind != "LValueToRValue")
+    return typeof_type(r, x)
+}
+
+// clang's common type of arithmetic operands `a` and `b`, each converted to it: the type of the one
+// no conversion reached, where both are reached by none the one type both are written with (clang's
+// common sugar), -1 for none
+def private common_written(var r : CIr; a, b : CirExpr?) : int {
+    let wa = operand_written(r, a)
+    let wb = operand_written(r, b)
+    return wa < 0 ? wb : wb < 0 || wa == wb ? wa : -1
+}
+
+// pool type `t` without its own qualifiers, the typedef name it is written with kept
+def private unq_written(r : CIr; t : int) : int {
+    var w = t
+    while (r.quals[w] != 0 && r.written[w] >= 0) {
+        w = r.written[w]
+    }
+    return w
 }
 
 //! The value of parser expression node `n`, an integer constant expression, into `v` and its pool
@@ -1797,6 +1880,7 @@ def private unary(var r : CIr; p : CParser; k : int; var a : CirExpr?; post : bo
         let op = k == int(CTok.INC) ? (post ? "postinc" : "preinc") : (post ? "postdec" : "predec")
         return new CirExpr(e = "un", t = unq(r, a.t), op = op, a = a)
     } elif (k == '&') {
+        c_literal_escapes(r, a)
         return new CirExpr(e = "un", t = c_pointer(r, a.t), op = "addr", a = a)
     } elif (k == '*') {
         // the pointee as the pointer's declared type writes it, its typedef name kept (a `typeof` reads it)
@@ -2173,7 +2257,9 @@ def private explicit_cast(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
         c_refuse(r, p, node.tok, "this cast")
         return null
     }
-    return cast_node(a, unq(r, to), ck, true)
+    var x = cast_node(a, unq(r, to), ck, true)
+    r.cast_types[intptr(x)] = unq_written(r, to)
+    return x
 }
 
 // a cast, a `sizeof` or a compound literal: node `node` (at `n`) typed

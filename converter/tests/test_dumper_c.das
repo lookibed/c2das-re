@@ -1291,22 +1291,41 @@ def test_dumper_c_aligned_objects_refused(t : T?) {
     }
 }
 
-[test(description = "a compound literal its `aligned` typedef places past what das places it at - outside a function past 16, in a block past its type's alignment, as `&`, an array's decay or a value - a parameter of a definition so placed by its own `aligned` (refused at the attribute) or an `aligned` typedef's, and an object whose type a `typeof` of an `aligned` typedef names - of the typedef's name, of a dereference of a pointer to it, or through a typedef of the `typeof` - are refused by both dumpers at one place with one text naming fix queue row 295; a raised parameter whose address the body never takes converts through Dumper C where Dumper A refuses it, the named divergence (probes: row302-312 over_lit, over_par, over_typeof; row292 r5_literals, r5_params; audit p/typeof8)", timeout = 600)]
+[test(description = "a compound literal its `aligned` typedef places past what das places it at - outside a function past 16, in a block past its type's alignment, as `&`, an array's decay or a member's address or decay (a literal read only as a value, or in an unevaluated operand, converts: test_aligned_objects) - a parameter of a definition so placed by its own `aligned` (refused at the attribute) or an `aligned` typedef's, and an object whose type a `typeof` of an `aligned` typedef names - of the typedef's name, of a dereference of a pointer to it, through a typedef of the `typeof`, or of an expression whose type clang writes with it (a cast, a call, a comma, a conditional, a subscript, an assignment, a cast to a pointer to a `typeof`, unary `+` and `-`, an increment, a sum, a shift, a compound assignment, a long's sum with an int, pointer arithmetic, a block's cast) - are refused by both dumpers at one place with one text naming fix queue row 295; an unnamed one neither refuses; a raised parameter whose address the body never takes converts through Dumper C where Dumper A refuses it, the named divergence (probes: row302-312 over_lit, over_par, over_typeof; row316 ov32_*; row292 r5_literals, r5_params; audit p/typeof8)", timeout = 600)]
 def test_dumper_c_aligned_literals_params_typeof_refused(t : T?) {
     let static_at = "a static object is placed at (fix queue row 295) is not typed yet"
     let automatic_at = "an automatic object of its type is placed at (fix queue row 295) is not typed yet"
     let head = "#include <stdint.h>\ntypedef int I16 __attribute__((aligned(16)));\ntypedef int I32 __attribute__((aligned(32)));\ntypedef struct \{ char c[8]; \} T8 __attribute__((aligned(8)));\n"
+    let main32 = "int main(void)\{ return (int)((uintptr_t)&v % 32); \}\n"
     let rows = [
         ("r302_file_literal.c", "{head}typedef int I64 __attribute__((aligned(64)));\nint *g = &(I64)\{1\};\nint main(void)\{ return (int)((uintptr_t)g % 64); \}\n", "6:11: a compound literal: an alignment of 64 past the 16 {static_at}", ""),
         ("r302_block_literal.c", "{head}int main(void)\{ int *p = &(I16)\{1\}; return (int)((uintptr_t)p % 16); \}\n", "5:27: a compound literal: an alignment of 16 past the 4 {automatic_at}", ""),
         ("r302_block_array.c", "{head}int main(void)\{ T8 *p = (T8[2])\{\{\{1\}\}\}; return (int)((uintptr_t)p % 8); \}\n", "5:25: a compound literal: an alignment of 8 past the 1 {automatic_at}", ""),
-        ("r302_block_value.c", "{head}int main(void)\{ int v = (I16)\{5\}; return v - 5; \}\n", "5:25: a compound literal: an alignment of 16 past the 4 {automatic_at}", ""),
+        ("r302_block_member_decay.c", "{head}typedef struct \{ char c[16]; \} T16 __attribute__((aligned(16)));\nint main(void)\{ char *p = (T16)\{\{1\}\}.c; return (int)((uintptr_t)p % 16); \}\n", "6:27: a compound literal: an alignment of 16 past the 1 {automatic_at}", ""),
+        ("r302_block_member_addr.c", "{head}typedef struct \{ char c[16]; \} T16 __attribute__((aligned(16)));\nint main(void)\{ char *p = &(T16)\{\{1\}\}.c[0]; return (int)((uintptr_t)p % 16); \}\n", "6:28: a compound literal: an alignment of 16 past the 1 {automatic_at}", ""),
         ("r302_param_typedef.c", "{head}static int f(I16 v)\{ return (int)((uintptr_t)&v % 16); \}\nint main(void)\{ return f(1); \}\n", "5:18: `v`: an alignment of 16 past the 4 {automatic_at}", ""),
         ("r302_param_own.c", "{head}static int f(int v __attribute__((aligned(16))))\{ return (int)((uintptr_t)&v % 16); \}\nint main(void)\{ return f(1); \}\n", "5:35: `v`: an alignment of 16 past the 4 {automatic_at}", ""),
         ("r312_typeof_type.c", "{head}__typeof__(I32) v;\nint main(void)\{ return (int)((uintptr_t)&v % 32); \}\n", "5:17: `v`: an alignment of 32 past the 16 {static_at}", ""),
         ("r312_typeof_deref.c", "{head}typedef struct \{ char c[32]; \} T32 __attribute__((aligned(32)));\nT32 *q;\nstatic __typeof__(*q) w;\nint main(void)\{ return (int)((uintptr_t)&w % 32); \}\n", "7:23: `w`: an alignment of 32 past the 16 {static_at}", ""),
         ("r312_typeof_typedef.c", "{head}typedef __typeof__(I32) TY;\nstatic TY v;\nint main(void)\{ return (int)((uintptr_t)&v % 32); \}\n", "6:11: `v`: an alignment of 32 past the 16 {static_at}", ""),
         ("r312_typeof_local.c", "{head}int main(void)\{ __typeof__(I16) l = 1; return (int)((uintptr_t)&l % 16); \}\n", "5:33: `l`: an alignment of 16 past the 4 {automatic_at}", ""),
+        // a `typeof` of an expression names the typedef its type is written with, as clang's type of it does
+        ("r316_typeof_cast.c", "{head}static __typeof__((I32)0) v;\n{main32}", "5:27: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_call.c", "{head}I32 f(void);\nstatic __typeof__(f()) v;\n{main32}", "6:24: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_comma.c", "{head}I32 *q;\nstatic __typeof__((0, *q)) v;\n{main32}", "6:28: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_cond.c", "{head}I32 *q; int c;\nstatic __typeof__(c ? *q : *q) v;\n{main32}", "6:32: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_index.c", "{head}I32 *q;\nstatic __typeof__(q[0]) v;\n{main32}", "6:25: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_assign.c", "{head}I32 *q;\nstatic __typeof__((*q = 0)) v;\n{main32}", "6:29: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_typeof_cast.c", "{head}I32 *q;\nstatic __typeof__(*(__typeof__(*q) *)0) v;\n{main32}", "6:41: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_plus.c", "{head}I32 *q;\nstatic __typeof__(+*q) v;\n{main32}", "6:24: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_neg.c", "{head}I32 *q;\nstatic __typeof__(-*q) v;\n{main32}", "6:24: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_postinc.c", "{head}I32 *q;\nstatic __typeof__((*q)++) v;\n{main32}", "6:27: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_sum.c", "{head}I32 *q;\nstatic __typeof__(*q + *q) v;\n{main32}", "6:28: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_shift.c", "{head}I32 *q;\nstatic __typeof__(*q << 1) v;\n{main32}", "6:28: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_compound_assign.c", "{head}I32 *q;\nstatic __typeof__(*q += 1) v;\n{main32}", "6:28: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_long_sum.c", "{head}typedef long LN __attribute__((aligned(32)));\nLN *pl;\nstatic __typeof__(*pl + 1) v;\n{main32}", "7:28: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_pointer_sum.c", "{head}typedef char *PN __attribute__((aligned(32)));\nPN *pp;\nstatic __typeof__(*pp + 1) v;\n{main32}", "7:28: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_cast_local.c", "{head}int main(void)\{ __typeof__((I16)0) l = 1; return (int)((uintptr_t)&l % 16); \}\n", "5:36: `l`: an alignment of 16 past the 4 {automatic_at}", ""),
         // the named divergence: Dumper A has no address analysis and refuses the parameter at its declaration
         ("r302_param_no_address.c", "{head}static int f(I16 v)\{ return v - 1; \}\nint main(void)\{ return f(1); \}\n", "", "5:18: `v`: an alignment of 16 past the 4 an automatic object of its type is placed at (fix queue row 295) is not lowered yet")
     ]
@@ -1314,6 +1333,8 @@ def test_dumper_c_aligned_literals_params_typeof_refused(t : T?) {
         t |> equal(both_refuse(row._0, row._1), row._2, row._0)
         t |> equal(dumper_a_error(row._0), empty(row._2) ? row._3 : replace(row._2, " is not typed yet", " is not lowered yet"), row._0)
     }
+    // an unnamed parameter is no object anything addresses: neither dumper refuses it
+    t |> equal(both_refuse("r302_param_unnamed.c", "{head}static int f(I16, int k)\{ return k; \}\nint main(void)\{ return f(1, 2); \}\n"), "A converts; C: ")
 }
 
 // the error Dumper A gives the unit `name` under the test folder, its path left out

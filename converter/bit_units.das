@@ -111,6 +111,18 @@ def object_alignment_refusal(name : string; required, natural : int; automatic :
     return "{object}: an alignment of {required} past the {guaranteed} {storage} is placed at (fix queue row 295)"
 }
 
+//! The address of the compound literal node lvalue `x` names, through members read with `.`; 0 for
+//! none: an `&` or an array's decay over it lets the literal's address escape, which both dumpers
+//! refuse where das places the literal short of its `aligned` typedef's alignment.
+[arch(at="ARCHITECTURE_OBJECT_ALIGNMENT.md#object-alignment")]
+def compound_literal_root(x : CirExpr?) : uint64 {
+    var at = x
+    while (at != null && at.e == "member" && !at.arrow) {
+        at = at.base
+    }
+    return at != null && at.e == "compound_lit" ? intptr(at) : 0ul
+}
+
 //! The alignment das gives a value of type `t`: a record's is its das mirror's, which for a
 //! record holding bitfields can be below clang's (`docs/probe-findings.md` F5), so a record
 //! nested in another is placed by the alignment its mirror has; a union's is clang's, which

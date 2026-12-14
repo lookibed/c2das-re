@@ -1,6 +1,8 @@
 // rows 302 and 312: compound literals, parameters and `typeof` objects an `aligned` typedef or their own
 // `aligned` places at 8 or 16 where das places them so - outside a function, or at their type's own
-// alignment; each row prints `address % N` of eight objects with odd-sized objects between them
+// alignment - a `typeof` of an expression among them (row 316), and ones whose expression converts to
+// `int`, aligned 4; each row prints `address % N` of eight objects with odd-sized objects between them;
+// past them block literals read only as values and literals in unevaluated operands, no object placed
 #include <stdio.h>
 #include <stdint.h>
 typedef struct { char c[8]; } T8 __attribute__((aligned(8)));
@@ -114,6 +116,57 @@ static void local_typeof_l8(void) {
     const void *a[8] = {&l0, &l1, &l2, &l3, &l4, &l5, &l6, &l7}; row("local typeof typedef long 8", a, 1, 8);
     if (f3_7[0] == 99) row("x", a, 1, 1);
 }
+I16 *pi16; int gc16; I16 f16(void); I32 *pi32;
+static char gxc_f1_0; static char gxc_f3_0[3]; static __typeof__((I16)0) gxc_0; static char gxc_f1_1; static char gxc_f3_1[3]; static __typeof__((I16)0) gxc_1; static char gxc_f1_2; static char gxc_f3_2[3]; static __typeof__((I16)0) gxc_2; static char gxc_f1_3; static char gxc_f3_3[3]; static __typeof__((I16)0) gxc_3;
+static char gxc_f1_4; static char gxc_f3_4[3]; static __typeof__((I16)0) gxc_4; static char gxc_f1_5; static char gxc_f3_5[3]; static __typeof__((I16)0) gxc_5; static char gxc_f1_6; static char gxc_f3_6[3]; static __typeof__((I16)0) gxc_6; static char gxc_f1_7; static char gxc_f3_7[3]; static __typeof__((I16)0) gxc_7;
+static char gxk_f1_0; static char gxk_f3_0[3]; static __typeof__(f16()) gxk_0; static char gxk_f1_1; static char gxk_f3_1[3]; static __typeof__(f16()) gxk_1; static char gxk_f1_2; static char gxk_f3_2[3]; static __typeof__(f16()) gxk_2; static char gxk_f1_3; static char gxk_f3_3[3]; static __typeof__(f16()) gxk_3;
+static char gxk_f1_4; static char gxk_f3_4[3]; static __typeof__(f16()) gxk_4; static char gxk_f1_5; static char gxk_f3_5[3]; static __typeof__(f16()) gxk_5; static char gxk_f1_6; static char gxk_f3_6[3]; static __typeof__(f16()) gxk_6; static char gxk_f1_7; static char gxk_f3_7[3]; static __typeof__(f16()) gxk_7;
+static char gxm_f1_0; static char gxm_f3_0[3]; static __typeof__((0, *pi16)) gxm_0; static char gxm_f1_1; static char gxm_f3_1[3]; static __typeof__((0, *pi16)) gxm_1; static char gxm_f1_2; static char gxm_f3_2[3]; static __typeof__((0, *pi16)) gxm_2; static char gxm_f1_3; static char gxm_f3_3[3]; static __typeof__((0, *pi16)) gxm_3;
+static char gxm_f1_4; static char gxm_f3_4[3]; static __typeof__((0, *pi16)) gxm_4; static char gxm_f1_5; static char gxm_f3_5[3]; static __typeof__((0, *pi16)) gxm_5; static char gxm_f1_6; static char gxm_f3_6[3]; static __typeof__((0, *pi16)) gxm_6; static char gxm_f1_7; static char gxm_f3_7[3]; static __typeof__((0, *pi16)) gxm_7;
+static char gxo_f1_0; static char gxo_f3_0[3]; static __typeof__(gc16 ? *pi16 : *pi16) gxo_0; static char gxo_f1_1; static char gxo_f3_1[3]; static __typeof__(gc16 ? *pi16 : *pi16) gxo_1; static char gxo_f1_2; static char gxo_f3_2[3]; static __typeof__(gc16 ? *pi16 : *pi16) gxo_2; static char gxo_f1_3; static char gxo_f3_3[3]; static __typeof__(gc16 ? *pi16 : *pi16) gxo_3;
+static char gxo_f1_4; static char gxo_f3_4[3]; static __typeof__(gc16 ? *pi16 : *pi16) gxo_4; static char gxo_f1_5; static char gxo_f3_5[3]; static __typeof__(gc16 ? *pi16 : *pi16) gxo_5; static char gxo_f1_6; static char gxo_f3_6[3]; static __typeof__(gc16 ? *pi16 : *pi16) gxo_6; static char gxo_f1_7; static char gxo_f3_7[3]; static __typeof__(gc16 ? *pi16 : *pi16) gxo_7;
+static char gxx_f1_0; static char gxx_f3_0[3]; static __typeof__(pi16[0]) gxx_0; static char gxx_f1_1; static char gxx_f3_1[3]; static __typeof__(pi16[0]) gxx_1; static char gxx_f1_2; static char gxx_f3_2[3]; static __typeof__(pi16[0]) gxx_2; static char gxx_f1_3; static char gxx_f3_3[3]; static __typeof__(pi16[0]) gxx_3;
+static char gxx_f1_4; static char gxx_f3_4[3]; static __typeof__(pi16[0]) gxx_4; static char gxx_f1_5; static char gxx_f3_5[3]; static __typeof__(pi16[0]) gxx_5; static char gxx_f1_6; static char gxx_f3_6[3]; static __typeof__(pi16[0]) gxx_6; static char gxx_f1_7; static char gxx_f3_7[3]; static __typeof__(pi16[0]) gxx_7;
+static char gxs_f1_0; static char gxs_f3_0[3]; static __typeof__((*pi16 = 0)) gxs_0; static char gxs_f1_1; static char gxs_f3_1[3]; static __typeof__((*pi16 = 0)) gxs_1; static char gxs_f1_2; static char gxs_f3_2[3]; static __typeof__((*pi16 = 0)) gxs_2; static char gxs_f1_3; static char gxs_f3_3[3]; static __typeof__((*pi16 = 0)) gxs_3;
+static char gxs_f1_4; static char gxs_f3_4[3]; static __typeof__((*pi16 = 0)) gxs_4; static char gxs_f1_5; static char gxs_f3_5[3]; static __typeof__((*pi16 = 0)) gxs_5; static char gxs_f1_6; static char gxs_f3_6[3]; static __typeof__((*pi16 = 0)) gxs_6; static char gxs_f1_7; static char gxs_f3_7[3]; static __typeof__((*pi16 = 0)) gxs_7;
+static char gxp_f1_0; static char gxp_f3_0[3]; static __typeof__(*(__typeof__(*pi16) *)0) gxp_0; static char gxp_f1_1; static char gxp_f3_1[3]; static __typeof__(*(__typeof__(*pi16) *)0) gxp_1; static char gxp_f1_2; static char gxp_f3_2[3]; static __typeof__(*(__typeof__(*pi16) *)0) gxp_2; static char gxp_f1_3; static char gxp_f3_3[3]; static __typeof__(*(__typeof__(*pi16) *)0) gxp_3;
+static char gxp_f1_4; static char gxp_f3_4[3]; static __typeof__(*(__typeof__(*pi16) *)0) gxp_4; static char gxp_f1_5; static char gxp_f3_5[3]; static __typeof__(*(__typeof__(*pi16) *)0) gxp_5; static char gxp_f1_6; static char gxp_f3_6[3]; static __typeof__(*(__typeof__(*pi16) *)0) gxp_6; static char gxp_f1_7; static char gxp_f3_7[3]; static __typeof__(*(__typeof__(*pi16) *)0) gxp_7;
+static char gxa_f1_0; static char gxa_f3_0[3]; static __typeof__(*pi32 + 0) gxa_0; static char gxa_f1_1; static char gxa_f3_1[3]; static __typeof__(*pi32 + 0) gxa_1; static char gxa_f1_2; static char gxa_f3_2[3]; static __typeof__(*pi32 + 0) gxa_2; static char gxa_f1_3; static char gxa_f3_3[3]; static __typeof__(*pi32 + 0) gxa_3;
+static char gxa_f1_4; static char gxa_f3_4[3]; static __typeof__(*pi32 + 0) gxa_4; static char gxa_f1_5; static char gxa_f3_5[3]; static __typeof__(*pi32 + 0) gxa_5; static char gxa_f1_6; static char gxa_f3_6[3]; static __typeof__(*pi32 + 0) gxa_6; static char gxa_f1_7; static char gxa_f3_7[3]; static __typeof__(*pi32 + 0) gxa_7;
+static char gxi_f1_0; static char gxi_f3_0[3]; static __typeof__((int)*pi32) gxi_0; static char gxi_f1_1; static char gxi_f3_1[3]; static __typeof__((int)*pi32) gxi_1; static char gxi_f1_2; static char gxi_f3_2[3]; static __typeof__((int)*pi32) gxi_2; static char gxi_f1_3; static char gxi_f3_3[3]; static __typeof__((int)*pi32) gxi_3;
+static char gxi_f1_4; static char gxi_f3_4[3]; static __typeof__((int)*pi32) gxi_4; static char gxi_f1_5; static char gxi_f3_5[3]; static __typeof__((int)*pi32) gxi_5; static char gxi_f1_6; static char gxi_f3_6[3]; static __typeof__((int)*pi32) gxi_6; static char gxi_f1_7; static char gxi_f3_7[3]; static __typeof__((int)*pi32) gxi_7;
+static void local_typeof_cast_l8(void) {
+    char f1_0 = 0; char f3_0[3] = {f1_0}; __typeof__((L8)0) l0; char f1_1 = 1; char f3_1[3] = {f1_1}; __typeof__((L8)0) l1; char f1_2 = 2; char f3_2[3] = {f1_2}; __typeof__((L8)0) l2; char f1_3 = 3; char f3_3[3] = {f1_3}; __typeof__((L8)0) l3;
+    char f1_4 = 4; char f3_4[3] = {f1_4}; __typeof__((L8)0) l4; char f1_5 = 5; char f3_5[3] = {f1_5}; __typeof__((L8)0) l5; char f1_6 = 6; char f3_6[3] = {f1_6}; __typeof__((L8)0) l6; char f1_7 = 7; char f3_7[3] = {f1_7}; __typeof__((L8)0) l7;
+    const void *a[8] = {&l0, &l1, &l2, &l3, &l4, &l5, &l6, &l7}; row("local typeof cast L8 8", a, 1, 8);
+    if (f3_7[0] == 99) row("x", a, 1, 1);
+}
+static char gxu_f1_0; static char gxu_f3_0[3]; static __typeof__(+*pi16) gxu_0; static char gxu_f1_1; static char gxu_f3_1[3]; static __typeof__(+*pi16) gxu_1; static char gxu_f1_2; static char gxu_f3_2[3]; static __typeof__(+*pi16) gxu_2; static char gxu_f1_3; static char gxu_f3_3[3]; static __typeof__(+*pi16) gxu_3;
+static char gxu_f1_4; static char gxu_f3_4[3]; static __typeof__(+*pi16) gxu_4; static char gxu_f1_5; static char gxu_f3_5[3]; static __typeof__(+*pi16) gxu_5; static char gxu_f1_6; static char gxu_f3_6[3]; static __typeof__(+*pi16) gxu_6; static char gxu_f1_7; static char gxu_f3_7[3]; static __typeof__(+*pi16) gxu_7;
+static char gxn_f1_0; static char gxn_f3_0[3]; static __typeof__((*pi16)++) gxn_0; static char gxn_f1_1; static char gxn_f3_1[3]; static __typeof__((*pi16)++) gxn_1; static char gxn_f1_2; static char gxn_f3_2[3]; static __typeof__((*pi16)++) gxn_2; static char gxn_f1_3; static char gxn_f3_3[3]; static __typeof__((*pi16)++) gxn_3;
+static char gxn_f1_4; static char gxn_f3_4[3]; static __typeof__((*pi16)++) gxn_4; static char gxn_f1_5; static char gxn_f3_5[3]; static __typeof__((*pi16)++) gxn_5; static char gxn_f1_6; static char gxn_f3_6[3]; static __typeof__((*pi16)++) gxn_6; static char gxn_f1_7; static char gxn_f3_7[3]; static __typeof__((*pi16)++) gxn_7;
+static char gxd_f1_0; static char gxd_f3_0[3]; static __typeof__(*pi16 + *pi16) gxd_0; static char gxd_f1_1; static char gxd_f3_1[3]; static __typeof__(*pi16 + *pi16) gxd_1; static char gxd_f1_2; static char gxd_f3_2[3]; static __typeof__(*pi16 + *pi16) gxd_2; static char gxd_f1_3; static char gxd_f3_3[3]; static __typeof__(*pi16 + *pi16) gxd_3;
+static char gxd_f1_4; static char gxd_f3_4[3]; static __typeof__(*pi16 + *pi16) gxd_4; static char gxd_f1_5; static char gxd_f3_5[3]; static __typeof__(*pi16 + *pi16) gxd_5; static char gxd_f1_6; static char gxd_f3_6[3]; static __typeof__(*pi16 + *pi16) gxd_6; static char gxd_f1_7; static char gxd_f3_7[3]; static __typeof__(*pi16 + *pi16) gxd_7;
+static char gxh_f1_0; static char gxh_f3_0[3]; static __typeof__(*pi16 << 1) gxh_0; static char gxh_f1_1; static char gxh_f3_1[3]; static __typeof__(*pi16 << 1) gxh_1; static char gxh_f1_2; static char gxh_f3_2[3]; static __typeof__(*pi16 << 1) gxh_2; static char gxh_f1_3; static char gxh_f3_3[3]; static __typeof__(*pi16 << 1) gxh_3;
+static char gxh_f1_4; static char gxh_f3_4[3]; static __typeof__(*pi16 << 1) gxh_4; static char gxh_f1_5; static char gxh_f3_5[3]; static __typeof__(*pi16 << 1) gxh_5; static char gxh_f1_6; static char gxh_f3_6[3]; static __typeof__(*pi16 << 1) gxh_6; static char gxh_f1_7; static char gxh_f3_7[3]; static __typeof__(*pi16 << 1) gxh_7;
+static char gxl_f1_0; static char gxl_f3_0[3]; static __typeof__(!*pi32) gxl_0; static char gxl_f1_1; static char gxl_f3_1[3]; static __typeof__(!*pi32) gxl_1; static char gxl_f1_2; static char gxl_f3_2[3]; static __typeof__(!*pi32) gxl_2; static char gxl_f1_3; static char gxl_f3_3[3]; static __typeof__(!*pi32) gxl_3;
+static char gxl_f1_4; static char gxl_f3_4[3]; static __typeof__(!*pi32) gxl_4; static char gxl_f1_5; static char gxl_f3_5[3]; static __typeof__(!*pi32) gxl_5; static char gxl_f1_6; static char gxl_f3_6[3]; static __typeof__(!*pi32) gxl_6; static char gxl_f1_7; static char gxl_f3_7[3]; static __typeof__(!*pi32) gxl_7;
+static char gxe_f1_0; static char gxe_f3_0[3]; static __typeof__(*pi32 == *pi32) gxe_0; static char gxe_f1_1; static char gxe_f3_1[3]; static __typeof__(*pi32 == *pi32) gxe_1; static char gxe_f1_2; static char gxe_f3_2[3]; static __typeof__(*pi32 == *pi32) gxe_2; static char gxe_f1_3; static char gxe_f3_3[3]; static __typeof__(*pi32 == *pi32) gxe_3;
+static char gxe_f1_4; static char gxe_f3_4[3]; static __typeof__(*pi32 == *pi32) gxe_4; static char gxe_f1_5; static char gxe_f3_5[3]; static __typeof__(*pi32 == *pi32) gxe_5; static char gxe_f1_6; static char gxe_f3_6[3]; static __typeof__(*pi32 == *pi32) gxe_6; static char gxe_f1_7; static char gxe_f3_7[3]; static __typeof__(*pi32 == *pi32) gxe_7;
+static char gxb_f1_0; static char gxb_f3_0[3]; static __typeof__(1 << *pi32) gxb_0; static char gxb_f1_1; static char gxb_f3_1[3]; static __typeof__(1 << *pi32) gxb_1; static char gxb_f1_2; static char gxb_f3_2[3]; static __typeof__(1 << *pi32) gxb_2; static char gxb_f1_3; static char gxb_f3_3[3]; static __typeof__(1 << *pi32) gxb_3;
+static char gxb_f1_4; static char gxb_f3_4[3]; static __typeof__(1 << *pi32) gxb_4; static char gxb_f1_5; static char gxb_f3_5[3]; static __typeof__(1 << *pi32) gxb_5; static char gxb_f1_6; static char gxb_f3_6[3]; static __typeof__(1 << *pi32) gxb_6; static char gxb_f1_7; static char gxb_f3_7[3]; static __typeof__(1 << *pi32) gxb_7;
+static int twice(int x) { return x * 2; }
+static void block_literal_values(void) {
+    int v = (I16){5}; int w = twice((I16){3}); long u = (L8){9};
+    printf("block compound literals read as values: %d %d %ld %d\n", v, w, u, (I16){5} + 1);
+}
+unsigned long gsz = sizeof((T64){{0}}); enum { ESZ = sizeof((I64){1}) };
+static __typeof__((T64){{0}}) *gtq;
+static void unevaluated_literals(void) {
+    __typeof__((I64){1}) *p = 0;
+    printf("compound literals in unevaluated operands: %d %d %d %lu %d %d %d\n", (int)sizeof((I64){1}), (int)sizeof((T32){{0}}), (int)sizeof((T64){{1}}.c),
+           gsz, (int)ESZ, (int)sizeof(*p), gtq == 0 && p == 0);
+}
 int main(void) {
     row("file compound literal I8 8", gl8, 2, 8);
     row("file compound literal I16 16", gl16, 2, 16);
@@ -132,5 +185,24 @@ int main(void) {
     { const void *a[8] = {&gyt16_0, &gyt16_1, &gyt16_2, &gyt16_3, &gyt16_4, &gyt16_5, &gyt16_6, &gyt16_7}; row("file typedef of typeof int 16", a, 1, 16); }
     block_static_typeof();
     local_typeof_l8();
+    { const void *a[8] = {&gxc_0, &gxc_1, &gxc_2, &gxc_3, &gxc_4, &gxc_5, &gxc_6, &gxc_7}; row("file static typeof cast I16 16", a, 1, 16); }
+    { const void *a[8] = {&gxk_0, &gxk_1, &gxk_2, &gxk_3, &gxk_4, &gxk_5, &gxk_6, &gxk_7}; row("file static typeof call I16 16", a, 1, 16); }
+    { const void *a[8] = {&gxm_0, &gxm_1, &gxm_2, &gxm_3, &gxm_4, &gxm_5, &gxm_6, &gxm_7}; row("file static typeof comma I16 16", a, 1, 16); }
+    { const void *a[8] = {&gxo_0, &gxo_1, &gxo_2, &gxo_3, &gxo_4, &gxo_5, &gxo_6, &gxo_7}; row("file static typeof conditional I16 16", a, 1, 16); }
+    { const void *a[8] = {&gxx_0, &gxx_1, &gxx_2, &gxx_3, &gxx_4, &gxx_5, &gxx_6, &gxx_7}; row("file static typeof subscript I16 16", a, 1, 16); }
+    { const void *a[8] = {&gxs_0, &gxs_1, &gxs_2, &gxs_3, &gxs_4, &gxs_5, &gxs_6, &gxs_7}; row("file static typeof assignment I16 16", a, 1, 16); }
+    { const void *a[8] = {&gxp_0, &gxp_1, &gxp_2, &gxp_3, &gxp_4, &gxp_5, &gxp_6, &gxp_7}; row("file static typeof cast to a pointer to a typeof I16 16", a, 1, 16); }
+    { const void *a[8] = {&gxa_0, &gxa_1, &gxa_2, &gxa_3, &gxa_4, &gxa_5, &gxa_6, &gxa_7}; row("file static typeof sum of I32, an int 4", a, 1, 4); }
+    { const void *a[8] = {&gxi_0, &gxi_1, &gxi_2, &gxi_3, &gxi_4, &gxi_5, &gxi_6, &gxi_7}; row("file static typeof cast of I32 to int 4", a, 1, 4); }
+    local_typeof_cast_l8();
+    { const void *a[8] = {&gxu_0, &gxu_1, &gxu_2, &gxu_3, &gxu_4, &gxu_5, &gxu_6, &gxu_7}; row("file static typeof unary plus of I16 16", a, 1, 16); }
+    { const void *a[8] = {&gxn_0, &gxn_1, &gxn_2, &gxn_3, &gxn_4, &gxn_5, &gxn_6, &gxn_7}; row("file static typeof increment of I16 16", a, 1, 16); }
+    { const void *a[8] = {&gxd_0, &gxd_1, &gxd_2, &gxd_3, &gxd_4, &gxd_5, &gxd_6, &gxd_7}; row("file static typeof sum of I16s 16", a, 1, 16); }
+    { const void *a[8] = {&gxh_0, &gxh_1, &gxh_2, &gxh_3, &gxh_4, &gxh_5, &gxh_6, &gxh_7}; row("file static typeof shift of I16 16", a, 1, 16); }
+    { const void *a[8] = {&gxl_0, &gxl_1, &gxl_2, &gxl_3, &gxl_4, &gxl_5, &gxl_6, &gxl_7}; row("file static typeof negation of I32, an int 4", a, 1, 4); }
+    { const void *a[8] = {&gxe_0, &gxe_1, &gxe_2, &gxe_3, &gxe_4, &gxe_5, &gxe_6, &gxe_7}; row("file static typeof comparison of I32s, an int 4", a, 1, 4); }
+    { const void *a[8] = {&gxb_0, &gxb_1, &gxb_2, &gxb_3, &gxb_4, &gxb_5, &gxb_6, &gxb_7}; row("file static typeof shift of an int by I32, an int 4", a, 1, 4); }
+    block_literal_values();
+    unevaluated_literals();
     return 0;
 }
