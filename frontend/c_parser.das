@@ -15,14 +15,12 @@ enum CBinding {
     TYPEDEF
 }
 
-//! The typedef-name table: each symbol's binding now, and an undo log a scope's close rolls back to
-//! its mark, so a lookup is one index.
+//! The typedef-name table: each symbol's binding now, one word per symbol (`C_SCOPE_KIND`), and an
+//! undo log of the words a scope's close rolls back to its mark, so a lookup is one index.
 struct CScopes {
-    binding : array<CBinding>
-    undo : array<tuple<sym : int; was : CBinding; level : int; enumerator : bool>>
+    word : array<int>
+    undo : array<tuple<sym : int; was : int>>
     marks : array<int>
-    level : array<int>          //!< per symbol: the scope depth its binding was made at
-    enumerator : array<bool>    //!< per symbol: its binding is an enumerator's
 }
 
 //! The parser over one unit's tokens, building `ast`. The first error stops it: `failed` is set,
@@ -100,6 +98,12 @@ let C_MAX_DEPTH = 256
 //! name a definition's body binds again as an enumerator (`c_parameters_declare`).
 let C_PROTOTYPE_ENUMERATOR = int(CBinding.TYPEDEF) + 1
 
+//! A `CScopes.word`'s fields: the symbol's `CBinding` in the bits of `C_SCOPE_KIND`, `C_SCOPE_ENUMERATOR` set for
+//! an enumerator's binding, and from bit `C_SCOPE_LEVEL` on the scope depth that made the binding; 0 for unbound.
+let C_SCOPE_KIND = 3
+let C_SCOPE_ENUMERATOR = 4
+let C_SCOPE_LEVEL = 3
+
 //! Open a scope: the bindings made from now on end at its close.
 def c_scope_open(var p : CParser) {
     p.scopes.marks |> push(length(p.scopes.undo))
@@ -112,10 +116,7 @@ def c_scope_close(var p : CParser) {
     p.scopes.marks |> pop()
     var at = length(p.scopes.undo) - 1
     while (at >= mark) {
-        let sym = p.scopes.undo[at].sym
-        p.scopes.binding[sym] = p.scopes.undo[at].was
-        p.scopes.level[sym] = p.scopes.undo[at].level
-        p.scopes.enumerator[sym] = p.scopes.undo[at].enumerator
+        p.scopes.word[p.scopes.undo[at].sym] = p.scopes.undo[at].was
         at--
     }
     p.scopes.undo |> resize(mark)
@@ -124,29 +125,25 @@ def c_scope_close(var p : CParser) {
 // the typedef-name table grown to hold symbol `sym`
 [cold_path]
 def private scopes_grow(var p : CParser; sym : int) {
-    p.scopes.binding |> resize(sym + 256)
-    p.scopes.level |> resize(sym + 256)
-    p.scopes.enumerator |> resize(sym + 256)
+    p.scopes.word |> resize(sym + 256)
 }
 
 //! Bind symbol `sym` as `binding` in the innermost scope; -1 binds nothing.
 [arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
 def c_declare(var p : CParser; sym : int; binding : CBinding) {
     return if (sym < 0)
-    if (sym >= length(p.scopes.binding)) {
+    if (sym >= length(p.scopes.word)) {
         scopes_grow(p, sym)
     }
-    p.scopes.undo |> push((sym = sym, was = p.scopes.binding[sym], level = p.scopes.level[sym], enumerator = p.scopes.enumerator[sym]))
-    p.scopes.binding[sym] = binding
-    p.scopes.level[sym] = length(p.scopes.marks)
-    p.scopes.enumerator[sym] = false
+    p.scopes.undo |> push((sym = sym, was = p.scopes.word[sym]))
+    p.scopes.word[sym] = (length(p.scopes.marks) << C_SCOPE_LEVEL) | int(binding)
 }
 
 //! Bind symbol `sym` as an enumerator in the innermost scope.
 [arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
 def c_declare_enumerator(var p : CParser; sym : int) {
     c_declare(p, sym, CBinding.ORDINARY)
-    p.scopes.enumerator[sym] = true
+    p.scopes.word[sym] |= C_SCOPE_ENUMERATOR
 }
 
 //! clang's redefinition error of symbol `sym` declared as `binding` - an enumerator when
@@ -157,7 +154,7 @@ def c_redefinition(var p : CParser; sym : int; binding : CBinding; enumerator : 
     return "" if (!bound_here(p, sym))
     if (enumerator) {
         let name = c_symbol_text(p.unit, sym)
-        return p.scopes.enumerator[sym] ? "redefinition of enumerator '{name}'" : "redefinition of '{name}'"
+        return (p.scopes.word[sym] & C_SCOPE_ENUMERATOR) != 0 ? "redefinition of enumerator '{name}'" : "redefinition of '{name}'"
     }
     return c_redefines_kind(p, sym, binding) ? c_kind_redefinition(c_symbol_text(p.unit, sym)) : ""
 }
@@ -167,19 +164,16 @@ def c_redefinition(var p : CParser; sym : int; binding : CBinding; enumerator : 
 [arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
 def private declare_checked(var p : CParser; sym : int; binding : CBinding; enumerator, check : bool) : string {
     return "" if (sym < 0)
-    if (sym >= length(p.scopes.binding)) {
+    if (sym >= length(p.scopes.word)) {
         scopes_grow(p, sym)
     }
-    let was = p.scopes.binding[sym]
-    let level = p.scopes.level[sym]
-    let was_enumerator = p.scopes.enumerator[sym]
-    if (check && was != CBinding.NONE && level == length(p.scopes.marks) && (enumerator || was_enumerator || was != binding)) {
+    let was = p.scopes.word[sym]
+    let now = (length(p.scopes.marks) << C_SCOPE_LEVEL) | int(binding) | (enumerator ? C_SCOPE_ENUMERATOR : 0)
+    if (check && (was & C_SCOPE_KIND) != 0 && (was >> C_SCOPE_LEVEL) == (now >> C_SCOPE_LEVEL) && (enumerator || was != now)) {
         return c_redefinition(p, sym, binding, enumerator)
     }
-    p.scopes.undo |> push((sym = sym, was = was, level = level, enumerator = was_enumerator))
-    p.scopes.binding[sym] = binding
-    p.scopes.level[sym] = length(p.scopes.marks)
-    p.scopes.enumerator[sym] = enumerator
+    p.scopes.undo |> push((sym = sym, was = was))
+    p.scopes.word[sym] = now
     return ""
 }
 
@@ -199,27 +193,22 @@ def c_old_style_bind(var p : CParser; sym : int) {
 //! or an enumerator's; "" for none.
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions"), cold_path]
 def c_old_style_redefinition(var p : CParser; sym : int) : string {
-    return "" if (sym < 0 || sym >= length(p.scopes.binding))
+    return "" if (sym < 0 || sym >= length(p.scopes.word))
     let outer = length(p.scopes.marks) - 1
-    var binding = p.scopes.binding[sym]
-    var level = p.scopes.level[sym]
-    var enumerator = p.scopes.enumerator[sym]
+    var word = p.scopes.word[sym]
     for (at in range(p.scopes.marks[outer], length(p.scopes.undo))) {
-        let entry = p.scopes.undo[at]
-        if (entry.sym == sym) {
-            binding = entry.was
-            level = entry.level
-            enumerator = entry.enumerator
+        if (p.scopes.undo[at].sym == sym) {
+            word = p.scopes.undo[at].was
             break
         }
     }
-    let here = binding != CBinding.NONE && level == outer
-    return here && (enumerator || binding != CBinding.ORDINARY) ? c_kind_redefinition(c_symbol_text(p.unit, sym)) : ""
+    let here = (word & C_SCOPE_KIND) != 0 && (word >> C_SCOPE_LEVEL) == outer
+    return here && (word & (C_SCOPE_KIND | C_SCOPE_ENUMERATOR)) != int(CBinding.ORDINARY) ? c_kind_redefinition(c_symbol_text(p.unit, sym)) : ""
 }
 
 //! the innermost scope binds symbol `sym` already, as an enumerator or as another kind than `binding`
 def c_redefines_kind(p : CParser; sym : int; binding : CBinding) : bool =>
-    bound_here(p, sym) && (p.scopes.enumerator[sym] || p.scopes.binding[sym] != binding)
+    bound_here(p, sym) && (p.scopes.word[sym] & (C_SCOPE_KIND | C_SCOPE_ENUMERATOR)) != int(binding)
 
 //! clang's error where a declaration binds `name` as another kind than the innermost scope binds it
 def c_kind_redefinition(name : string) : string => "redefinition of '{name}' as different kind of symbol"
@@ -262,17 +251,21 @@ def c_identifier_list_redefinition(var p : CParser; head, sym : int) : string {
 
 // symbol `sym` is bound by a declaration of the innermost scope
 def private bound_here(p : CParser; sym : int) : bool =>
-    sym >= 0 && sym < length(p.scopes.binding) && p.scopes.binding[sym] != CBinding.NONE && p.scopes.level[sym] == length(p.scopes.marks)
+    sym >= 0 && sym < length(p.scopes.word) && (p.scopes.word[sym] & C_SCOPE_KIND) != 0 && (p.scopes.word[sym] >> C_SCOPE_LEVEL) == length(p.scopes.marks)
 
 //! What symbol `sym` means where the parser stands.
-def c_binding(p : CParser; sym : int) : CBinding => sym >= 0 && sym < length(p.scopes.binding) ? p.scopes.binding[sym] : CBinding.NONE
+def c_binding(p : CParser; sym : int) : CBinding {
+    let kind = sym >= 0 && sym < length(p.scopes.word) ? p.scopes.word[sym] & C_SCOPE_KIND : 0
+    return kind == int(CBinding.TYPEDEF) ? CBinding.TYPEDEF : kind == int(CBinding.ORDINARY) ? CBinding.ORDINARY : CBinding.NONE
+}
 
 //! A `prototype_bindings` entry's binding for symbol `sym`, which the innermost scope binds:
 //! `C_PROTOTYPE_ENUMERATOR` for an enumerator's, else its `CBinding`.
-def c_prototype_binding(p : CParser; sym : int) : int => p.scopes.enumerator[sym] ? C_PROTOTYPE_ENUMERATOR : int(p.scopes.binding[sym])
+def c_prototype_binding(p : CParser; sym : int) : int =>
+    (p.scopes.word[sym] & C_SCOPE_ENUMERATOR) != 0 ? C_PROTOTYPE_ENUMERATOR : p.scopes.word[sym] & C_SCOPE_KIND
 
 //! Symbol `sym` names a typedef where the parser stands.
-def c_is_typedef(p : CParser; sym : int) : bool => sym >= 0 && sym < length(p.scopes.binding) && p.scopes.binding[sym] == CBinding.TYPEDEF
+def c_is_typedef(p : CParser; sym : int) : bool => sym >= 0 && sym < length(p.scopes.word) && (p.scopes.word[sym] & C_SCOPE_KIND) == int(CBinding.TYPEDEF)
 
 //! Open the parser over the tokens of `text`, named `name`, with an empty tree and the typedef
 //! names clang declares before every unit of the dialect (`msvc` for the Windows triple, else
@@ -293,10 +286,8 @@ def c_parser_open_source(var p : CParser; var provider : PpFileProvider?; main :
 def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
     p.ast.nodes |> clear()
     p.ast.nodes |> reserve(length(p.unit.toks))
-    p.scopes.binding |> clear()
+    p.scopes.word |> clear()
     p.scopes.undo |> clear()
-    p.scopes.level |> clear()
-    p.scopes.enumerator |> clear()
     p.scopes.marks |> clear()
     p.pos = 0
     p.last = length(p.unit.toks) - 1

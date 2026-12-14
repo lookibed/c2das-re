@@ -179,7 +179,7 @@ def c_side_dump(p : CParser) : string {
         w |> write("fp {p.fp} eval_set={p.fp_eval_set} state={p.fp_state}\n")
         w |> write("refusal={p.refusal} int128={p.int128_names} cut={p.cut} failed_at={p.failed_at} held_at={p.held_at}\n")
         w |> write("decl_start={p.decl_start} body_at={p.body_at} items={p.items} prefix={p.prefix}\n")
-        for (sym in range(p.failed ? 0 : length(p.scopes.binding))) {
+        for (sym in range(p.failed ? 0 : length(p.scopes.word))) {
             let binding = c_binding(p, sym)
             if (binding != CBinding.NONE) {
                 w |> write("binding {sym}={binding}\n")
