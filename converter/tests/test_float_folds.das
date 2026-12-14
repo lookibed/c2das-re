@@ -125,7 +125,7 @@ def test_fp_kept_tiers(t : T?) {
     var dir_error : string
     let work_root = create_temp_directory("c2das_fp_kept", dir_error)
     t |> equal(dir_error, "")
-    t |> run("a zero operand of a float `x + 0.0f`, `0.0f + x`, `0.0f - x`, `x - -0.0f` and a volatile `v += 0.0f`, `v -= -0.0f` gives the zero result C's sign, run-time and literal operands, a block clang's full instruction selector takes among them; double, compound, long double and control rows, a program global on the variable's name, as natively on the four tiers through both dumpers") @(t : T?) {
+    t |> run("a zero operand of a float `x + 0.0f`, `0.0f + x`, `0.0f - x`, `x - -0.0f` and a volatile `v += 0.0f`, `v -= -0.0f` gives the zero result C's sign, run-time and literal operands, integer operands past INT64_MAX, at its edges and an offsetof the C-IR spells in hex, which are no zero, a block clang's full instruction selector takes among them; double, compound, long double and control rows, a program global on the variable's name, as natively on the four tiers through both dumpers") @(t : T?) {
         for (dumper in ["a", "c"]) {
             tiers_native(t, work_root, "float_folds_zero_ops", dumper)
         }
@@ -147,6 +147,14 @@ def test_fp_kept_text(t : T?) {
         for (kept in ["x - 0f", "d + 0.0lf", "i + 0"]) {
             t |> success(res.das_text |> contains(kept), "{kept} in:\n{res.das_text}")
         }
+    }
+    t |> run("an integer operand past INT64_MAX or a nonzero offsetof (hex in the C-IR) in a float sum keeps its literal; an integer zero converts to +0.0 as `0.0f` does and takes the variable") @(t : T?) {
+        let paths <- written(work_root, "ints", [("ints.c", "struct Z \{ char c; char d[4]; \};\nfloat f(float x) \{ return x + 18446744073709551615ull; \}\nfloat g(float x) \{ return x + __builtin_offsetof(struct Z, d[1]); \}\nfloat h(float x) \{ return x + 0; \}\nint main(void) \{ return (int)(f(1.0f) + g(1.0f) + h(1.0f)); \}\n")])
+        let res <- convert(paths[0], path_join(work_root, "ints_out"), "linux", "", "")
+        t |> equal(res.error, "")
+        occurs(t, res.das_text, "var private c2das_fp_zero_f : float = 0.0f\n", 1)
+        occurs(t, res.das_text, "c2das_fp_zero_f", 2)
+        t |> success(res.das_text |> contains("x + float(18446744073709551615ul)"), res.das_text)
     }
     t |> run("a header macro's def its header's module holds declares the variable its body reads there; the module calling it declares it too, as `[c_macro]` spells the body at the call; the program prints as natively on the four tiers") @(t : T?) {
         let header = "struct zadd_rec \{ float v; \};\n#define ZADD(v) ((v) + 0.0f)\nfloat other(struct zadd_rec *p);\n"
