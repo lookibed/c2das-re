@@ -2232,7 +2232,7 @@ def private unary(var p : CParser) : int {
     if (k == int(CTok.AND_AND)) {
         refuse(p, "a label address (&&label)")
         return -1
-    } elif (k == int(CTok.LPAREN) && paren_type_at(p, p.pos + 1)) {
+    } elif (k == int(CTok.LPAREN) && p.unit.toks[min(p.pos + 1, p.last)].kind != int(CTok.ALIGNAS) && type_starts_at(p, p.pos + 1)) {
         return paren_compound_literal(p)
     } elif (!is_prefix(k)) {
         return postfix(p, primary(p))
