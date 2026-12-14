@@ -101,16 +101,29 @@ def test_ab_classes(t : T?) {
     t |> success(starts_with(ab_summary("x", totals), "corpus x: listed 3 compared 2 pp-fails 1 differing 1\n"))
 }
 
-[test(description = "the corpora: fixtures lists the oracle's .c units, types-fixtures compare/types' units, converter-fixtures the converter tests' fixtures, the program corpora their units with the lane's flags; an unknown corpus is an error, never an empty set")]
+// the number of `.c` files directly in folder `folder` of the tree
+def private c_file_count(folder : string) : int {
+    var count = 0
+    dir(folder) $(name) {
+        count += ends_with(name, ".c") ? 1 : 0
+    }
+    return count
+}
+
+[test(description = "the corpora: fixtures lists the oracle's .c units and types-fixtures compare/types' units (each as many as its folder's .c files counted from the tree, and at least 17 and 15), converter-fixtures the converter tests' fixtures, the program corpora their units with the lane's flags; an unknown corpus is an error, never an empty set")]
 def test_ab_corpora(t : T?) {
     var error = ""
     let work = "compare/work/parser_ab_corpora"
     let fixtures <- ab_corpus_units(get_full_file_name("."), "fixtures", work, error)
     t |> equal(error, "")
-    t |> equal(length(fixtures), 17)
+    let fixture_files = c_file_count("compare/parse/fixtures")
+    t |> success(fixture_files >= 17, "compare/parse/fixtures .c files: {fixture_files}")
+    t |> equal(length(fixtures), fixture_files)
     let types <- ab_corpus_units(get_full_file_name("."), "types-fixtures", work, error)
     t |> equal(error, "")
-    t |> equal(length(types), 15)
+    let type_files = c_file_count("compare/types/fixtures")
+    t |> success(type_files >= 15, "compare/types/fixtures .c files: {type_files}")
+    t |> equal(length(types), type_files)
     let converter <- ab_corpus_units(get_full_file_name("."), "converter-fixtures", work, error)
     t |> equal(error, "")
     t |> success(length(converter) > 200, "{length(converter)}")
