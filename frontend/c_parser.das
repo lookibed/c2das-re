@@ -1350,7 +1350,7 @@ def private typeof_or_alignas(var p : CParser) : int {
     p.pos++
     take(p, CTok.LPAREN)
     var n = -1
-    if (paren_type_at(p, p.pos)) {
+    if (p.unit.toks[p.pos].kind != int(CTok.ALIGNAS) && type_starts_at(p, p.pos)) {
         let t = c_type_name(p, true)
         n = node(p, is_typeof ? CNode.SPEC_TYPEOF_TYPE : CNode.SPEC_ALIGNAS_TYPE, at, 0, t)
     } else {
