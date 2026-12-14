@@ -9,27 +9,27 @@ require daslib/apply
 require bison/bison_parser
 require ../c_grammar.das
 require ../c_dump.das
+require _lr_counts_input
 
 //! The LR driver's operation counts over one self-contained unit, pinned exactly: the grammar's
 //! `counted` twin `c_lr_parse_counted` reads the unit, so a change of the driver or of the grammar
 //! that adds work per token changes a total here. The unit includes no file and is read with no
 //! include path and no predefines, so the own headers and the predefined tables cannot move a count.
 
-// the unit: converter/tests/fixtures/p5_lua_exprs.c with its #include lines replaced by the
-// declarations it uses
-let private FIXTURE = "frontend/tests/fixtures/lr_counts_lua_exprs.c"
+// the unit's text, LR_COUNTS_INPUT's lines each ended by a newline
+let private FIXTURE = "{join(LR_COUNTS_INPUT, "\n")}\n"
 
-// one read of the fixture: its tree's dump, and with `counted` the counts the read adds to the
+// one read of the unit: its tree's dump, and with `counted` the counts the read adds to the
 // twin's global context, by counter name
 struct private UnitRead {
     tree : string
     counts : table<string; int64>
 }
 
-def private read_unit(path : string; counted : bool) : UnitRead {
+def private read_unit(text : string; counted : bool) : UnitRead {
     var out : UnitRead
     var mem = new PpMemoryProvider()
-    mem->add("main.c", fread(path))
+    mem->add("main.c", text)
     var p : CLrParser
     p.counted = counted
     c_parser_open_source(p.lexer.cp, mem, "main.c", array<string>(), array<string>())
@@ -44,7 +44,7 @@ def private read_unit(path : string; counted : bool) : UnitRead {
     return <- out
 }
 
-[test(description = "the LR driver's operation counts over one self-contained unit (frontend/tests/fixtures/lr_counts_lua_exprs.c, which includes no file, read from memory with no include path and no predefines), read by the counted twin on a warm context, are pinned exactly - no production test, no stack growth and no refusal among them, every declaration ending before the token after it (ends_before) - and the twin's tree equals the plain parse's")]
+[test(description = "the LR driver's operation counts over one self-contained unit (frontend/tests/_lr_counts_input.das's text, which includes no file, read from memory with no include path and no predefines), read by the counted twin on a warm context, are pinned exactly - no production test, no stack growth and no refusal among them, every declaration ending before the token after it (ends_before) - and the twin's tree equals the plain parse's")]
 def test_c_lr_counts(t : T?) {
     let plain <- read_unit(FIXTURE, false)
     t |> success(!starts_with(plain.tree, "error: "), slice(plain.tree, 0, 300))
