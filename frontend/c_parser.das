@@ -168,9 +168,7 @@ def c_redefinition(var p : CParser; sym : int; binding : CBinding; enumerator : 
 def private declare_checked(var p : CParser; sym : int; binding : CBinding; enumerator, check : bool) : string {
     return "" if (sym < 0)
     if (sym >= length(p.scopes.binding)) {
-        p.scopes.binding |> resize(sym + 256)
-        p.scopes.level |> resize(sym + 256)
-        p.scopes.enumerator |> resize(sym + 256)
+        scopes_grow(p, sym)
     }
     let was = p.scopes.binding[sym]
     let level = p.scopes.level[sym]
