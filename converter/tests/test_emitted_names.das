@@ -138,3 +138,14 @@ def test_rename_text(t : T?) {
     t |> success(find(text, "var plain : int = 2") >= 0, text)
     t |> success(find(text, "c2das_empty2 + c2das_empty1 + plain") >= 0, text)
 }
+
+[test(description = "a program's own c_qsort, a function of parameters named like a c_runtime export, takes a free name, so C's qsort call still reaches the library sort and the program's calls its own, as natively on the four tiers through both dumpers", timeout = 1200)]
+def test_library_call_beside_own_function(t : T?) {
+    let c_text = "#include <stdio.h>\n#include <stdlib.h>\nstatic int cmp(const void *a, const void *b) \{ return *(const int *)a - *(const int *)b; \}\nvoid c_qsort(void *b, size_t n, size_t s, int (*f)(const void *, const void *)) \{ printf(\"mine %zu\\n\", n); \}\nint main(void) \{ int a[3] = \{3, 1, 2\}; qsort(a, 3, sizeof(int), cmp); printf(\"%d %d %d\\n\", a[0], a[1], a[2]); c_qsort(a, 3, sizeof(int), cmp); return 0; \}\n"
+    let c_path = write_unit(path_join(test_temp_dir(), "own_c_qsort"), c_text)
+    for (path in fixed_array("a", "c")) {
+        t |> run(path) @(t : T?) {
+            runs_native(t, c_path, path, ["interp", "jit", "exe", "aot"])
+        }
+    }
+}

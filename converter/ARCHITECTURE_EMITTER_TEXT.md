@@ -44,7 +44,9 @@ and with every public name of the c_runtime modules it requires (`C_RUNTIME_EXPO
 they are `emitted_names`, C `main` aside (the wrapper's `c_main`). A function or object the
 program defines, or a record or enum, named like one takes the first numbered name no
 identifier of the program spells (`c2das_empty1`), and so does every declaration and reference
-of that name, a parameter's or local's of it included, so C's scopes stay as they were; a
+of that name, a parameter's or local's of it included, so C's scopes stay as they were; a function
+of parameters is no exception, since das would bind the emitter's call of the c_runtime name to it
+(a program's `c_qsort` took C's `qsort` call; a call macro's name, `cstr`, too); a
 parameter or local alone of such a name takes the first numbered name its function leaves free.
 A static keeps its name: the unit's stem prefixes it (`a__c2das_empty`), and the link renames a
 static that meets a reserved name (`ARCHITECTURE_LINK.md#link`). The step (`rename_emitted_names`
