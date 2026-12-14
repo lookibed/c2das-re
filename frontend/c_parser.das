@@ -2260,7 +2260,7 @@ def private unary(var p : CParser) : int {
 //! expression
 [arch(at="ARCHITECTURE_PARSER.md#c-expressions")]
 def private cast_expr(var p : CParser) : int {
-    return unary(p) if (kind(p) != int(CTok.LPAREN) || !paren_type_at(p, p.pos + 1))
+    return unary(p) if (kind(p) != int(CTok.LPAREN) || p.unit.toks[min(p.pos + 1, p.last)].kind == int(CTok.ALIGNAS) || !type_starts_at(p, p.pos + 1))
     let at = p.pos
     return -1 if (!enter(p))
     p.pos++
