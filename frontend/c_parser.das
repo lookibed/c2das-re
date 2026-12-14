@@ -260,6 +260,9 @@ def c_identifier_list_redefinition(var p : CParser; head, sym : int) : string {
 def private bound_here(p : CParser; sym : int) : bool =>
     sym >= 0 && sym < length(p.scopes.binding) && p.scopes.binding[sym] != CBinding.NONE && p.scopes.level[sym] == length(p.scopes.marks)
 
+//! What symbol `sym` means where the parser stands.
+def c_binding(p : CParser; sym : int) : CBinding => sym >= 0 && sym < length(p.scopes.binding) ? p.scopes.binding[sym] : CBinding.NONE
+
 //! Symbol `sym` names a typedef where the parser stands.
 def c_is_typedef(p : CParser; sym : int) : bool => sym >= 0 && sym < length(p.scopes.binding) && p.scopes.binding[sym] == CBinding.TYPEDEF
 
@@ -2606,7 +2609,7 @@ def private untyped_start(var p : CParser; at : int; typed : bool; place : CPlac
 [cold_path]
 def private attributed_name(p : CParser; at : int) : bool {
     return (at > 0 && p.unit.toks[at - 1].kind != int(CTok.EXTENSION) && past_attributes(p, at) == p.pos
-        && sym(p) < length(p.scopes.binding) && p.scopes.binding[sym(p)] == CBinding.ORDINARY)
+        && c_binding(p, sym(p)) == CBinding.ORDINARY)
 }
 
 // true past clang's error after an old-style declaration's specifiers from token `at`, with no type specifier
