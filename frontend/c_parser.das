@@ -121,14 +121,20 @@ def c_scope_close(var p : CParser) {
     p.scopes.undo |> resize(mark)
 }
 
+// the typedef-name table grown to hold symbol `sym`
+[cold_path]
+def private scopes_grow(var p : CParser; sym : int) {
+    p.scopes.binding |> resize(sym + 256)
+    p.scopes.level |> resize(sym + 256)
+    p.scopes.enumerator |> resize(sym + 256)
+}
+
 //! Bind symbol `sym` as `binding` in the innermost scope; -1 binds nothing.
 [arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
 def c_declare(var p : CParser; sym : int; binding : CBinding) {
     return if (sym < 0)
     if (sym >= length(p.scopes.binding)) {
-        p.scopes.binding |> resize(sym + 256)
-        p.scopes.level |> resize(sym + 256)
-        p.scopes.enumerator |> resize(sym + 256)
+        scopes_grow(p, sym)
     }
     p.scopes.undo |> push((sym = sym, was = p.scopes.binding[sym], level = p.scopes.level[sym], enumerator = p.scopes.enumerator[sym]))
     p.scopes.binding[sym] = binding
