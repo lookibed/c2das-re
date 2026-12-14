@@ -177,6 +177,22 @@ def private declare_checked(var p : CParser; sym : int; binding : CBinding; enum
     return ""
 }
 
+// symbol `sym` bound as an enumerator in the innermost scope, unless `check` and the scope binds it already: then
+// true and nothing bound, so `c_redefinition` words the error from the unchanged table
+[arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
+def private enumerator_checked(var p : CParser; sym : int; check : bool) : bool {
+    return false if (sym < 0)
+    if (sym >= length(p.scopes.word)) {
+        scopes_grow(p, sym)
+    }
+    let was = p.scopes.word[sym]
+    let now = (length(p.scopes.marks) << C_SCOPE_LEVEL) | int(CBinding.ORDINARY) | C_SCOPE_ENUMERATOR
+    return true if (check && (was & C_SCOPE_KIND) != 0 && (was >> C_SCOPE_LEVEL) == (now >> C_SCOPE_LEVEL))
+    p.scopes.undo |> push((sym = sym, was = was))
+    p.scopes.word[sym] = now
+    return false
+}
+
 //! An old-style definition's name `sym` bound as an ordinary identifier in the innermost scope before its parameter
 //! scope opens - unless the scope binds it already as another kind, whose binding its declaration list then reads as
 //! clang reads it, the redefinition raised after the list (`c_old_style_redefinition`).
@@ -1196,9 +1212,9 @@ def private enumerators(var p : CParser) : int {
             stop(p, value < 0 ? "expected '= constant-expression' or end of enumerator definition" : "expected '\}' or ','")
             break
         }
-        let redefined = declare_checked(p, name, CBinding.ORDINARY, true, !p.failed)
-        if (!empty(redefined)) {
-            failure(p, at, "{c_where(p.unit, at)}: {redefined}")
+        let redefined = enumerator_checked(p, name, !p.failed)
+        if (redefined) {
+            failure(p, at, "{c_where(p.unit, at)}: {c_redefinition(p, name, CBinding.ORDINARY, true)}")
             p.pos = p.last
             break
         }
