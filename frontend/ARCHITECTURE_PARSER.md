@@ -104,7 +104,8 @@ and `c_redefinition` words the error from the unchanged table.
 The table decides each ambiguity at the token where it arises. A `(` opens a cast, a compound
 literal or a `sizeof`/`_Alignof` type operand when the token after it starts a type name: a type
 keyword or qualifier, a tag keyword, `typeof`, an attribute, a refused type word, or an identifier
-bound as a typedef - not `_Alignas`, which clang reads as no type name there (`paren_type_at`). In a
+bound as a typedef - not `_Alignas`, which clang reads as no type name there: each of those sites tests it
+before `type_starts_at`, which counts `_Alignas` for the places a declaration starts. In a
 list of specifiers an identifier is a typedef name only while no type specifier came before it, so in
 `(long T)` the `T` is no type: it is left for the declarator, where a type name has no place for it.
 

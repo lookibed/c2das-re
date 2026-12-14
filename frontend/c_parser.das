@@ -963,10 +963,6 @@ def private type_starts_at(p : CParser; t : int) : bool {
         || (k == int(CTok.IDENTIFIER) && c_is_typedef(p, tok.sym)))
 }
 
-//! token `t`, right after a `(`, starts the parenthesised type name of a cast, a compound literal,
-//! `sizeof`, `_Alignof`, `typeof` or `_Alignas`: an alignment specifier starts none (clang)
-def private paren_type_at(p : CParser; t : int) : bool => p.unit.toks[min(t, p.last)].kind != int(CTok.ALIGNAS) && type_starts_at(p, t)
-
 //! `__attribute__((...))` at the cursor, kept whole: its node spans its tokens to the `)` that
 //! balances the first `(`
 def private attribute(var p : CParser) : int {

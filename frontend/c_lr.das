@@ -335,7 +335,7 @@ def private type_start(cp : CParser; t : int) : bool {
         || (k == int(CTok.IDENTIFIER) && c_is_typedef(cp, tok.sym)))
 }
 
-//! token `t`, right after a `(`, starts a parenthesised type name, as the RD parser's `paren_type_at` decides it
+//! token `t`, right after a `(`, starts a parenthesised type name, as the RD parser decides it: `_Alignas` starts none
 def private paren_type_start(cp : CParser; t : int) : bool => cp.unit.toks[min(t, cp.last)].kind != int(CTok.ALIGNAS) && type_start(cp, t)
 
 //! The class bits of a token kind the adapter reads in `SCAN_CLASS` (`#c-lr-lexer`): it starts a
