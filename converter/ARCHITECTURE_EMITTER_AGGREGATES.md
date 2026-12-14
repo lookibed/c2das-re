@@ -234,9 +234,9 @@ that one's value is a private wrapper the module emits once after its functions
 direct call passes and returns them (`call_argument`, `library_call`: a `FILE *` as `void?`, a
 record pointer result reinterpreted, a narrow `long` widened): `strlen__fn` and `fopen__fn` call
 the crt bind, a variadic one's `fprintf__va_list` its list-taking twin (`c_vfprintf`,
-`LIBC_LIST_TWINS`: `printf`, `fprintf`, `sprintf`, `snprintf`, `fscanf`, `sscanf`). A variadic
-function with no twin (`scanf`), one with a callback parameter (`qsort`, `signal`) and a c_runtime
-function the call lowering spells its own way (`vfprintf`, `exit`) fail closed.
+`LIBC_LIST_TWINS`: `printf`, `fprintf`, `sprintf`, `snprintf`, `fscanf`, `sscanf`, `scanf`). A variadic
+function with no twin (POSIX's `execl`, which nothing maps), one with a callback parameter (`qsort`, `signal`) and a c_runtime
+function the call lowering spells its own way (`exit`) fail closed; each twin itself (`vprintf`, `vfprintf`, `vsprintf`, `vsnprintf`, `vfscanf`, `vsscanf`, `vscanf`) is `<twin>__fn`, its `va_list` passed as a call passes it (`va_rest`). A dumper's wrapper of a variadic library function the program redeclares with another result (`forwards_list`: static, one `return` at its own place of the library call on its fixed parameters, callee and arguments bare references) calls the twin with its own trailing arguments, which C cannot spell; a call the program writes never matches, as clang's C-IR of it reads the callee through a `FunctionToPointerDecay` cast and each parameter through an `LValueToRValue` cast.
 
 ### Initialization loops {#initialization-loops}
 
@@ -278,8 +278,8 @@ agree on every defined program); a function type's `va_list` position is `var` a
 `int (*)(va_list)` holds such a function. A library function taking a `va_list` takes
 `va_rest(v)`, the arguments from the cursor on (F36): `vprintf`, `vsprintf`, `vsnprintf`,
 `vfprintf` and `vsscanf` are `c_vprintf`, `c_vsprintf`, `c_vsnprintf`, `c_vfprintf` (the stream
-a `void?`), `c_vsscanf` and `c_vfscanf` (`vfscanf`), and `sscanf` and `fscanf` are the
-`[variadic]` fronts of `c_runtime/scanf`. A module reaching the printf or the scanf family opens
+a `void?`), `c_vsscanf`, `c_vfscanf` (`vfscanf`) and `c_vscanf` (`vscanf`), and `sscanf`, `fscanf`
+and `scanf` are the `[variadic]` fronts of `c_runtime/scanf`. A module reaching the printf or the scanf family opens
 with `[init] def private c2das_dialect`, its first `[init]`, setting `c_long_bits` to the
 dialect's `long` width, which every `l` directive then reads. `sizeof(va_list)` is clang's size. Fail closed: `va_arg` of a
 marshal-only record or of a `va_list`; a marshal-only record or a `va_list` passed through

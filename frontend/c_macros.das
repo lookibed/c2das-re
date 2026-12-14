@@ -917,5 +917,8 @@ def c_macros_close(var r : CTypes; var p : CParser) {
         for (u in st.fn_macro) {
             number_use(r, p.unit.pp, p.unit, nb, u)
         }
+        if (st.s == "case" || st.s == "default" || st.s == "label") {
+            delete st.fn_macro
+        }
     })
 }

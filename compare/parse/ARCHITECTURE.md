@@ -33,6 +33,17 @@ the meaning of the program is left to it (section 3).
   exit 1, never an empty set. Exit 0 when the parser refused no unit and every difference has a
   named cause. It states the context stack the parser needs (`options
   stack`, `frontend/ARCHITECTURE_PARSER.md` section 19) and room for the reductions' recursion.
+- `parser_ab.das` - the parser A/B comparison (section 8): a unit read by the RD parser and by the
+  LR grammar (`ab_unit`), the two readings' class (`ab_class`, `ab_compare`), a corpus's totals and
+  summary (`AbTotals`, `ab_summary`, `ab_bad`), the corpora (`ab_corpus_units`) and the command
+  line's run (`AbArgs`, `run_parser_ab`). It starts no process.
+- `ab.das` - its command line, from the repository root with `das`: `--corpus <name>` (repeatable,
+  section 8 names them), units named after the flags, `--quiet` (only the units that are not
+  `EQUAL`), `--from N --count M` (a slice of each corpus's sorted units), `--work <folder>` (the
+  csmith programs and forced-include wrappers, default `compare/work/parser-ab`), `--print-count`
+  (each corpus's unit count, nothing compared). Exit 1 on any difference, an unknown corpus or a
+  missing folder or fetch. The preflight lane `parser-ab` runs it a slice of 200 units to a
+  process, 50 for `csmith`, whose generated programs are larger.
 - `fixtures/` - a unit per construct family, each with the verdict the tests expect:
   `expressions.c` (every expression form, as file-scope initializers), `types.c` (type names,
   declarators, storage classes), `typedefs.c` (the typedef table's effect), `static_assert.c`,
@@ -45,7 +56,7 @@ the meaning of the program is left to it (section 3).
   `causes.c` (a builtin and a merged redeclaration, `differs` by named causes only);
   `refused.c` (`construct refused`); `imaginary.c` (a GNU imaginary constant, an `imaginary` leaf on both sides, `same`);
   `clang_refuses.c` (`clang refused`).
-- The tests are `compare/tests/test_parse_oracle.das`.
+- The tests are `compare/tests/test_parse_oracle.das` and `compare/tests/test_parser_ab.das`.
 
 ## 2. Places {#places}
 
@@ -231,3 +242,40 @@ Any other difference on such a line has no cause and counts as unnamed. A differ
 cause is the only kind that lets the walk go on past its line, and its line names the same entity
 on both sides, so a named cause never stops the comparison of the lines after it.
 
+
+## 8. The parser A/B comparison {#parser-ab}
+
+Dumper C reads a unit with the parser `C2DAS_PARSER` names (`frontend/ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch`),
+and the LR grammar replaces the RD parser only when both read every unit alike. `ab_unit` opens the
+unit as `dumper_c_tu` opens it - the linux predefines, the own headers searched as system ones, the
+features table, the file's folder its program root and `file_macro_map` over it - once per parser,
+and compares the two token streams first: a difference there is the unit's difference, since each
+parser must read the same tokens. Each reading is the tree's `c_tree_dump` (or the error, whose text
+holds its `file:line:col`), the end cursor, the typedef-name table over every identifier, the scope
+binding count and `c_side_dump`; after an error, the prefix `c_parse_prefix` re-reads by the same
+parser, as `c_ir_unit_error` re-reads it, its tree appended. A unit is `EQUAL`, `DIFF` (both read
+it, the texts differ), `RD-REFUSES-ONLY`, `LR-REFUSES-ONLY`, `BOTH-REFUSE-SAME`,
+`BOTH-REFUSE-DIFFERENT`, or `PP-FAILS` when the preprocessing reports an error - its readings still
+compared, and a difference there still fails the run. The summary prints listed = compared +
+PP-FAILS and every class's count, so no unit passes by not being read. A corpus is read a slice to
+a process: one process over a whole corpus keeps every unit's heap to its end.
+
+The lane compares parses, not conversions, so its corpora are every C corpus of the project, each
+unit opened with the flags its own lane converts it under: `-D` entries after the predefines, `-I`
+folders before the own headers (searched as user folders, the own headers as system ones), a forced
+`-include` read first through the wrapper `forced_include_unit` writes, as the token oracle reads it;
+`-std=` and `-x` stay clang's, since the converter's sidecar carries no standard. The corpora:
+`compare/types/fixtures`, `c-testsuite` and `gcc-torture` (`compare/types`, under the linux and the
+msvc dialect, so the lane reads these three under both - `--dialect`, the predefines and features
+`dumper_c_tu` takes), `converter/tests/fixtures` (the converter tests' `--dumper c` units among
+them), the oracle's own `fixtures`, and the program corpora with the token oracle's units and flags
+(`pp6_corpus`, `ARCHITECTURE_TOKEN_ORACLE.md`'s full set): `lua`, `doom` (PureDOOM's 62 units and
+the headless host under `doom/doom.c2das`), `chibicc` (the compiler under `chibicc/chibicc.c2das`)
+and `projects` (each translation unit and bench unit of the Rust checkout's projects, with their
+include folders, both sides' defines and forced includes). `chibicc-tests` is chibicc's `test/*.c`
+under its Makefile's `-Iinclude -Itest`, and `csmith` the programs of the csmith run's ratchet
+seeds, generated per slice into `--work` as the csmith run generates them. The ports variants add
+no unit: a variant overlays knobs that change no preprocessing over its program's sidecar, so Lua's
+and PureDOOM's are the `lua` and `doom` units and every other variant's are its project's
+`projects` units, one (source, flags) pair read once. A refused unit's line names the
+preprocessor's message (`PP-FAILS`) or the parser's error, so every refusal is listed by name.

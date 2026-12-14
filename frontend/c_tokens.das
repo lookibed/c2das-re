@@ -176,11 +176,13 @@ struct CToken {
     read_file : int     //!< an index of the preprocessor's `names`; a preprocessed unit's tokens have only their presumed place
     read_line : int
     expanded : bool
+    at_bol : bool       //!< the first token of its line as clang's lexer marks it: a comment counts as one space, a line splice joins its lines, an expansion's first token takes its macro name's mark
     call : int = -1     //!< the outermost macro call whose expansion made it, an index of the expansion's `calls`; -1 for none
     made_by : int = -1  //!< the innermost macro call whose expansion made it; -1 for none
     copy : int          //!< an index of the expansion's `copies`; 0 for none
     annot : CAnnot      //!< of an `UNKNOWN` token, the pragma annotation it is
     annot_pragma : int = -1 //!< of a `fp` or `loop` annotation, its entry in the preprocessor's `pragmas`
+    system_header : bool //!< its expansion place is a system header's line, as its inclusion read it (`pp_system_line`)
 }
 
 //! The annotation token clang's preprocessor hands its parser for a pragma that parser takes: the
@@ -279,6 +281,62 @@ def c_file_name(unit : CUnit; file : int) : string => unit.pp.names[file]
 def c_where(unit : CUnit; t : int) : string {
     let tok = unit.toks[t]
     return "{c_file_name(unit, tok.file)}:{tok.line}:{tok.col}"
+}
+
+//! `file:line:col` of an error at token `t`: `c_where`, the end of input where clang places it (`c_end_where`).
+[cold_path]
+def c_error_where(unit : CUnit; t : int) : string =>
+    t == length(unit.toks) - 1 && unit.toks[t].kind == int(CTok.EOF) ? c_end_where(unit) : c_where(unit, t)
+
+//! `file:line:col` where clang places the end of input: at the main file's last newline when the file ends
+//! with one - a `\r\n`'s `\r`, a line splice's newline too - else past its last byte - past trailing blanks, comments and empty lines, unlike the end of the
+//! last token, which the EOF token keeps; the line splices before it and a line marker's presumed lines counted.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def c_end_where(unit : CUnit) : string {
+    let lx & = unsafe(unit.pp.lx)
+    let len = lx.flex.len
+    let k = length(lx.splices)
+    return end_in_splice(unit) if (k > 0 && lx.splices[k - 1].at == len)
+    let ends_line = len > 0 && int(lx.flex.bytes[len - 1]) == '\n'
+    let crlf = ends_line && len > 1 && int(lx.flex.bytes[len - 2]) == '\r'
+    let at = ends_line ? len - (crlf ? 2 : 1) : len
+    var start = at
+    while (start > 0 && int(lx.flex.bytes[start - 1]) != '\n') {
+        start--
+    }
+    var line = lx.flex.line - (ends_line ? 1 : 0)
+    var col = at - start + 1
+    if (k > 0) {
+        line += k
+        col = lx.splices[k - 1].at >= start ? at - lx.splices[k - 1].at + 1 : col
+    }
+    return "{c_file_name(unit, unit.pp.state.pname)}:{int(uint(line) + unit.pp.state.line_delta)}:{col}"
+}
+
+// `c_end_where` of a main file that ends with a line splice: the place of the splice's newline - its `\r` before a
+// `\n` - on the line of its backslash
+[cold_path]
+def private end_in_splice(unit : CUnit) : string {
+    let lx & = unsafe(unit.pp.lx)
+    let len = lx.flex.len
+    let k = length(lx.splices)
+    var start = len
+    while (start > 0 && int(lx.flex.bytes[start - 1]) != '\n') {
+        start--
+    }
+    var line_start = start
+    for (sp in lx.splices) {
+        break if (sp.at >= start)
+        line_start = start + sp.orig - sp.at
+    }
+    for (j in range(k - 1)) {
+        line_start = lx.splices[j].at >= start ? lx.splices[j].orig : line_start
+    }
+    let r = length(lx.removed)
+    let crlf = r >= 2 && int(lx.removed[r - 2]) == '\r'
+    let newline = lx.splices[k - 1].orig - (crlf ? 2 : 1)
+    let line = lx.flex.line + k - 1
+    return "{c_file_name(unit, unit.pp.state.pname)}:{int(uint(line) + unit.pp.state.line_delta)}:{newline - line_start + 1}"
 }
 
 //! The name of token kind `k` as a message spells it: a punctuator or a keyword's first spelling;
@@ -413,8 +471,8 @@ def private kept(var unit : CUnit; kind : int) : CToken {
     let as_read = unit.pp.expansion != null
     var tok = CToken(kind = kind, sym = out.tok.sym, spelled = out.spelled, buffer = out.buffer, at = out.at, len = out.len,
                      file = out.pname, line = int(out.pline), col = at.col, read_file = as_read ? unit.pp.files[at.file].name : out.pname,
-                     read_line = as_read ? at.line : int(out.pline), expanded = out.call >= 0, call = call,
-                     made_by = out.call, copy = out.copy)
+                     read_line = as_read ? at.line : int(out.pline), expanded = out.call >= 0, at_bol = out.tok.at_bol, call = call,
+                     made_by = out.call, copy = out.copy, system_header = pp_system_line(unit.pp, at.file, at.line))
     if (out.spelled == PpSpelled.scratch || out.spelled == PpSpelled.symbol) {
         let span = pp_token_span(unit.pp)
         tok.spelled = PpSpelled.scratch
@@ -644,6 +702,18 @@ def c_expansion_end(unit : CUnit; call : int) : string {
     return "{c_file_name(unit, c.pname)}:{int(c.end_pline)}:{c.end_col + (named ? c.name.len : 1)}"
 }
 
+//! `file:line:col` where clang places a token missing before token `t`: at the end of the token
+//! before it - past the line splices inside it -, the end of the expansion that token ends (`c_expansion_end`), or `t`'s own place when
+//! the outermost expansion that made the token before made `t` too
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags"), cold_path]
+def c_missing_place(unit : CUnit; t : int) : string {
+    let last = unit.toks[t - 1]
+    let spliced = last.call < 0 && last.spelled == PpSpelled.source ? pp_spliced_end(unit.pp, last.buffer, last.at, last.len) : int2(0, 0)
+    return (spliced.x > 0 ? "{c_file_name(unit, last.file)}:{last.line + spliced.x}:{spliced.y}"
+        : last.call < 0 ? "{c_file_name(unit, last.file)}:{last.line}:{last.col + last.len}"
+        : unit.toks[t].call == last.call ? c_where(unit, t) : c_expansion_end(unit, last.made_by))
+}
+
 //! The index in the unit's tokens of the preprocessor's token `emitted` (its count of the tokens
 //! before it, as a pragma's `emitted` gives it): past one more for each `::` split before it and
 //! each annotation token before it.
@@ -762,7 +832,8 @@ def c_tokens_read(var unit : CUnit) : bool {
             unit.toks |> push(colon) // nolint:STYLE012 - the colons append to the unit's tokens
             unit.toks |> push(CToken(kind = colon.kind, sym = -1, spelled = colon.spelled, buffer = colon.buffer, at = colon.at + 1, len = 1,
                                      read_file = colon.read_file, read_line = colon.read_line, expanded = colon.expanded, call = colon.call, copy = colon.copy,
-                                     made_by = colon.made_by, file = colon.file, line = colon.line, col = colon.expanded ? colon.col : colon.col + 1))
+                                     made_by = colon.made_by, file = colon.file, line = colon.line, col = colon.expanded ? colon.col : colon.col + 1,
+                                     system_header = colon.system_header))
             continue
         } elif (kind == int(CTok.EOF)) {
             unit.err = number_error(unit)

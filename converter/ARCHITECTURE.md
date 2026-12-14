@@ -62,6 +62,7 @@ normative design is `docs/very-detailed-plan.md` (sections 4 and 5) and the expe
   sentinel (`probes/test_stdlib.das`). Nothing here knows the C-IR or the emitter.
 - `cir_emit.das` - the steps after the dump: `cir_to_das` reads one unit's C-IR text and `tu_to_das` emits it under a sidecar and formats it, the emitter's or the reader's error otherwise; `pipeline.das` emits through it and the browser page of `web/ARCHITECTURE.md` section 8 runs it in wasm64. It requires neither `dumper_a` nor `cbind`.
 - `dumper_c.das` - Dumper C behind `--dumper c` (`ARCHITECTURE_DUMPER_C.md`): `dumper_c_tu`, the unit preprocessed by the frontend's own preprocessor under the sidecar's defines and include folders, its C-IR built and placed by `frontend/c_ir.das`, no clang run; the pipeline calls it in process when its host passes it, else in the child `dumper_c_main.das`. `REVIEW.das` holds its closure free of clang, Dumper A and processes. `tests/test_dumper_c.das` and `tests/test_dumper_c_inputs.das` hold it against Dumper A.
+- `import_closure_gate.das` - the import closure check (`ARCHITECTURE_DUMPER_C.md` section 3): `IMPORT_ENTRIES` (Dumper C's driver) and `check_closure`, which `REVIEW.das` and `c_runtime/REVIEW.das` run, so a diff touching either folder checks the closure; `tests/test_review_gate.das` holds it.
 - `dumper_inputs.das` - what both dumpers take besides the unit, clang-free: `DumpInputs`, `predefined_table`, the program root's spelling of a path and `file_macro_map` (`ARCHITECTURE_DUMPER_C.md`, the inputs).
 - `pipeline.das` - `convert(c_path, out_dir, target[, clang, sidecar, param_writes, loops,
   first_member])`: read the sidecar (a `param_writes`, `loops` or `first_member` argument other than "" overrides
@@ -103,7 +104,7 @@ normative design is `docs/very-detailed-plan.md` (sections 4 and 5) and the expe
   every cycle one module of fragments; `source-cut`, the cycles cut by late binding; `single`, one
   module; it wins over the sidecar's `layout` mode, and any other value is a usage error (exit 2).
   One file is one module in each layout. Each `--arg` is one argument of the C `argv` the program
-  `--run` runs gets, in order. `--param-writes` chooses how the emitter writes a scalar or
+  `--run` runs gets, in order, and it inherits `main.das`'s open stdin, its offset shared and a closed one closed: TEMPORARY workaround for lookibed/daScript#113: daslib's spawner gives every child `/dev/null` as stdin, so the converter keeps a duplicate of its own stdin on a descriptor below 10, which the spawner leaves open, and the program starts through `sh`, which moves that duplicate onto descriptor 0 (a terminal, which the timed run's own process group cannot read without being stopped, gives `/dev/null` with a warning on the log). `--param-writes` chooses how the emitter writes a scalar or
   pointer parameter the body assigns, steps or takes the address of: `in-place`, the default and
   the idiomatic form, writes the parameter itself; `copy` writes a local copy, which the
   interpreter runs faster (`ARCHITECTURE_EMITTER.md` section 4). The option wins over the
@@ -117,10 +118,10 @@ normative design is `docs/very-detailed-plan.md` (sections 4 and 5) and the expe
   `addr(p.f)`; `reinterpret`, the record's pointer reinterpreted, which the interpreter runs faster
   (`ARCHITECTURE_EMITTER_ADDRESSES.md`); it wins over the sidecar's `first_member` the same way, as `--switch-dispatch` (`chain`, the default, `goto`, the jump table and the flat case groups of `ARCHITECTURE_EMITTER_CONTROL.md`, or `table`, its flat dense switch) over `switch_dispatch`, `--past-end` (`call`, the default, or `inline`, the conditional of `ARCHITECTURE_EMITTER_ADDRESSES.md`, One past an array's end) over `past_end` and `--fn-macros` (`fold`, the default, or `expand`, every expansion spelled in place, `ARCHITECTURE_EMITTER_MACROS.md`) over `fn_macros`.
 - `benchmarks/bench_for_shapes.das` - the loop-shape race behind section 4
-  (`ARCHITECTURE_EMITTER.md`), run with `dastest -- --bench` under the interpreter and
-  under `-jit`.
+  (`ARCHITECTURE_EMITTER.md`), run with `dastest -- --bench` under the interpreter and under `-jit`.
 - `tests/test_lowerings.das` - the P1 fixtures under `tests/fixtures/p1_*.c`, each converted and run against the native build of the same file by the pinned clang (output and exit code), plus the lowering shapes the text must carry.
 - `tests/test_predefined.das`, `tests/test_own_headers.das` - Dumper A's frontend against the pinned clang (`ARCHITECTURE_DUMPER_MACROS.md`): the predefined-macro tables name by name, the frontend flags, every own libc header alone and all together under them in both dialects, a program over them under both, the folder external under any program root, the refusal of a header it lacks.
+- `tests/test_errno_names.das` - `tests/fixtures/errno_names.c`, the error numbers of the own `<errno.h>` after failing `fopen`, `remove` and `mkdir`: one C-IR from both dumpers, the native output under every tier through Dumper A and under `interp` through Dumper C; `tests/test_exit_flush.das` the same over `tests/fixtures/exit_flush.c` for the bytes of the file the program writes, its stdout and its exit code when it leaves by `exit`, by a return from `main` or by `abort` (code 3 by design).
 - `tests/external/` - headers outside every fixture's folder, so outside its program root: `minmax.h`, which `tests/fixtures/p9_fn_macros.c` includes as an external header's function-like macro.
 - `tests/test_cir_emit.das` - `cir_to_das` over the C-IR of `tests/fixtures/p1_loops.c` and `p2_arrays.c` gives the pipeline's module byte for byte under the defaults and `goto` dispatch; a C-IR that does not read gives the reader's error, and a call to a function no unit defines the emitter's.
 - `tests/test_cli.das` - `main.das` run as a child process over `tests/fixtures/p4_param_writes.c`:
@@ -129,7 +130,7 @@ normative design is `docs/very-detailed-plan.md` (sections 4 and 5) and the expe
   exits 2, as `--first-member` over `tests/fixtures/p7_first_member.c`, `--switch-dispatch` over `tests/fixtures/p7_goto_dispatch.c` (`table` over `tests/fixtures/p9_switch_table.c` in `tests/test_switch_table.das`) and `--fn-macros` over `tests/fixtures/p9_fn_fold.c`; over `tests/fixtures/p5_layout_cut/`: `--layout source`, `source-cut` and `single` reach the
   converter, and a bad value or the old name `scc` exits 2; and over
   `tests/fixtures/p4_main_args.c`: `--arg` reaches the C `argv` under `interp` as the native
-  build's arguments do, under `jit`, under `exe` and under `aot`.
+  build's arguments do, under `jit`, under `exe` and under `aot`; over `tests/fixtures/stdin_sum.c`: `main.das`'s stdin - a file (every tier), a pipe, a closed one, a file at a shared offset, `/dev/null`, a UNIX socket - is the program's as the native build's.
 - `tests/test_sidecar.das` - `read_sidecar` over written `.c2das` files: the `defines` list,
   its function-like entries and the shapes it refuses, the `over_indexed` and `padded` lists and the
   shapes they refuse, the `loops`, `first_member`, `switch_dispatch`, `layout` (as a mode and as an object), `solid_context`, `jit_whole_program`, `strict_aliasing` and `fn_macros` values and the ones

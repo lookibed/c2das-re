@@ -558,6 +558,9 @@ struct Preprocessor {
     system_from : int                   //!< the first folder of `search` clang searches as a system one (`-isystem`), `length(search)` for none
     files : array<PpFile>
     file_of : table<string; int>
+    read_files : array<string>          //!< the identities of the files whose bytes or existence the unit read, once each, in first-touch order: every file opened (`files`), every `#embed` resource and every file the include search or `__has_embed`'s lookup found
+    absent_files : array<string>        //!< the full paths the include search or `__has_embed`'s lookup tried and found no file or device at, once each, in first-try order: a file created at one changes what the unit reads
+    touched : table<string>             //!< every entry of `read_files` and every path tried absent, as tried
     names : array<string>               //!< the presumed file names: every file's path, every `#line` name
     marker_names : array<int>           //!< per open flag-1 line marker, the presumed name in force before it, the open files' in order
     name_of : table<string; int>        //!< per file's own path, its index of `names`
@@ -615,6 +618,7 @@ struct Preprocessor {
     expansion : PpExpansion?            //!< the macro expansion `pp_next_token` hands out through; none: the directive layer's tokens
     buffer_data : array<uint8?>         //!< per buffer id, the first byte of a file's working buffer, valid for the unit's life
     closed : array<array<uint8>>        //!< the working buffers of the closed files, kept so their spellings outlive them
+    closed_splices : table<int; array<PpSplice>> //!< per buffer id of a closed file that held a line splice, its splices
     name_scratch : array<uint8>         //!< a `#line` name unescaped, zero-ended, looked up in place
     unexpanded : array<int>             //!< with no expansion set: the tokens handed out before each undecided conditional line and each `#line` line that names a macro, which only PP.3 reads as clang does
     sym_has_include : int
@@ -726,7 +730,36 @@ def normalized_path(path : string; keep_dots : bool = false) : string {
 // for `#include "h3.h"` from `src/sub/./h2.h`)
 def private searched_path(dir, name : string) : string => normalized_path(empty(dir) ? name : path_join(dir, name), true)
 
+// note the file `identity` names in `read_files`
+def private note_read(var pp : Preprocessor; identity : string) {
+    return if (key_exists(pp.touched, identity))
+    pp.touched |> insert(identity)
+    pp.read_files |> push(identity)
+}
+
+//! whether a file is at `path` (`exists`), as the include search and the `#embed` lookups ask: a
+//! file found is noted in `read_files`, a path that holds no file nor device in `absent_files` by its
+//! full path
+[arch(at="ARCHITECTURE_PP.md#pp-files")]
+def private probe_file(var pp : Preprocessor; path : string) : bool {
+    if (pp.provider->exists(path)) {
+        note_read(pp, pp.provider->identity(path))
+        return true
+    }
+    if (!key_exists(pp.touched, path) && !pp.provider->device(path)) {
+        pp.touched |> insert(path)
+        let dir = pp.provider->identity(dir_name(path))
+        let full = starts_with(dir, "/") ? path_join(dir, base_name(path)) : normalized_path(starts_with(path, "/") ? path : "{getcwd()}/{path}")
+        if (full == path || !key_exists(pp.touched, full)) {
+            pp.touched |> insert(full)
+            pp.absent_files |> push(full)
+        }
+    }
+    return false
+}
+
 def private register_file(var pp : Preprocessor; path, identity : string) : int {
+    note_read(pp, identity)
     let id = length(pp.files)
     pp.files |> emplace(PpFile(path = path, identity = identity, name = name_id(pp, path), guard = -1))
     pp.file_of |> insert(identity, id)
@@ -869,6 +902,9 @@ def private pop_file(var pp : Preprocessor) {
     var syms <- pp.lx.flex.syms
     var diags <- pp.lx.diags
     pp.closed |> emplace(pp.lx.flex.bytes)
+    if (!empty(pp.lx.splices)) {
+        pp.closed_splices[pp.state.buffer] <- pp.lx.splices
+    }
     delete pp.lx.splices
     pp.lx <- frame.lx
     pp.lx.flex.syms <- syms
@@ -1098,6 +1134,31 @@ def held_text(held : array<PpHeld>; text : array<uint8>) : string {
 //! The first byte of working buffer `buffer`, a file's text past translation phase 2 (section 5).
 def pp_buffer_data(pp : Preprocessor; buffer : int) : uint8 const? => pp.buffer_data[buffer]
 
+//! The line splices inside `len` bytes at `at` of the file buffer `buffer`, a token's spelling past translation phase
+//! 2: their count in `x` and, when there is one, the column past the last byte in `y` - the bytes after the last
+//! splice's newline; `int2(0, 0)` for none.
+[arch(at="ARCHITECTURE.md#pp-phases"), cold_path]
+def pp_spliced_end(pp : Preprocessor; buffer, at, len : int) : int2 {
+    return spliced_end(pp.lx.splices, at, len) if (buffer == pp.state.buffer)
+    var r = int2(0, 0)
+    pp.closed_splices |> get(buffer) $(splices) {
+        r = spliced_end(splices, at, len)
+    }
+    return r
+}
+
+// the splices of `splices` inside `len` working-buffer bytes at `at` and the column past the last byte
+def private spliced_end(splices : array<PpSplice>; at, len : int) : int2 {
+    var r = int2(0, 0)
+    for (sp in splices) {
+        break if (sp.at >= at + len)
+        if (sp.at >= at) {
+            r = int2(r.x + 1, at + len - sp.at + 1)
+        }
+    }
+    return r
+}
+
 //! The bytes of token `t`'s spelling: of a file, valid for the unit's life; of a macro body, until
 //! the next `#define` grows the pool; of the expansion's pool, until the next `pp_next_token`; of a
 //! symbol, for the interner's life. An identifier a UCN spells is its name in UTF-8, as clang's
@@ -1276,17 +1337,18 @@ def private next_search_from(pp : Preprocessor) : tuple<from : int; why : string
 }
 
 //! the file `__has_embed`'s `name` names, looked up as clang's `LookupEmbedFile` with no
-//! `--embed-dir`: an absolute name as it stands, a `"..."` one also from the working directory and
-//! the includer's directory, a device file too; "" when none has it
+//! `--embed-dir`: an absolute name as it stands, a `"..."` one from the includer's directory, then
+//! from the working directory, a device file too; "" when none has it
 [arch(at="ARCHITECTURE_EVAL.md#pp-eval-queries")]
 def private embed_file(var pp : Preprocessor; name : string; angled : bool) : string {
     let as_named = normalized_path(name)
     let absolute = starts_with(name, "/")
     return "" if (angled && !absolute)
-    return as_named if (pp.provider->exists(as_named) || pp.provider->device(as_named))
-    return "" if (absolute)
-    let local = normalized_path(path_join(pp.state.dir, name))
-    return pp.provider->exists(local) || pp.provider->device(local) ? local : ""
+    if (!absolute) {
+        let local = normalized_path(path_join(pp.state.dir, name))
+        return local if (probe_file(pp, local) || pp.provider->device(local))
+    }
+    return probe_file(pp, as_named) || pp.provider->device(as_named) ? as_named : ""
 }
 
 //! the answer of `__has_include` (`next`: `__has_include_next`) for the header name of
@@ -1793,20 +1855,20 @@ def private do_undef(var pp : Preprocessor) {
 def private search_file(var pp : Preprocessor; name : string; angled : bool; from : int; var tried : array<string>) : tuple<string; int> {
     if (starts_with(name, "/")) {
         let path = normalized_path(name)
-        return (path, -1) if (pp.provider->exists(path))
+        return (path, -1) if (probe_file(pp, path))
         tried |> push(name)
         return ("", -1)
     }
     if (!angled && from == 0) {
         let dir = pp.state.dir
         let path = searched_path(dir, name)
-        return (path, pp.state.found_at) if (pp.provider->exists(path))
+        return (path, pp.state.found_at) if (probe_file(pp, path))
         tried |> push(dir)
     }
     tried |> reserve(length(tried) + length(pp.search))
     for (i in range(from, length(pp.search))) {
         let path = searched_path(pp.search[i], name)
-        return (path, i) if (pp.provider->exists(path))
+        return (path, i) if (probe_file(pp, path))
         tried |> push(pp.search[i])
     }
     return ("", -1)

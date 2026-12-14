@@ -152,5 +152,5 @@ def program_macro_map(c_path, root, program_dir : string; include_dirs : array<s
 
 //! A dumper run in the caller's process, given a unit, its target, Dumper A's clang (unused by Dumper
 //! C) and its inputs, filling the tree or naming its failure: `dumper_c.das`'s `dumper_c_tu`, which a
-//! host that loads dasFlex hands `pipeline.das`'s `convert`.
+//! host that loads dasFlex and dasBison hands `pipeline.das`'s `convert`.
 typedef DumperCFn = function<(c_path : string; target : CirTarget; clang : string; inputs : DumpInputs; var tu : CirTu; var error : string&) : void>

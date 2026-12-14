@@ -94,6 +94,16 @@ first inclusion, its `#pragma once` mark, its include guard and how often it was
 belongs to one inclusion - its quote directory, its include-path folder, its presumed name - is on
 its `PpFileState` (section 8).
 
+Every file whose bytes or existence the unit reads is in `pp.read_files`, by identity, once, in
+the order first touched: each file opened (`register_file`), and each file a lookup found
+(`probe_file`, the one place the include search, `#include_next`, `#pragma GCC dependency`,
+`__has_include`, `__has_include_next`, `#embed` and `__has_embed` ask `exists`), so an `#embed`
+resource and a query's target are in it, as clang's `-M` lists them. Each path such a lookup tried
+and found no file or device at is in `pp.absent_files`, by full path (its folder's identity and its
+name), once: a query's target that is absent and every earlier candidate of a found file - the
+includer's folder for a `"..."` name, the include-path folders before the one that holds it - since
+a file created there changes what the unit reads; clang's `-M` lists none of them.
+
 ## 8. The include search {#pp-search}
 
 `#include "name"` searches the includer's folder, then the include path in order; `#include <name>`

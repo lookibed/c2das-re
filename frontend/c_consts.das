@@ -57,15 +57,11 @@ def c_constant_expr(var r : CIr; var p : CParser; n : int) : CirExpr? {
 }
 
 // `offsetof(T, m)` of node `node`: Dumper A's node, the record and the index of its direct field,
-// the byte offset kept for the evaluator until `c_exprs_use`
+// the byte offset kept for the evaluator until `c_exprs_use`; a member path (`a.b`, `a[i]`, a
+// member an anonymous member holds) is the `size_t` literal of clang's offset, as Dumper A writes it
 def private offsetof_node(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? {
     let of_t = c_type_name_type(r, p, node.a)
     return null if (of_t < 0 || !c_tag_complete(r, p))
-    let desig = p.ast.nodes[node.b]
-    if (desig.next >= 0) {
-        c_refuse(r, p, node.tok, "an offsetof of a member path (`a.b`, `a[i]`)", ", which Dumper A does not lower")
-        return null
-    }
     let rec = unq(r, of_t)
     if (!key_exists(r.layouts, rec)) {
         c_reject(r, p, node.tok, "an offsetof of other than a complete struct or union")
@@ -74,23 +70,172 @@ def private offsetof_node(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
         c_reject(r, p, node.tok, "an offsetof of a struct or union defined only after it")
         return null
     }
+    let desig = p.ast.nodes[node.b]
     let name = c_symbol_text(p.unit, desig.a)
-    let field = find_index_if(r.pool[rec].fields) $(f) => f.name == name
-    if (field < 0 && !empty(c_member_path(r, rec, name))) {
-        c_refuse(r, p, desig.tok, "an offsetof of a member '{name}' an anonymous member holds", ", which Dumper A does not lower")
+    let path <- c_member_path(r, rec, name)
+    if (empty(path)) {
+        no_member(r, p, rec, name, node.tok)
         return null
-    } elif (field < 0) {
-        c_reject(r, p, desig.tok, "an offsetof of a member '{name}' its record does not have")
-        return null
-    } elif (r.pool[rec].fields[field].is_bitfield) {
-        c_reject(r, p, desig.tok, "an offsetof of a bit-field")
+    } elif (length(path) > 1 || desig.next >= 0) {
+        return offsetof_path(r, p, rec, node.b, node.tok)
+    } elif (r.pool[rec].fields[path[0]].is_bitfield) {
+        c_clang_error(r, c_where(p.unit, desig.tok), "cannot compute offset of bit-field '{name}'")
         return null
     }
+    return new CirExpr(e = "offsetof", t = c_size_t(r), of_t = rec, field = path[0], trait_v = uint64(field_bytes(r, rec, path[0])))
+}
+
+// the byte offset of field `idx` of laid-out pool record `rec`
+def private field_bytes(r : CIr; rec, idx : int) : int64 {
     var bits = 0l
     get(r.layouts, rec) $(l) {
-        bits = l.offsets[field]
+        bits = l.offsets[idx]
     }
-    return new CirExpr(e = "offsetof", t = c_size_t(r), of_t = rec, field = field, trait_v = uint64(bits / 8l))
+    return bits / 8l
+}
+
+// the `size_t` literal of the offset member path `d` (the designator list's first node) of the
+// `offsetof` at token `tok` names in pool record `rec`, each member through the anonymous members
+// that make it visible, each index an integer constant expression; where clang rejects a step, its
+// error in its words at its place: a member the record lacks at the builtin, an index of other than
+// an array at the `]`, any other at the member's name; an index that is no integer constant
+// expression refused at the builtin, where Dumper A refuses it
+def private offsetof_path(var r : CIr; var p : CParser; rec, d, tok : int) : CirExpr? {
+    var bytes = 0l
+    var cur = rec
+    var at = d
+    while (at >= 0) {
+        let dn = p.ast.nodes[at]
+        if (dn.kind == CNode.DESIG_FIELD) {
+            // a later member's name stands past its `.`
+            let place = c_where(p.unit, at == d ? dn.tok : dn.tok + 1)
+            let name = c_symbol_text(p.unit, dn.a)
+            let k = r.pool[cur].k
+            if (k != "struct" && k != "union") {
+                c_clang_error(r, place, "offsetof requires struct, union, or class type, '{diag_type(r, cur)}' invalid")
+                return null
+            }
+            var inscope path <- c_member_path(r, cur, name)
+            if (empty(path)) {
+                no_member(r, p, cur, name, tok)
+                return null
+            }
+            for (idx in path) {
+                if (r.pool[cur].fields[idx].is_bitfield) {
+                    c_clang_error(r, place, "cannot compute offset of bit-field '{name}'")
+                    return null
+                }
+                bytes += field_bytes(r, cur, idx)
+                cur = unq(r, r.pool[cur].fields[idx].t)
+            }
+        } else {
+            if (r.pool[cur].k != "array") {
+                c_clang_error(r, c_where(p.unit, closing_bracket(p, dn.tok)), "offsetof requires array type, '{diag_type(r, cur)}' invalid")
+                return null
+            }
+            var v = 0l
+            var index_t = -1
+            var what, why : string
+            if (!folded_index(r, p, dn.a, v, index_t, what, why)) {
+                if (empty(r.err)) {
+                    c_refuse(r, p, tok, "an offsetof of a member path whose index {what}", why)
+                }
+                return null
+            }
+            let elem = r.pool[cur].elem
+            bytes += sign_extended(r, v, index_t) * c_size_of(r, elem)
+            cur = unq(r, elem)
+        }
+        at = dn.next
+    }
+    return new CirExpr(e = "int_lit", t = c_size_t(r), v = "{uint64(bytes)}")
+}
+
+// the value of `offsetof` index node `n` into `v` and its pool type into `t`, folded as clang's
+// evaluator folds the whole `offsetof` (`clang_Cursor_Evaluate`): a `const` integer object with a
+// constant initializer read as its value; an index it does not fold names what stops it in `what`
+// and the refusal's reason in `why`: a comma (queue row 298) before a `const` object's read (queue
+// row 300) before a run-time read, which Dumper A refuses too
+def private folded_index(var r : CIr; var p : CParser; n : int; var v : int64&; var t : int&; var what, why : string&) : bool {
+    let folds_consts = r.folds_consts
+    r.folds_consts = true
+    var x = c_expr(r, p, n)
+    let folded = x != null && c_fold(r, x, v)
+    t = x != null ? r.unqualified[x.t] : -1
+    if (folded || x == null) {
+        pass
+    } elif (holds(x) $(y) => y.e == "comma") {
+        what = "holds a comma operator the builder does not fold"
+        why = " (queue row 298)"
+    } elif (holds(x) $(y) => y.e == "ref" && (r.quals[y.t] & C_CONST) != 0) {
+        what = "reads a `const` object whose value the builder does not fold"
+        why = " (queue row 300)"
+    } else {
+        what = "clang's evaluator does not fold (a run-time offset)"
+        why = ", which Dumper A does not lower"
+    }
+    delete_expr(x)
+    r.folds_consts = folds_consts
+    return folded
+}
+
+// whether C-IR `x` or an operand under it is a node `found` takes
+def private holds(x : CirExpr?; found : block<(y : CirExpr?) : bool>) : bool {
+    return false if (x == null)
+    return invoke(found, x) || holds(x.a, found) || holds(x.b, found) || holds(x.c, found)
+}
+
+// clang's error that pool record `rec` has no member `name`, at the builtin's token `tok`: a record
+// with no name spelled as clang spells it, `struct (unnamed at <file>:<line>:<col>)`, the place of its
+// keyword its record declaration keeps; one with no such declaration refused, its place unknown
+def private no_member(var r : CIr; p : CParser; rec : int; name : string; tok : int) {
+    let k = r.pool[rec].k
+    var shown = r.pool[rec].name
+    if (empty(shown)) {
+        let idx = r.used[rec]
+        let decl = idx < 0 ? -1 : find_index_if(r.tu.decls) $(d) => d.k == "record" && d.t == idx
+        if (decl < 0) {
+            c_refuse(r, p, tok, "a member '{name}' an unnamed {k} lacks, named in an offsetof,", " (clang's error names the record's place, which the builder does not keep for it)")
+            return
+        }
+        let at = r.tu.decls[decl].loc
+        shown = "{k} (unnamed at {at.file}:{at.line}:{at.col})"
+    }
+    c_clang_error(r, c_where(p.unit, tok), "no member named '{name}' in '{shown}'")
+}
+
+// index value `v` of pool type `t` sign-extended from the type's width, as clang's evaluator
+// reads an `offsetof` index (`getSExtValue`): an unsigned index with its top bit set is negative,
+// a `_Bool` one 1 bit wide
+def private sign_extended(r : CIr; v : int64; t : int) : int64 {
+    let w = is_bool(r, t) ? 1l : c_size_of(r, t) * 8l
+    return v if (w >= 64l)
+    let low = v & ((1l << w) - 1l)
+    return (low >> (w - 1l)) != 0l ? low - (1l << w) : low
+}
+
+// pool type `t` as clang's diagnostics print it, a struct or a union by its tag
+def private diag_type(r : CIr; t : int) : string {
+    let k = r.pool[t].k
+    return "{k} {r.pool[t].name}" if (k == "struct" || k == "union")
+    return type_text(r, t)
+}
+
+// the token of the `]` closing the `[` at token `open`
+def private closing_bracket(p : CParser; open : int) : int {
+    var depth = 0
+    var at = open
+    while (at < length(p.unit.toks)) {
+        let k = p.unit.toks[at].kind
+        if (k == int(CTok.LBRACKET)) {
+            depth++
+        } elif (k == int(CTok.RBRACKET)) {
+            depth--
+            return at if (depth == 0)
+        }
+        at++
+    }
+    return open
 }
 
 // `__builtin_types_compatible_p(T, U)` of node `node`: the `int` literal of clang's answer, the

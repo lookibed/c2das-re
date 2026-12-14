@@ -640,6 +640,37 @@ def private rejected_as_clang(t : T?; rows : array<tuple<string; string>>) {
     }
 }
 
+// the first error of unit `text` (named `t.c`) as Dumper C raises it, read by `parser`: the parser's, or the builder's
+// of the constructs complete before it (`c_ir_unit_error`)
+def private first_error(text : string; parser : CParserKind) : string {
+    var p : CParser
+    c_parser_open_text(p, text, "t.c")
+    let u = c_unit_by(p, parser)
+    var r = new CIr
+    c_ir_open(*r, target_lp64_linux(), "")
+    var err = ""
+    try {
+        err = c_ir_unit_error(*r, p, u, parser)
+    } recover {
+        err = "panic"
+    }
+    delete_tu(r.tu)
+    unsafe {
+        delete r
+    }
+    return err
+}
+
+[test(description = "a parse error right after an attributed null statement: the builder of the constructs before it places that statement at the end that stands for its `;`, reading no token past the end, with either parser - the parser's error stands (clang's statement-attribute errors there are an open item)")]
+def test_prefix_attributed_null_statement(t : T?) {
+    for (parser in fixed_array(CParserKind.RD, CParserKind.LR)) {
+        for (text in fixed_array("int x; void f(void)\{ if (1) __attribute__((unused)) x = 1; \}", "int x; void f(int a)\{ switch (a) \{ case 1: __attribute__((fallthrough)) x = 1; \} \}")) {
+            let err = first_error(text, parser)
+            t |> success(starts_with(err, "parser: t.c:1:"), "{parser} {text}: {err}")
+        }
+    }
+}
+
 [test(description = "an attribute on a declaration kind clang errors on - fallthrough on any declaration or outside a switch, weak with internal linkage, weakref in a block, no_sanitize, section and tls_model where clang's subjects exclude them - is clang's error at its name, before a refusal")]
 def test_attribute_errors_kinds(t : T?) {
     rejected_as_clang(t, [
@@ -1230,6 +1261,66 @@ def test_attribute_errors_vector_size(t : T?) {
     ])
 }
 
+[test(description = "a typedef name declared again in its scope names the same type (C11 6.7p3): the same canonical type again - written the same, through another typedef name, with its qualifiers in another order, an array of the same size - is taken at file and block scope, an inner scope's shadows; another type is clang's redefinition error at the second name, its types spelled as clang spells them (logs_db/s17 u2_*)")]
+def test_typedef_redefinitions(t : T?) {
+    rejected_as_clang(t, [
+        ("typedef int T; typedef long T;", "1:29: typedef redefinition with different types ('long' vs 'int')"),
+        ("typedef int A[3]; typedef int A[4];", "1:31: typedef redefinition with different types ('int[4]' vs 'int[3]')"),
+        ("typedef int A[]; typedef int A[3];", "1:30: typedef redefinition with different types ('int[3]' vs 'int[]')"),
+        ("typedef int *P; typedef long *P;", "1:31: typedef redefinition with different types ('long *' vs 'int *')"),
+        ("void f(void)\{ typedef int T; typedef long T; \}", "1:43: typedef redefinition with different types ('long' vs 'int')"),
+        ("typedef int T; typedef T U; typedef long U;", "1:42: typedef redefinition with different types ('long' vs 'T' (aka 'int'))"),
+        ("typedef char T; typedef signed char T;", "1:37: typedef redefinition with different types ('signed char' vs 'char')"),
+        ("typedef struct S S; typedef struct S2 S;", "1:39: typedef redefinition with different types ('struct S2' vs 'struct S')"),
+        ("typedef int T, *T;", "1:17: typedef redefinition with different types ('int *' vs 'int')")
+    ])
+    for (text in [
+            "typedef int T; typedef int T;", "typedef int T; typedef T U; typedef int U;",
+            "typedef const int C; typedef int const C;", "typedef int A[3]; typedef int A[3];",
+            "typedef int T; typedef signed T;", "typedef unsigned T; typedef unsigned int T;",
+            "typedef int *P; typedef int *P;", "typedef struct S S; typedef struct S S;",
+            "void f(void)\{ typedef int T; typedef int T; \}", "typedef int T; void f(void)\{ typedef long T; \}",
+            "typedef int (*F)(int); typedef int (*F)(int);", "typedef long T; typedef long int T;",
+            "typedef int T; typedef const T C; typedef const int C;",
+            "typedef int T; void g(void)\{ typedef long T; typedef long T; \}", "typedef int T, T;"]) {
+        let got = types_of(text)
+        t |> success(!starts_with(got, "error") && !starts_with(got, "parse error"), "{text}: {got}")
+    }
+    for (row in [
+            ("typedef int T; typedef volatile int T;", "1:37", "('volatile int' vs 'int')"),
+            ("typedef int (*F)(int); typedef int (*F)(long);", "1:38", "('int (*)(long)' vs 'int (*)(int)')")]) {
+        let got = types_of(row._0)
+        t |> success(starts_with(got, "error: t.c:{row._1}: "), "{row._0}: clang {row._1} typedef redefinition with different types {row._2}; got {got}")
+    }
+}
+
+[test(description = "a declarator's name binds after its trailing attributes, a parameter's too: an `aligned`/`vector_size` argument naming it reads the outer typedef or nothing - clang's error at it, or the typedef's size - while an earlier parameter or declarator is bound; each row clang 22.1.8's verdict (logs_db/s17)")]
+def test_attribute_binding(t : T?) {
+    rejected_as_clang(t, [
+        ("void f ( int n __attribute__((aligned(sizeof n))) ) ;", "1:46: use of undeclared identifier 'n'"),
+        ("void f ( char c __attribute__((aligned(sizeof n))) , int n ) ;", "1:47: use of undeclared identifier 'n'"),
+        ("void * f ( int n ) __attribute__((aligned(sizeof n))) ;", "1:50: use of undeclared identifier 'n'"),
+        ("typedef int T __attribute__((aligned(sizeof(T)))) ;", "1:45: use of undeclared identifier 'T'"),
+        ("int x __attribute__((vector_size(sizeof(x))));", "1:41: use of undeclared identifier 'x'"),
+        ("void f(int x __attribute__((vector_size(sizeof(x)))));", "1:48: use of undeclared identifier 'x'"),
+        ("typedef struct \{ char c[3]; \} T; void f(int T __attribute__((aligned(sizeof(T)))));", "1:62: requested alignment is not a power of 2"),
+        ("typedef struct \{ char c[3]; \} T; void f(int a, int T __attribute__((aligned(sizeof(T)))), int y);", "1:69: requested alignment is not a power of 2")
+    ])
+    for (text in [
+            "void f ( int n , char c __attribute__((aligned(sizeof n))) ) ;",
+            "typedef int n ; void f ( int n , char c __attribute__((aligned(sizeof n))) ) ;",
+            "typedef int n ; void f ( char c __attribute__((aligned(sizeof(n)))) , int n ) ;",
+            "void f ( int n , __attribute__((aligned(sizeof n))) char c ) ;",
+            "void f ( int n __attribute__((unused)) , char c __attribute__((aligned(sizeof n))) ) ;",
+            "typedef int T ; void f ( T x __attribute__((aligned(sizeof(T)))) ) ;",
+            "typedef int T ; void f ( void ) \{ int __attribute__((aligned(sizeof(T)))) T ; T = 1 ; \}",
+            "typedef int T ; void f ( void ) \{ int T , c __attribute__((aligned(sizeof T))) ; \}",
+            "typedef struct \{ char c[3]; \} T; void f(int T, int a __attribute__((aligned(sizeof(T)))));"]) {
+        t |> success(!starts_with(types_of(text), "error") && !starts_with(types_of(text), "parse error"), text)
+    }
+    t |> equal(types_of("typedef int T ; void f ( void ) \{ int T __attribute__((aligned(sizeof T))) ; \}"), "parse error: t.c:1:70: expected parentheses around type name in sizeof expression", "clang 1:70: expected parentheses around type name in sizeof expression")
+}
+
 [test(description = "a name no declaration in scope binds, outside a call's callee, is clang's undeclared identifier at it wherever it stands: an initializer, a statement expression, an array size, sizeof, an assignment, an enumerator, a case value, a static assertion")]
 def test_undeclared_identifiers(t : T?) {
     rejected_as_clang(t, [
@@ -1549,5 +1640,25 @@ def test_attribute_errors_neighbours(t : T?) {
     ]
     for (text in accepted) {
         t |> equal(starts_with(types_of(text), "error"), false, text)
+    }
+}
+
+// function declarators returning a function or an array, each with clang 22.1.8's error: named and
+// abstract, prototyped, variadic and unprototyped, through a typedef name (clang's `'T' (aka '...')`)
+let private RETURNING_ROWS = fixed_array(
+    ("int g(void)(int);", "error: t.c:1:6: function cannot return function type 'int (int)'"),
+    ("int h(void)[3];", "error: t.c:1:6: function cannot return array type 'int[3]'"),
+    ("typedef int F(int); F k(void);", "error: t.c:1:24: function cannot return function type 'F' (aka 'int (int)')"),
+    ("int m(void)(void);", "error: t.c:1:6: function cannot return function type 'int (void)'"),
+    ("int n(void)(int, ...);", "error: t.c:1:6: function cannot return function type 'int (int, ...)'"),
+    ("typedef int T; void q(int (T)(void));", "error: t.c:1:27: function cannot return function type 'int (void)'"),
+    ("int r(void)();", "error: t.c:1:6: function cannot return function type 'int ()'"),
+    ("typedef int A[2]; A s(void);", "error: t.c:1:22: function cannot return array type 'A' (aka 'int[2]')"),
+    ("typedef int T; void f(int (T)(int));", "error: t.c:1:27: function cannot return function type 'int (int)'"))
+
+[test(description = "a function declarator returning a function or an array type is clang's error at its parameter list's `(`, the type spelled as clang spells it")]
+def test_function_returning_function(t : T?) {
+    for (row in RETURNING_ROWS) {
+        t |> equal(types_of(row._0), row._1, row._0)
     }
 }

@@ -2,7 +2,7 @@
 
 Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across the family
 (`ARCHITECTURE.md` holds sections 1 to 4, `ARCHITECTURE_PP.md` 5 to 12, 53 and 54, `ARCHITECTURE_PP_PRAGMAS.md` 13,
-`ARCHITECTURE_PARSER.md` 14 to 22, `ARCHITECTURE_STATEMENTS.md` 23, `ARCHITECTURE_TYPES.md` 24 to
+`ARCHITECTURE_PARSER.md` 14 to 20 and 22, `ARCHITECTURE_RECORDS.md` 21, `ARCHITECTURE_STATEMENTS.md` 23, `ARCHITECTURE_TYPES.md` 24 to
 28, `ARCHITECTURE_EXPAND.md` 29 to 37, `ARCHITECTURE_EXPRS.md` 38 to 45).
 
 ## 46. The evaluator {#pp-eval}
@@ -140,8 +140,8 @@ directive layer searches as for `#include` and `#include_next` (`ARCHITECTURE_PP
 and answers 1 when a file is found. `__has_embed` takes the same operand and answers 0 for no
 file, 2 for an empty one and 1 for another, clang's `__STDC_EMBED_*` values; its parameters are
 read as `#embed`'s (`ARCHITECTURE_EVAL_EMBED.md`). Its file is looked up as clang's `LookupEmbedFile` looks it up,
-never through the include path: an absolute name as it stands, a `"..."` one also from the
-working directory and the includer's directory, and the `--embed-dir` folders, which the dumper
+never through the include path: an absolute name as it stands, a `"..."` one from the
+includer's directory, then from the working directory, and the `--embed-dir` folders, which the dumper
 does not pass, so an angled relative name answers 0. An empty name in any of the three is clang's
 error "empty filename", at the `)` of `__has_include` and at the name of `__has_embed`, answering
 0 with the condition standing. A query the line's end cuts off is clang's error at that end, and

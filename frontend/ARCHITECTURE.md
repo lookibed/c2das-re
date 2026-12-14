@@ -9,13 +9,13 @@ section 4, the directive layer of `ARCHITECTURE_PP.md` (sections 5 to 12, 53 and
 `#include`, the macro table, the ledgers, diagnostics), the macro expansion of
 `ARCHITECTURE_EXPAND.md` (sections 29 to 37, and 55 to 57: the expansion record) and the `#if`
 evaluator of `ARCHITECTURE_EVAL.md` (sections 46 to 52 and 90), named UCNs (`ARCHITECTURE_UCN.md`, 91, 92), the lexer's
-compile-only diagnostics (`ARCHITECTURE_COMPILE_DIAGS.md`, 58), the variadic names (`ARCHITECTURE_VA_NAMES.md`, 59), system headers (`ARCHITECTURE_PP_SYSTEM.md`, 96), pragmas (`ARCHITECTURE_PP_PRAGMAS.md`, 13, 102 and 103), `#embed` (`ARCHITECTURE_EVAL_EMBED.md`, 97-98) - and the first part of Dumper C's parser, which reads the C tokens of a preprocessed unit or of C source the preprocessor expands, its
+compile-only diagnostics (`ARCHITECTURE_COMPILE_DIAGS.md`, 58), clang's semantic errors the builder raises and a warning group's state (`ARCHITECTURE_CLANG_ERRORS.md`, 145, 146), the variadic names (`ARCHITECTURE_VA_NAMES.md`, 59), system headers (`ARCHITECTURE_PP_SYSTEM.md`, 96), pragmas (`ARCHITECTURE_PP_PRAGMAS.md`, 13, 102 and 103), `#embed` (`ARCHITECTURE_EVAL_EMBED.md`, 97-98) - and the first part of Dumper C's parser, which reads the C tokens of a preprocessed unit or of C source the preprocessor expands, its
 expressions, type names, declarations, records, enums, statements and function definitions
-(`ARCHITECTURE_PARSER.md`, sections 14 to 22, and `ARCHITECTURE_STATEMENTS.md`, section 23), the
+(`ARCHITECTURE_PARSER.md`, sections 14 to 20 and 22, `ARCHITECTURE_RECORDS.md`, section 21, and `ARCHITECTURE_STATEMENTS.md`, section 23), the
 type table built from the parser's tree (`ARCHITECTURE_TYPES.md`, sections 24 to 28 and 60), the
 expressions with their conversions and the unit's C-IR walk (`ARCHITECTURE_EXPRS.md`, sections 38 to
 45), names and places (`ARCHITECTURE_NAMES.md`, 86-88), records and enums (`ARCHITECTURE_RECORDS.md`,
-61-67), initializers (`ARCHITECTURE_INITS.md`, 68-72, 78), constants (`ARCHITECTURE_CONSTS.md`, 73-77),
+21, 61-67), initializers (`ARCHITECTURE_INITS.md`, 68-72, 78), constants (`ARCHITECTURE_CONSTS.md`, 73-77),
 the rest of Dumper A's subset (`ARCHITECTURE_SUBSET.md`, 123-131), the C-IR byte diff (`ARCHITECTURE_DIFF.md`, 89), the layout (`ARCHITECTURE_LAYOUT*.md`, 79-85); no converter pass calls them yet.
 
 ## 1. File charters
@@ -63,7 +63,7 @@ the rest of Dumper A's subset (`ARCHITECTURE_SUBSET.md`, 123-131), the C-IR byte
   qualified ones apart, each use interning a type into `CirTu.types`, the specifiers, declarators
   and initializer-sized arrays, the typedef and tag scopes, a record's and an enum's entry. It writes
   `converter/cir.das`'s structures; its one other converter module is `bit_units.das` (`c_layout`).
-- `c_records.das` - records and enums as types, tags bound, anchors, `dims` (`ARCHITECTURE_RECORDS.md`).
+- `c_records.das` - records and enums as types, tags bound, anchors, `dims` (`ARCHITECTURE_RECORDS.md`). `c_diag_state.das` - a warning group's state at a token (`ARCHITECTURE_CLANG_ERRORS.md`, 146), held by `tests/test_c_diag_state.das`.
 - `c_inits.das` - initializers and compound literals (`ARCHITECTURE_INITS.md`), through hooks. `c_macros.das` - the C-IR's macro fields and `macros` table from the expansion record (`ARCHITECTURE_MACROS.md`, 136-140).
 - `c_exprs.das` - expressions as C-IR nodes with every conversion clang makes, the integer
   constant folder, the identifier scopes (`ARCHITECTURE_EXPRS.md` sections 38 to 44).
@@ -103,8 +103,8 @@ the rest of Dumper A's subset (`ARCHITECTURE_SUBSET.md`, 123-131), the C-IR byte
   path cannot spell the folder `include`, a daslang keyword, so the helper is here.
 - `REVIEW.das` - the mechanical gate of section 2, over every `.das` file under this folder; it also holds `pp_lexer.das`'s identifier and pp-number rules to one non-ASCII continuing class.
 - `tests/test_review_gate.das` - the gate's findings on stand-in files, one per ban.
-  `tests/test_frontend_gate.das` (repo root) runs the gate itself, on this tree and on a stand-in
-  root: a test that starts a process cannot live under this folder.
+  `tests/test_frontend_gate.das` (repo root) runs the gate itself, on this tree and on a stand-in root, and
+  `tests/test_frontend_grammar_peak.das` (repo root) bounds the compile peak of `c_grammar.das` in a child daslang: a test that starts a process cannot live under this folder.
 
 ## 2. No clang, no child process
 

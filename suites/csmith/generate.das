@@ -9,13 +9,13 @@ require ../suite_files.das
 
 //! A seed's program: the pinned csmith run on the seed with the option list, its runtime headers
 //! spliced in, so the program is one unit both the native build and the converter take
-//! (suites/ARCHITECTURE.md, the csmith run). The differential driver and the readability metric
+//! (suites/ARCHITECTURE_CSMITH.md, the csmith run). The differential driver and the readability metric
 //! generate through it.
 
 let CSMITH_DIR = "suites/csmith/fetch/csmith"
 
 // what the converter's dialect takes of csmith's output beyond the pinned csmith's defaults
-// (suites/ARCHITECTURE.md, the csmith run)
+// (suites/ARCHITECTURE_CSMITH.md, the csmith run)
 let CSMITH_OPTIONS <- ["--no-argc", "--no-packed-struct"]
 
 // seconds csmith may take to write a program

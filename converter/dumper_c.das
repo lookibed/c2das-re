@@ -24,8 +24,9 @@ require ../frontend/c_defines.das
 //! sidecar's `defines` follow the table's entries, as Dumper A's `-D` flags follow the table's, and
 //! its `include_dirs` are searched before the own headers, as `-I` folders before `-isystem`; its
 //! `include_files` are refused by name, since the preprocessor reads no forced include.
+//! `C2DAS_PARSER` names the parser that reads the unit and its prefix (`c_parser_named`).
 [arch(at="ARCHITECTURE_DUMPER_C.md#dumper-c"), unused_argument(clang)]
-def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : DumpInputs; var tu : CirTu; var error : string&) {
+def dumper_c_tu_files(c_path : string; target : CirTarget; clang : string; inputs : DumpInputs; var tu : CirTu; var files : array<string>; var absent : array<string>; var error : string&) {
     if (!empty(inputs.include_files)) {
         error = "Dumper C reads no forced include: the sidecar's `include_files` ({join(inputs.include_files, ", ")}) has no preprocessor support yet"
         return
@@ -41,6 +42,11 @@ def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : Du
         error = "the main file {main} is no file of the program: it lies outside the program root {program_dir} or under the own libc headers' folder {headers}/"
         return
     }
+    let named = c_parser_named()
+    if (!empty(named.error)) {
+        error = named.error
+        return
+    }
     var p = new CParser
     p.unit.pp.target_entries = length(predefines) - length(inputs.defines)
     let spelled_root = empty(inputs.program_root) ? dir_name(c_path) : inputs.program_root
@@ -49,18 +55,27 @@ def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : Du
     search |> push(headers)
     var provider = new PpFioProvider()
     c_parser_open_source(*p, provider, c_path, predefines, search, is_msvc(target), -1l, features_path(is_msvc(target) ? "msvc" : "linux"), length(search) - 1)
-    let u = c_unit(*p)
+    let u = c_unit_by(*p, named.parser)
     let parsed = !p.failed
     var r = new CIr
     c_ir_open(*r, target, headers + "/", program_dir)
-    error = c_ir_unit_error(*r, *p, u)
+    error = c_ir_unit_error(*r, *p, u, named.parser)
     if (parsed) {
         swap(tu, r.tu)
     }
+    files |> push_from(p.unit.pp.read_files)
+    absent |> push_from(p.unit.pp.absent_files)
     unsafe {
         delete r
     }
     unsafe {
         delete p
     }
+}
+
+//! `dumper_c_tu_files` without the lists of the files the preprocessor read and the paths it found
+//! absent (`ARCHITECTURE_DUMPER_C.md` section 2, the files read).
+def dumper_c_tu(c_path : string; target : CirTarget; clang : string; inputs : DumpInputs; var tu : CirTu; var error : string&) {
+    var files, absent : array<string>
+    dumper_c_tu_files(c_path, target, clang, inputs, tu, files, absent, error)
 }

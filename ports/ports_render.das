@@ -11,6 +11,7 @@ require ../perf/samples.das
 require ../metrics/criteria_file.das
 require variants
 require upstream_cells
+require ../suites/native_reference.das
 
 //! The text of the ports repository: a program's perf tables rendered from its capture, the
 //! projects table of the top-level README from every program's latest capture, the license block
@@ -795,15 +796,6 @@ def speed_source(name : string; s : SpeedResult; generation : string) : string {
     }
 }
 
-// a clang `--version` first line as the README names the compiler: `clang 22.1.8`
-def private compiler_short(line : string) : string {
-    let at = find(line, "clang version ")
-    return replace(split(slice(line, max(at, 0)), " (")[0], "clang version ", "clang ")
-}
-
-// whether the clang `--version` first line `line` names the version `pinned` ("" pins nothing)
-def private is_pinned(line, pinned : string) : bool => !empty(pinned) && compiler_short(line) == "clang {pinned}"
-
 //! The comment a project README writes above its shown native build (`shown_native_build`, the
 //! pinned clang's command) in `folder`: the compiler the capture recorded (`native_compiler`, its
 //! `--version` first line), called the pinned clang only when its version is `pinned`; when it is
@@ -813,8 +805,8 @@ def native_build_comment(folder, native_compiler, pinned : string) : string {
     if (empty(native_compiler)) {
         return "# the native build, in {folder}; the capture records no compiler for the native build the tables compare with; the build by the pinned clang {env}"
     }
-    let compiler = compiler_short(native_compiler)
-    if (is_pinned(native_compiler, pinned)) {
+    let compiler = clang_short(native_compiler)
+    if (is_pinned_clang(native_compiler, pinned)) {
         return "# the native build the tables compare with, in {folder}, by the pinned clang, {compiler} as the capture records {env}"
     }
     return "# the native build the tables compare with, in {folder}, was made by {compiler} as the capture records, not by the pinned clang; the same build by the pinned clang {env}"
@@ -846,9 +838,9 @@ def native_reference_lines(columns : array<VariantColumn>; pinned : string) : ar
         }
         same_before = same_before && s.native_compiler_before == before && s.native_record_before == record_before
     }
-    let mark = is_pinned(native, pinned) ? " (pinned)" : ""
-    let line = "- native reference: {compiler_short(native)}{mark}, checked in the build log, since {since}."
-    return <- [same_before ? "{line} Earlier cells (bench-ab record `{record_before}`) used {compiler_short(before)} - not comparable." : line]
+    let mark = is_pinned_clang(native, pinned) ? " (pinned)" : ""
+    let line = "- native reference: {clang_short(native)}{mark}, checked in the build log, since {since}."
+    return <- [same_before ? "{line} Earlier cells (bench-ab record `{record_before}`) used {clang_short(before)} - not comparable." : line]
 }
 
 //! The variants section of a program's README: what each variant's directory is for, the table of

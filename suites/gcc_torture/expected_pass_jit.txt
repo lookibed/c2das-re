@@ -644,6 +644,7 @@ ffs-2
 float-floor
 floatunsisf-1
 fprintf-1
+fprintf-2
 fprintf-chk-1
 func-ptr-1
 gofast
@@ -1180,6 +1181,7 @@ pr98853-2
 pr99079
 pr99751
 printf-1
+printf-2
 printf-chk-1
 pta-field-1
 pta-field-2
@@ -1216,6 +1218,7 @@ struct-ret-1
 switch-1
 unroll-1
 usad-run
+user-printf
 usmul
 va-arg-1
 va-arg-10

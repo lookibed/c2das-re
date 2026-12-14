@@ -65,6 +65,8 @@ struct Emitter {
     renames : table<string; string>
     unsafe_used : bool
     empty_literal : bool
+    // TEMPORARY: lookibed/daScript#98 - each `fp_constant_kept` variable the module reads, by name to its declaration
+    fp_constants : table<string; string>
     global_order : table<string; int>
     global_initialized : table<string>
     // das's initialization-loop graph over the part: its globals with an initializer and its
@@ -160,6 +162,9 @@ struct Emitter {
     // the name the `[variadic]` prologue binds the trailing arguments to in the function being
     // emitted, "" in a function that is not variadic
     va_name : string
+    // the function being emitted is a dumper's wrapper of a redeclared variadic library function
+    // (`forwards_list`): its library call passes the trailing arguments on through the list twin
+    forwards_va : bool
     // the das result type of the function being emitted, "void" for none
     fn_ret : string
     // a `return` in a setjmp site's `try` or `recover` arm, which das refuses: such an arm is a
@@ -242,6 +247,8 @@ struct SharedDefs {
     constants : table<string; string>
     constant_order : array<string>
     requires : table<string>
+    // TEMPORARY: lookibed/daScript#98 - the `fp_constant_kept` variables the bodies read, by name to the declaration
+    fp_constants : table<string; string>
 }
 
 //! The facts of a whole program the emitter reads in each of its modules: the functions it
@@ -411,7 +418,7 @@ let EMITTED_NAMES <- [VOLATILE_LOAD, VOLATILE_STORE, VA_BEGIN, VA_INT, VA_DOUBLE
 //! The public names of the c_runtime modules a converted module may require, each top-level
 //! function, global, type and call macro of `c_runtime/c_runtime/*.das` (repo root);
 //! `converter/tests/test_link.das` fails when a definition there is missing from it.
-let C_RUNTIME_EXPORTS <- ["BitAccess", "BitStore", "CBitfieldsAnnotation", "CCompare", "CDoWhileMacro", "CFormatDirective", "CFunctionAnnotation", "CJmpBuf", "CMacroAnnotation", "CSignalHandler", "CStorage", "CSwitchMacro", "CUnionAnnotation", "CVaCursor", "CVaList", "CVaRecord", "CVal", "CVolatileLoadMacro", "C_EINVAL", "C_EOF", "C_SIGNAL_LIMIT", "C_SIG_ERR_BITS", "C_SIG_IGN_BITS", "C_STORAGES", "CstrArrayMacro", "CstrMacro", "EnumFromIntMacro", "IntOfMacro", "VaNone", "VariadicAnnotation", "VariadicCallMacro", "add_bit_pair", "bit_getter", "bit_setter", "c_abort", "c_add_overflow", "c_argc", "c_argv", "c_assert_fail", "c_atexit", "c_bsearch", "c_bswap16", "c_bswap32", "c_bswap64", "c_clrsb", "c_clz", "c_ctz", "c_dialect_spec", "c_do_while", "c_exit", "c_ffs", "c_is_float_conversion", "c_is_int_conversion", "c_is_wide_length", "c_jmp_rethrow", "c_jmp_target", "c_long_bits", "c_longjmp", "c_mul_overflow", "c_parity", "c_parse_directive", "c_popcount", "c_prefetch", "c_qsort", "c_run_atexit", "c_runtime_init", "c_signal", "c_signal_msvc", "c_signbit", "c_sub_overflow", "c_switch", "c_unit_bytes", "c_unreachable", "c_vformat", "c_vfprintf", "c_vfscanf", "c_volatile_load", "c_volatile_load_jit", "c_volatile_read", "c_volatile_store", "c_vprintf", "c_vsnprintf", "c_vsprintf", "c_vsscanf", "cstr", "cstr_array", "end_index", "enum_from_int", "field_index", "fprintf", "fscanf", "int_of", "printf", "register_llvm_code_generators", "snprintf", "sprintf", "sscanf", "storage_of", "storage_of_bytes", "to_cvalist", "va_args", "va_begin", "va_d", "va_i", "va_p", "va_r", "va_rest"]
+let C_RUNTIME_EXPORTS <- ["BitAccess", "BitStore", "CBitfieldsAnnotation", "CCompare", "CDoWhileMacro", "CFormatDirective", "CFunctionAnnotation", "CJmpBuf", "CMacroAnnotation", "CSignalHandler", "CStorage", "CSwitchMacro", "CUnionAnnotation", "CVaCursor", "CVaList", "CVaRecord", "CVal", "CVolatileLoadMacro", "C_EINVAL", "C_EOF", "C_SIGNAL_LIMIT", "C_SIG_ERR_BITS", "C_SIG_IGN_BITS", "C_STORAGES", "CstrArrayMacro", "CstrMacro", "EnumFromIntMacro", "IntOfMacro", "VaNone", "VariadicAnnotation", "VariadicCallMacro", "add_bit_pair", "bit_getter", "bit_setter", "c_abort", "c_add_overflow", "c_argc", "c_argv", "c_assert_fail", "c_atexit", "c_bsearch", "c_bswap16", "c_bswap32", "c_bswap64", "c_clrsb", "c_clz", "c_ctz", "c_dialect_spec", "c_do_while", "c_exit", "c_ffs", "c_is_float_conversion", "c_is_int_conversion", "c_is_wide_length", "c_jmp_rethrow", "c_jmp_target", "c_long_bits", "c_longjmp", "c_mul_overflow", "c_parity", "c_parse_directive", "c_popcount", "c_prefetch", "c_qsort", "c_run_atexit", "c_runtime_init", "c_signal", "c_signal_msvc", "c_signbit", "c_sub_overflow", "c_switch", "c_unit_bytes", "c_unreachable", "c_vformat", "c_vfprintf", "c_vfscanf", "c_volatile_load", "c_volatile_load_jit", "c_volatile_read", "c_volatile_store", "c_vprintf", "c_vscanf", "c_vsnprintf", "c_vsprintf", "c_vsscanf", "cstr", "cstr_array", "end_index", "enum_from_int", "field_index", "fprintf", "fscanf", "int_of", "printf", "register_llvm_code_generators", "scanf", "snprintf", "sprintf", "sscanf", "storage_of", "storage_of_bytes", "to_cvalist", "va_args", "va_begin", "va_d", "va_i", "va_p", "va_r", "va_rest"]
 
 let PREC_PRIMARY = 14
 let PREC_UNARY = 13
@@ -448,6 +455,8 @@ let C_RUNTIME_CALLS <- {
     "vsscanf" => RuntimeCall(piece = "c_runtime/scanf", das_name = "c_vsscanf"),
     "fscanf" => RuntimeCall(piece = "c_runtime/scanf", das_name = "fscanf"),
     "vfscanf" => RuntimeCall(piece = "c_runtime/scanf", das_name = "c_vfscanf"),
+    "scanf" => RuntimeCall(piece = "c_runtime/scanf", das_name = "scanf"),
+    "vscanf" => RuntimeCall(piece = "c_runtime/scanf", das_name = "c_vscanf"),
     "exit" => RuntimeCall(piece = "c_runtime/c_exit", das_name = "c_exit"),
     "abort" => RuntimeCall(piece = "c_runtime/c_exit", das_name = "c_abort"),
     "__assert_fail" => RuntimeCall(piece = "c_runtime/c_exit", das_name = "c_assert_fail"),
@@ -601,7 +610,7 @@ def private va_macro_name(builtin : string) : string =>
 
 // the libc functions the crt module binds under their C names (dasCRuntime/ARCHITECTURE.md),
 // <math.h>'s exotica among them
-let CRT_CALLS <- {"fmod", "frexp", "ldexp", "modf", "nextafter", "hypot", "cbrt", "expm1", "log1p", "copysign", "remainder", "trunc", "round", "erf", "erfc", "tgamma", "lgamma", "fma", "clock", "c_monotonic_ns", "clock_gettime", "time", "difftime", "mktime", "localtime", "gmtime", "strftime", "setlocale", "localeconv", "fopen", "freopen", "fclose", "fread", "fwrite", "fgets", "fputs", "getc", "fgetc", "fputc", "ungetc", "feof", "ferror", "clearerr", "fflush", "fseek", "ftell", "setvbuf", "tmpfile", "tmpnam", "remove", "rename", "mkdir", "system", "rand", "srand", "getenv", "malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memcmp", "memchr", "strlen", "strcpy", "strncpy", "strcat", "strncat", "strcmp", "strncmp", "strchr", "strrchr", "strstr", "strpbrk", "strspn", "strcoll", "strcasecmp", "strncasecmp", "strdup", "strerror", "strtol", "strtoul", "strtoll", "strtoull", "strtod", "atoi", "atol", "atof", "abs", "llabs", "isalpha", "isdigit", "isalnum", "isspace", "isupper", "islower", "isxdigit", "ispunct", "isprint", "iscntrl", "isgraph", "toupper", "tolower"}
+let CRT_CALLS <- {"fmod", "frexp", "ldexp", "modf", "nextafter", "hypot", "cbrt", "expm1", "log1p", "copysign", "remainder", "trunc", "round", "erf", "erfc", "tgamma", "lgamma", "fma", "clock", "c_monotonic_ns", "clock_gettime", "time", "difftime", "mktime", "localtime", "gmtime", "strftime", "setlocale", "localeconv", "fopen", "freopen", "fclose", "fread", "fwrite", "fgets", "fputs", "puts", "getc", "getchar", "fgetc", "fputc", "putc", "putchar", "ungetc", "feof", "ferror", "clearerr", "perror", "fflush", "fseek", "ftell", "fgetpos", "fsetpos", "rewind", "setbuf", "setvbuf", "tmpfile", "tmpnam", "remove", "rename", "mkdir", "system", "rand", "srand", "getenv", "malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memcmp", "memchr", "strlen", "strcpy", "strncpy", "strcat", "strncat", "strcmp", "strncmp", "strchr", "strrchr", "strstr", "strpbrk", "strspn", "strcoll", "strcasecmp", "strncasecmp", "strdup", "strerror", "strtol", "strtoul", "strtoll", "strtoull", "strtod", "atoi", "atol", "atof", "abs", "llabs", "isalpha", "isdigit", "isalnum", "isspace", "isupper", "islower", "isxdigit", "ispunct", "isprint", "iscntrl", "isgraph", "toupper", "tolower"}
 
 //! Every name a converted module can resolve besides the program's own: the C names the emitter
 //! maps to a libc, crt or c_runtime entity (`libc_call`, the libc objects, the ranged `long` calls,
@@ -1593,6 +1602,7 @@ def private volatile_assignment(var em : Emitter; tu : CirTu; x : CirExpr; loc :
     if (empty(x.op)) {
         return "{VOLATILE_STORE}({target}, {rhs.text})"
     }
+    rhs = fp_constant_kept(em, tu, x.op, x.b.t, x.b, rhs, false, loc)
     let spelled = BIN_SPELLING?[x.op] ?? ""
     let prec = BIN_PREC?[x.op] ?? 0
     let current = "{VOLATILE_LOAD}({target})"
@@ -2091,6 +2101,13 @@ def private emit_call(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc) :
     if (empty(name)) {
         return pointer_invoke(em, tu, ft, args)
     }
+    let twin = LIBC_LIST_TWINS?[libc_name(called_name(x))] ?? ""
+    if (em.forwards_va && library && !empty(twin) && ft >= 0 && tu.types[ft].variadic) {
+        // the wrapper's own trailing arguments, as the list its list twin takes
+        em.requires |> insert(libc_module(twin))
+        args |> push(em.va_name)
+        return library_call(em, tu, libc_call(twin), libc_name(called_name(x)), x.t, args, loc)
+    }
     if (!library && ft >= 0 && tu.types[ft].variadic) {
         // the trailing arguments' `VaNone` and tuples are c_runtime/variadic's, which a caller in
         // another module than the function's requires too
@@ -2128,10 +2145,16 @@ def private library_call(var em : Emitter; tu : CirTu; name, libc : string; ret 
 
 // the integer results of the mapped C library functions clang declares no builtin of, so a
 // program's own declaration of one types its calls (`short atoi();` gives a `short` call that clang
-// reads from the library's `int`): `int`, `long`, `size_t`, or `time_t` at 64 bits
+// reads from the library's `int`): `int`, `long`, `size_t`, or `time_t` at 64 bits. The printf and
+// scanf families c_runtime lowers are here too: `fprintf` and `fscanf` are no builtin where no `FILE`
+// typedef is declared, and a call clang types at the library's `int` already converts nothing
+// (`library_result_cast`)
 let private LIBRARY_RESULTS <- {"atoi" => "int", "rand" => "int", "strcoll" => "int", "fclose" => "int", "fflush" => "int", "fseek" => "int",
                                 "fgetc" => "int", "fputc" => "int", "getc" => "int", "ungetc" => "int", "feof" => "int", "ferror" => "int", "remove" => "int",
-                                "rename" => "int", "mkdir" => "int", "system" => "int", "setvbuf" => "int", "fputs" => "int", "atol" => "long", "ftell" => "long",
+                                "rename" => "int", "mkdir" => "int", "system" => "int", "setvbuf" => "int", "fputs" => "int", "puts" => "int", "putchar" => "int", "putc" => "int", "getchar" => "int",
+                                "fgetpos" => "int", "fsetpos" => "int", "printf" => "int", "fprintf" => "int", "sprintf" => "int", "snprintf" => "int",
+                                "vprintf" => "int", "vfprintf" => "int", "vsprintf" => "int", "vsnprintf" => "int", "scanf" => "int", "fscanf" => "int",
+                                "sscanf" => "int", "vscanf" => "int", "vfscanf" => "int", "vsscanf" => "int", "atol" => "long", "ftell" => "long",
                                 "clock" => "long", "fread" => "size_t", "fwrite" => "size_t", "strftime" => "size_t", "time" => "time_t", "mktime" => "time_t"}
 
 // the das conversion of a call of library function `libc` to the C call type `ret` the program's
@@ -3045,8 +3068,34 @@ def private function_value(var em : Emitter; tu : CirTu; f : CirExpr; loc : CirL
     return value(ref, PREC_PRIMARY)
 }
 
+//! Whether function `d` is the wrapper a dumper makes for the value of a variadic library function
+//! the unit redeclares with another result (`library_value` in `dumper_a.das`, `library_wrapped` in
+//! `frontend/c_exprs.das`): a static variadic function whose body is one `return`, at the
+//! function's own place, of the library function's call converted, its callee and its arguments
+//! bare references, the arguments the fixed parameters in order. C cannot spell the forwarding of
+//! `...`, so the C-IR call has the fixed arguments only and the emitter passes the trailing ones on.
+//! A call the program writes never has that shape: clang's C-IR of it holds the callee under a
+//! `FunctionToPointerDecay` cast and each parameter read under an `LValueToRValue` cast, even where
+//! a macro puts the `return` at the declaration's place.
+def private forwards_list(d : CirDecl) : bool {
+    if (!d.is_static || d.body == null || length(d.body.body) != 1) {
+        return false
+    }
+    let ret = d.body.body[0]
+    let call = ret.e != null && ret.e.e == "cast" ? ret.e.a : ret.e
+    if (ret.s != "return" || ret.loc.line != d.loc.line || ret.loc.col != d.loc.col || ret.loc.file != d.loc.file || call == null || call.e != "call" || call.fn == null || call.fn.e != "ref" || call.fn.t != d.t || !key_exists(LIBC_LIST_TWINS, libc_name(call.fn.name)) || length(call.args) != length(d.params)) {
+        return false
+    }
+    for (arg, param in call.args, d.params) {
+        if (arg.e != "ref" || arg.name != param.name) {
+            return false
+        }
+    }
+    return true
+}
+
 // the list-taking twin of each variadic libc function whose value a program may take
-let private LIBC_LIST_TWINS <- {"printf" => "vprintf", "fprintf" => "vfprintf", "sprintf" => "vsprintf", "snprintf" => "vsnprintf", "fscanf" => "vfscanf", "sscanf" => "vsscanf"}
+let private LIBC_LIST_TWINS <- {"printf" => "vprintf", "fprintf" => "vfprintf", "sprintf" => "vsprintf", "snprintf" => "vsnprintf", "fscanf" => "vfscanf", "sscanf" => "vsscanf", "scanf" => "vscanf"}
 
 // the das callee a wrapper of libc function `libc` calls: its mapping, a variadic one's
 // list-taking twin's; "" for a function with neither
@@ -3061,7 +3110,7 @@ def private libc_value_name(var em : Emitter; tu : CirTu; f : CirExpr; loc : Cir
     if (kind_of(tu, f.t) != "func" || empty(libc_value_callee(tu, libc, f.t))) {
         return ""
     }
-    if (has_value([for (p in tu.types[f.t].params); is_function_pointer(tu, p)], true) || key_exists(C_RUNTIME_CALLS, libc) && !tu.types[f.t].variadic) {
+    if (has_value([for (p in tu.types[f.t].params); is_function_pointer(tu, p)], true) || key_exists(C_RUNTIME_CALLS, libc) && !tu.types[f.t].variadic && !has_value([for (twin in values(LIBC_LIST_TWINS)); twin], libc)) {
         // a callback (`qsort`'s comparator, `signal`'s handler) and a c_runtime function the
         // call lowering spells its own way have no plain wrapper
         fail(em, "the value of libc function `{f.name}` (a callback parameter or a c_runtime lowering of its own) is not lowered yet", loc)
@@ -3226,7 +3275,61 @@ def private emit_binary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc)
     if (pointer_lhs || pointer_rhs) {
         return pointer_arithmetic(em, tu, x, lhs, rhs, loc)
     }
+    lhs = fp_constant_kept(em, tu, x.op, x.t, x.a, lhs, true, loc)
+    rhs = fp_constant_kept(em, tu, x.op, x.t, x.b, rhs, false, loc)
     return value("{wrap(lhs, prec)} {spelled}{OPERATOR_MARK} {wrap(rhs, prec + 1)}", prec)
+}
+
+// the value of `x`, a floating literal, its negation or either converted to a floating type
+// (`0`, `-0.0` in a `float` sum), into `v`: false for any other operand
+def private fp_literal_value(x : CirExpr const?; var v : double&) : bool {
+    if (x.e == "float_lit") {
+        let text = unsafe(reinterpret<uint8?>(x.v))
+        v = unsafe(crt::strtod(text, null))
+        return true
+    }
+    if (x.e == "un" && x.op == "neg" && fp_literal_value(x.a, v)) {
+        v = -v
+        return true
+    }
+    if (x.e == "cast" && x.cast_kind == "FloatingCast") {
+        return fp_literal_value(x.a, v)
+    }
+    if (x.e != "cast" || x.cast_kind != "IntegralToFloating") {
+        return false
+    }
+    // an integer's negation is the integer's: `-0` converts to +0.0
+    let negated = x.a.e == "un" && x.a.op == "neg"
+    let digits = negated ? x.a.a : x.a
+    if (digits.e != "int_lit") {
+        return false
+    }
+    let n = try_to_int64(digits.v) ?? 0l
+    v = double(negated ? -n : n)
+    return true
+}
+
+// operand `e` (C-IR `operand`) of operation `op` in type `t`, `left` its left one, a volatile
+// store's right side among them: the zero of a `float` `x + 0.0f`, `0.0f + x`, `0.0f - x` and
+// `x - -0.0f` read from a private module variable on a name the program leaves free, any other
+// operand as it is
+// TEMPORARY workaround for lookibed/daScript#98: das rewrites those `float` operations to `x` or
+// `-x`, which gives a zero result the wrong sign (`-0.0f + 0.0f` is +0 in C, -0 rewritten); a
+// module variable is no constant to it
+[arch(at="ARCHITECTURE_EMITTER_TEXT.md#fp-constant-kept")]
+def private fp_constant_kept(var em : Emitter; tu : CirTu; op : string; t : int; operand : CirExpr const?; e : Em; left : bool; loc : CirLoc) : Em {
+    var v = 1.0lf
+    if (kind_of(tu, t) != "float" || das_type(em, tu, t, loc) != "float" || !fp_literal_value(operand, v) || v != 0.0lf) {
+        return e
+    }
+    let negative = (unsafe(reinterpret<uint64>(v)) >> 63ul) != 0ul
+    if (!((op == "add" && !negative) || (op == "sub" && left != negative))) {
+        return e
+    }
+    var inscope taken := em.prog.declared_names
+    let name = free_name(taken, negative ? "c2das_fp_minus_zero_f" : "c2das_fp_zero_f")
+    em.fp_constants[name] = "var private {name} : float = {negative ? "-0.0f" : "0.0f"}"
+    return value(name, PREC_PRIMARY)
 }
 
 // data pointer `x`, an operand of a pointer relation, without the casts to another data pointer type
@@ -3970,6 +4073,11 @@ def private take_shared_needs(var em : Emitter; host : int; text : string) {
     for (r in keys(em.requires)) {
         hosted.requires |> insert(r)
     }
+    for (name, decl in keys(em.fp_constants), values(em.fp_constants)) {
+        if (names_token(text, name)) {
+            hosted.fp_constants[name] = decl
+        }
+    }
 }
 
 // expansion `use` at `level` of node `x` or `st` folded as a call when its verdict and its body
@@ -4162,6 +4270,9 @@ def private emit_hosted_defs(var em : Emitter) {
     }
     for (r in keys(hosted.requires)) {
         em.requires |> insert(r)
+    }
+    for (name, decl in keys(hosted.fp_constants), values(hosted.fp_constants)) {
+        em.fp_constants[name] = decl
     }
     var c_function = false
     for (name in hosted.order) {
@@ -9592,6 +9703,7 @@ def private spell_function(var em : Emitter; tu : CirTu; d : CirDecl) {
         return
     }
     em.va_name = variadic ? free_name(taken, "va") : ""
+    em.forwards_va = variadic && forwards_list(d)
     if (variadic) {
         em.requires |> insert("c_runtime/variadic")
         params |> push("{em.va_name} : va_args")
@@ -11095,6 +11207,13 @@ def private emit_main_wrapper(var em : Emitter; tu : CirTu) {
     if (em.has_c_main) {
         line(em, "[export]")
         open_block(em, "def main : int")
+        // C99 7.5p3: errno is zero at program startup, whatever the tier's host left in it (the
+        // module cache's mkdir under interp and jit, the module search under exe); a whole module
+        // that reaches no crt function cannot read errno and needs no crt module to run
+        if (key_exists(em.requires, "crt") || !em.whole) {
+            em.requires |> insert("crt")
+            line(em, "crt::c_set_errno(0)")
+        }
         if (em.main_args) {
             // argv[0] is the C program's name, its source file's stem, the name a native build
             // of it carries, on every tier
@@ -11170,14 +11289,17 @@ def private assemble_module(var em : Emitter) {
     var required <- [for (name in keys(em.requires)); name]
     required |> sort()
     let header = join([for (name in required); "require {name}\n"], "")
-    let empty = em.empty_literal ? "var private {EMPTY_LITERAL} : uint8[1] = fixed_array(uint8(0))\n\n" : ""
+    var inscope fp_kept <- [for (decl in values(em.fp_constants)); "{decl}\n"]
+    sort(fp_kept)
+    let empty = (em.empty_literal ? "var private {EMPTY_LITERAL} : uint8[1] = fixed_array(uint8(0))\n" : "") + join(fp_kept, "")
+    let empty_lines = empty(empty) ? "" : empty + "\n"
     let stack = em.prog.stack_option > 0 ? em.prog.stack_option : MODULE_STACK
     let stack_line = "options stack = {stack}\n"
     let solid_line = em.prog.solid_context ? "options solid_context\n" : ""
     let jit_line = jit_pin ? "options jit_split_modules = 0\n" : ""
     let alias_line = em.has_c_main && !em.prog.strict_aliasing ? "options strict_aliasing = false\n" : ""
     let banner = em.prog.unchecked ? "{GENERATED_BANNER}\n{UNCHECKED_BANNER}" : GENERATED_BANNER
-    em.text = banner + "\noptions gen2\noptions indenting = 4\n" + solid_line + stack_line + alias_line + jit_line + header + "\n" + empty + laid_out(join(em.out, ""))
+    em.text = banner + "\noptions gen2\noptions indenting = 4\n" + solid_line + stack_line + alias_line + jit_line + header + "\n" + empty_lines + laid_out(join(em.out, ""))
 }
 
 //! One file of a converted program: its path under the output folder (a module's `.das`, a

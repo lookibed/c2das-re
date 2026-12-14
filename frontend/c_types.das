@@ -170,6 +170,7 @@ struct CTypes {
     library_results : table<int; int>       //!< a C library function the unit redeclares with another integer result, to the library's result type
     library_unprototyped : table<int>       //!< such a function whose redeclaration has no prototype
     library_wrappers : table<int; string>   //!< such a function whose value the unit takes, to the C-IR name of its wrapper (`library_wrapped`)
+    paren_callee : int = -1                 //!< the token of the name a call's parenthesized callee wraps (`(f)(1)`), whose reference names the function, not its value's wrapper; -1 outside one
     unit_items : int                //!< the unit's first external declaration
     fold_type : function<(var b : CTypes; var p : CParser; n : int; var v : int64&; var t : int&) : bool> //!< the same with the expression's pool type, unqualified; null for none
     tag_type : function<(var b : CTypes; var p : CParser; n : int) : int> //!< a struct, union or enum specifier's pool type (`c_records.das`); null for none
@@ -1305,6 +1306,46 @@ let private LIBRARY_BUILTINS <- {
     "truncl" => ("long double", ["long double"], false)
 }
 
+// the C library functions of `LIBRARY_BUILTINS` the pinned clang declares `noreturn`
+let private LIBRARY_NORETURN = fixed_array("_Exit", "_exit", "abort", "exit")
+
+//! C library function `name`'s type (`LIBRARY_BUILTINS`) quoted as clang's diagnostics print it: its
+//! result around its parameters, `void` for none, `...` last when variadic, a pointer's `*` and
+//! `restrict` after its pointee, ` __attribute__((noreturn))` after a `noreturn` one's parameters,
+//! and `size_t` as clang's `__size_t` with the type spelled out after it in ` (aka '...')`.
+[arch(at="ARCHITECTURE_CLANG_ERRORS.md#c-exprs-implicit-call")]
+def c_library_type_text(b : CTypes; name : string) : string {
+    var text = ""
+    get(LIBRARY_BUILTINS, name) $(proto) {
+        let sized = proto._0 == "size_t" || has_value(proto._1, "size_t")
+        let attr = has_value(LIBRARY_NORETURN, name) ? " __attribute__((noreturn))" : ""
+        let sugared = library_signature(b, proto._0, proto._1, proto._2, true)
+        text = sized ? "'{sugared}{attr}' (aka '{library_signature(b, proto._0, proto._1, proto._2, false)}{attr}')" : "'{sugared}{attr}'"
+    }
+    return text
+}
+
+// a `LIBRARY_BUILTINS` prototype as clang prints it, `size_t` as `__size_t` when `sugared`
+def private library_signature(b : CTypes; ret : string; params : array<string>; variadic : bool; sugared : bool) : string {
+    var listed = join([for (q in params); library_slot(b, q, sugared)], ", ")
+    listed = empty(params) ? (variadic ? "..." : "void") : variadic ? "{listed}, ..." : listed
+    let result = library_slot(b, ret, sugared)
+    return ends_with(result, "*") ? "{result}({listed})" : "{result} ({listed})"
+}
+
+// one `c_builtin_spelled` spelling `s` as clang prints it: `T *`, `T *restrict`, `size_t` as
+// `__size_t` when `sugared`, else as the dialect's unsigned type of its width
+def private library_slot(b : CTypes; s : string; sugared : bool) : string {
+    let restricted = ends_with(s, " restrict")
+    let rest = restricted ? slice(s, 0, length(s) - length(" restrict")) : s
+    let star = find(rest, "*")
+    let base = star < 0 ? rest : slice(rest, 0, star)
+    let stars = star < 0 ? "" : slice(rest, star)
+    let wide = b.tu.target.long_w == 64 ? "unsigned long" : "unsigned long long"
+    let spelled = base == "size_t" || base == "uint64" ? (sugared && base == "size_t" ? "__size_t" : wide) : base
+    return empty(stars) ? spelled : "{spelled} {stars}{restricted ? "restrict" : ""}"
+}
+
 //! The pool function type clang's implicit declaration gives C library function `sym` when a
 //! declaration of it, not `static`, is the first the unit makes (no own header declares it
 //! either); -1 otherwise.
@@ -1645,7 +1686,7 @@ def private vector_element(var b : CTypes; var p : CParser; specs, d : int) : tu
             let u = b.unqualified[named]
             let scalar = b.pool[u].k == "float" || b.pool[u].k == "int" && b.pool[u].spell != "_Bool"
             return (t = scalar ? named : -1, spelled = c_symbol_text(p.unit, s.a))
-        } elif (s.kind == CNode.SPEC_TYPEOF_EXPR || s.kind == CNode.SPEC_TYPEOF_TYPE || s.kind == CNode.SPEC_KEYWORD && (s.op == int(CTok.COMPLEX) || s.op == int(CTok.ATOMIC))) {
+        } elif (s.kind == CNode.SPEC_TYPEOF_EXPR || s.kind == CNode.SPEC_TYPEOF_TYPE || s.kind == CNode.SPEC_ATOMIC_TYPE || s.kind == CNode.SPEC_KEYWORD && (s.op == int(CTok.COMPLEX) || s.op == int(CTok.ATOMIC))) {
             return unjudged
         }
         at = s.next
@@ -2062,6 +2103,26 @@ def private clang_spelling(b : CTypes; t : int) : string {
     return ""
 }
 
+// clang's canonical spelling of pool type `t` in a diagnostic: `clang_spelling`'s, a function type as
+// `R (P, ...)` - `(void)` for an empty prototype (`prototyped`), `()` for none - an array as `E[N]`
+def private clang_type_text(b : CTypes; t : int; prototyped : bool) : string {
+    let u = b.unqualified[t]
+    let k = b.pool[u].k
+    if (k == "func") {
+        let ret = clang_type_text(b, b.pool[u].ret, true)
+        var parts <- [for (x in b.pool[u].params); clang_type_text(b, x, true)]
+        if (b.pool[u].variadic) {
+            parts |> push("...")
+        }
+        let list = empty(parts) ? (prototyped ? "void" : "") : join(parts, ", ")
+        return "{ret} ({list})"
+    } elif (k == "array") {
+        let count = b.pool[u].count >= 0 ? string(b.pool[u].count) : ""
+        return "{clang_type_text(b, b.pool[u].elem, true)}[{count}]"
+    }
+    return clang_spelling(b, u)
+}
+
 // clang's error on `cleanup` named at `t` with arguments `args` on a block's automatic object of
 // pool type `object`: the argument no function, a function of other than one parameter, or one whose
 // parameter a pointer to the object does not assign to without a diagnostic (the same type its
@@ -2345,6 +2406,9 @@ def c_specifier_type(var b : CTypes; var p : CParser; specs : int) : int {
                 refuse(b, p, n.tok, "an _Atomic type")
                 return -1
             }
+        } elif (n.kind == CNode.SPEC_ATOMIC_TYPE) {
+            refuse(b, p, n.tok, "an _Atomic type")
+            return -1
         } elif (n.kind == CNode.SPEC_TYPEDEF_NAME || n.kind == CNode.SPEC_TYPEOF_TYPE || n.kind == CNode.SPEC_RECORD || n.kind == CNode.SPEC_ENUM) {
             named = named_type(b, p, at)
             return -1 if (named < 0)
@@ -2710,17 +2774,21 @@ def private size_not_negative(var b : CTypes; var p : CParser; d : int) : bool {
 //! the initializer that sizes an unsized array at the end. `old_style` holds the promoted
 //! parameter types an identifier list's function type takes.
 [arch(at="ARCHITECTURE_TYPES.md#c-types-declarators")]
-def c_declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : bool; init : int = -1) : int {
+def c_declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : bool; init : int = -1) : int =>
+    declarator_type(b, p, base, d, adjust, init, -1)
+
+// `c_declarator_type` with `made` the function declarator node that made `base`, -1 for none
+def private declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : bool; init, made : int) : int {
     return base if (base < 0 || d < 0)
     let n = p.ast.nodes[d]
     if (n.kind == CNode.D_NAME) {
         return base
     } elif (n.kind == CNode.D_PAREN) {
         return -1 if (!c_plain_attributes(b, p, n.b, false, b.mode_applied))
-        return c_declarator_type(b, p, base, n.a, adjust, init)
+        return declarator_type(b, p, base, n.a, adjust, init, made)
     } elif (n.kind == CNode.D_POINTER) {
         return -1 if (!no_pointer_mode(b, p, n.b) || !c_plain_attributes(b, p, n.b) || !no_atomic(b, p, n.b))
-        return c_declarator_type(b, p, c_qualified(b, pointer(b, base), qualifiers_of(p, n.b)), n.a, adjust, init)
+        return declarator_type(b, p, c_qualified(b, pointer(b, base), qualifiers_of(p, n.b)), n.a, adjust, init, -1)
     } elif (n.kind == CNode.D_ARRAY) {
         let last = is_end(p, n.a)
         return -1 if (!size_not_negative(b, p, d))
@@ -2734,7 +2802,7 @@ def c_declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : b
         }
         let count = n.b >= 0 ? constant_value(b, p, n.b, "array size", d) : last ? c_initializer_count(b, p, init, base) : -1
         return -1 if (count == -2)
-        return c_declarator_type(b, p, array_of(b, base, count), n.a, adjust, init)
+        return declarator_type(b, p, array_of(b, base, count), n.a, adjust, init, -1)
     }
     var params : array<int>
     if (n.op == 2) {
@@ -2748,12 +2816,89 @@ def c_declarator_type(var b : CTypes; var p : CParser; base, d : int; adjust : b
     c_size_site_leave(b, site)
     c_ir_close(b)
     c_unpend(b, marked)
-    return -1 if (!ok)
+    return -1 if (!ok || !returns_value(b, p, d, base, made))
     let f = function_of(b, base, params, n.op == 1)
     if (is_end(p, n.a) && adjust) {
         return pointer(b, f)
     }
-    return c_declarator_type(b, p, f, n.a, adjust, init)
+    return declarator_type(b, p, f, n.a, adjust, init, d)
+}
+
+// false with clang's error at its parameter list's `(` when function declarator `d` returns `base`,
+// a function or an array type - the one function declarator `made` made, else the specifiers' -
+// as clang spells it: a typedef name's sugar as `'T' (aka '...')`
+def private returns_value(var b : CTypes; var p : CParser; d, base, made : int) : bool {
+    let k = b.pool[b.unqualified[base]].k
+    return true if (k != "func" && k != "array")
+    let proto = made < 0 || (p.ast.nodes[made].op != 2 && (p.ast.nodes[made].b >= 0 || c_is_void_list(b, p, p.ast.nodes[made].b)))
+    let spelled = sugared(b, p, base, proto)
+    let n = p.ast.nodes[d]
+    let paren = n.a >= 0 ? declarator_end(p, n.a) + 1 : n.tok
+    let what = k == "func" ? "function" : "array"
+    c_clang_error(b, c_where(p.unit, paren), "function cannot return {what} type {spelled}")
+    return false
+}
+
+//! False with clang's error at token `tok`, the name, when typedef name `sym` is bound in the innermost
+//! scope to a type whose canonical type is not pool type `t`'s (C11 6.7p3: a typedef name declared again
+//! in its scope names the same type); a pair clang spells that `clang_type_text` does not is refused as
+//! clang's rejection.
+def c_typedef_redefinition(var b : CTypes; var p : CParser; sym, t, tok : int) : bool {
+    let prev = typedef_in_scope(b, sym)
+    let was = c_canonical(b, prev)
+    let now = c_canonical(b, t)
+    return true if (prev < 0 || was == now)
+    if (b.quals[was] != 0 || b.quals[now] != 0 || empty(clang_type_text(b, was, true)) || empty(clang_type_text(b, now, true))) {
+        c_reject(b, p, tok, "a typedef redefinition with a different type")
+    } else {
+        let spelled = "{sugared(b, p, t)} vs {sugared(b, p, prev)}"
+        c_clang_error(b, c_where(p.unit, tok), "typedef redefinition with different types ({spelled})")
+    }
+    return false
+}
+
+// the pool type typedef name `sym` names when its scope is the innermost one, else -1
+def private typedef_in_scope(b : CTypes; sym : int) : int {
+    let bound = b.typedefs?[sym] ?? -1
+    return bound if (empty(b.marks))
+    for (at in range(b.marks[length(b.marks) - 1], length(b.undo))) {
+        return bound if (b.undo[at].sym == sym)
+    }
+    return -1
+}
+
+// pool type `t` quoted as clang spells it in a diagnostic: a typedef name's sugar as `'T' (aka '...')`
+def private sugared(b : CTypes; var p : CParser; t : int; prototyped : bool = true) : string {
+    let canonical = clang_type_text(b, t, prototyped)
+    let sugar = b.sugar_of[t]
+    return sugar >= 0 ? "'{c_symbol_text(p.unit, sugar)}' (aka '{canonical}')" : "'{canonical}'"
+}
+
+// the last token of declarator `d`: its name, or the bracket closing its parentheses, array or
+// parameter list
+def private declarator_end(p : CParser; d : int) : int {
+    let n = p.ast.nodes[d]
+    if (n.kind == CNode.D_NAME) {
+        return n.tok
+    } elif (n.kind == CNode.D_PAREN) {
+        return closing(p, n.tok)
+    } elif (n.kind == CNode.D_POINTER) {
+        return n.a >= 0 ? declarator_end(p, n.a) : n.tok
+    }
+    return closing(p, n.a >= 0 ? declarator_end(p, n.a) + 1 : n.tok)
+}
+
+// the token closing the bracket token `t` opens
+def private closing(p : CParser; t : int) : int {
+    var depth = 0
+    var at = t
+    while (at < length(p.unit.toks)) {
+        let k = p.unit.toks[at].kind
+        depth += k == int(CTok.LPAREN) || k == int(CTok.LBRACKET) ? 1 : k == int(CTok.RPAREN) || k == int(CTok.RBRACKET) ? -1 : 0
+        return at if (depth == 0)
+        at++
+    }
+    return t
 }
 
 // the types of parameter list `param` pushed onto `params`, each bound in the open scope for the

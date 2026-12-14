@@ -12,6 +12,7 @@ require ../dumper_a.das
 require ../../frontend/diff.das
 require ../../frontend/c_defines.das
 require ../../frontend/pp_expand.das
+require ../../frontend/c_ir.das
 
 //! `converter/dumper_c.das` and `--dumper` (`converter/ARCHITECTURE_DUMPER_C.md`): a scalar unit
 //! converted with Dumper C gives the C-IR Dumper A gives, byte for byte past the macro fields and
@@ -48,22 +49,74 @@ def test_inputs_refused(t : T?) {
     t |> equal(error, "Dumper C reads no forced include: the sidecar's `include_files` (cfg.h, b.h) has no preprocessor support yet")
 }
 
-[test(description = "Dumper C's child needs dasFlex: a repository without fetch/dasFlex refused by name, this one's taken")]
-def test_dasflex_missing(t : T?) {
+[test(description = "Dumper C's child needs dasFlex and dasBison: a repository without fetch/dasFlex, or with it and without fetch/dasBison, refused by name, this one's taken")]
+def test_frontend_modules_missing(t : T?) {
     let bare = path_join(test_temp_dir(), "bare")
     mkdir_rec(bare)
-    t |> equal(dasflex_missing(bare), "--dumper c needs dasFlex at {bare}/fetch/dasFlex: scripts/fetch_dasflex.sh fetches it")
-    t |> equal(dasflex_missing(getcwd()), "")
+    t |> equal(frontend_modules_missing(bare), "--dumper c needs dasFlex at {bare}/fetch/dasFlex: scripts/fetch_dasflex.sh fetches it")
+    mkdir_rec(path_join(bare, "fetch/dasFlex"))
+    t |> equal(frontend_modules_missing(bare), "--dumper c needs dasBison at {bare}/fetch/dasBison: scripts/fetch_dasbison.sh fetches it")
+    t |> equal(frontend_modules_missing(getcwd()), "")
 }
 
-[test(description = "Dumper C's child loads dasCRuntime, c_runtime and dasFlex, and dasBison only when fetch/dasBison exists: a tree without it gets the three folders alone")]
+[test(description = "Dumper C's child loads dasCRuntime, c_runtime, dasFlex and dasBison")]
 def test_dumper_c_module_args(t : T?) {
     let root = path_join(test_temp_dir(), "modules")
-    mkdir_rec(path_join(root, "fetch/dasFlex"))
-    let three = "-load_module {root}/dasCRuntime -load_module {root}/c_runtime -load_module {root}/fetch/dasFlex"
-    t |> equal(join(dumper_c_module_args(root), " "), three)
-    mkdir_rec(path_join(root, "fetch/dasBison"))
-    t |> equal(join(dumper_c_module_args(root), " "), "{three} -load_module {root}/fetch/dasBison")
+    t |> equal(join(dumper_c_module_args(root), " "), "-load_module {root}/dasCRuntime -load_module {root}/c_runtime -load_module {root}/fetch/dasFlex -load_module {root}/fetch/dasBison")
+}
+
+// the C-IR text Dumper C gives unit `text` written as `<name>` under the test folder with
+// `C2DAS_PARSER` set to `parser`, or `error: ` and the error; the variable restored after
+def private dumped_c_by(name, text, parser : string) : string {
+    let path = path_join(test_temp_dir(), name)
+    fwrite(path, text)
+    let saved = get_env_variable("C2DAS_PARSER")
+    set_env_variable("C2DAS_PARSER", parser)
+    var tu : CirTu
+    var error : string
+    dumper_c_tu(path, target_lp64_linux(), default_clang(), DumpInputs(), tu, error)
+    set_env_variable("C2DAS_PARSER", saved)
+    let listed = empty(error) ? write_cir(tu) : "error: {error}"
+    delete_tu(tu)
+    return listed
+}
+
+[test(description = "C2DAS_PARSER picks Dumper C's parser: unset, `rd` and `lr` give one C-IR for a unit past the producer, which names the LR grammar under `lr`, and one error for a unit whose builder error in the prefix before a parse error is clang's - the parse error at a declaration's end or at a block's `}`; any other value is refused by name", timeout = 600)]
+def test_parser_switch(t : T?) {
+    let units = fixed_array(
+        ("switch_plain.c", "#include <stddef.h>\ntypedef int T;\nstruct S \{ int a : 3; T b; \};\nstatic int g(int x) \{ return x * 2 + 1; \}\nint main(void) \{\n  struct S s = \{ 1, 2 \};\n  for (int i = 0; i < 3; i++) \{ if (i) s.b += g(i); else continue; \}\n  return s.a + s.b - (int)sizeof(size_t);\n\}\n"),
+        ("switch_prefix.c", "int a[-1];\nint b = ;\n"), ("switch_brace.c", "int g(void) \{\n  int a[-1];\n  switch\n\}\n"),
+        ("switch_brace_stmt.c", "int g(void) \{\n  int a[-1];\n  int x;\n  x = 1\n\}\n"))
+    for (unit in units) {
+        let rd = dumped_c_by(unit._0, unit._1, "")
+        let lr = dumped_c_by(unit._0, unit._1, "lr")
+        t |> equal(dumped_c_by(unit._0, unit._1, "rd"), rd, unit._0)
+        if (starts_with(rd, "error: ")) {
+            t |> equal(lr, rd, unit._0)
+            let place = unit._0 == "switch_prefix.c" ? "1:7" : "2:9"
+            t |> success(starts_with(lr, "error: builder: ") && find(lr, "{unit._0}:{place}: 'a' declared as an array with a negative size") >= 0, lr)
+        } else {
+            t |> equal(cir_diff(lr, rd), "", unit._0)
+            t |> success(find(rd, "\"producer\": \"c2das-dumper-c 0.1\"") >= 0, "the RD parser's producer")
+            t |> success(find(lr, "\"producer\": \"c2das-dumper-c 0.1 / lr\"") >= 0, "the LR grammar's producer")
+        }
+    }
+    t |> equal(dumped_c_by("switch_plain.c", units[0]._1, "LR"), "error: C2DAS_PARSER is 'LR': it names a parser, 'rd' (the default) or 'lr'")
+}
+
+[test(description = "c_parser_named reads C2DAS_PARSER: unset or empty and `rd` name the RD parser, `lr` the LR grammar, any other value the RD parser with an error naming the value")]
+def test_parser_named(t : T?) {
+    let saved = get_env_variable("C2DAS_PARSER")
+    let rows = fixed_array(("", CParserKind.RD, ""), ("rd", CParserKind.RD, ""), ("lr", CParserKind.LR, ""),
+        ("LR", CParserKind.RD, "C2DAS_PARSER is 'LR': it names a parser, 'rd' (the default) or 'lr'"),
+        ("ll", CParserKind.RD, "C2DAS_PARSER is 'll': it names a parser, 'rd' (the default) or 'lr'"))
+    for (row in rows) {
+        set_env_variable("C2DAS_PARSER", row._0)
+        let named = c_parser_named()
+        t |> equal(named.parser, row._1, row._0)
+        t |> equal(named.error, row._2, row._0)
+    }
+    set_env_variable("C2DAS_PARSER", saved)
 }
 
 // Dumper C's C-IR of unit `text` written as `<name>` under the test folder: its first function's
@@ -184,7 +237,7 @@ def test_dumper_c_inputs(t : T?) {
 
 // the exit code and output of `converter/dumper_c_main.das` run as the pipeline runs it, on `args`
 def private dumper_c_main(args : array<string>) : tuple<rc : int; out : string> {
-    var argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "converter/dumper_c_main.das", "--"]
+    var argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "-load_module", "fetch/dasBison", "converter/dumper_c_main.das", "--"]
     argv |> push_from(args)
     var out : string
     let rc = run_and_capture(argv, out, 300.0)
@@ -287,6 +340,14 @@ def test_dumper_c_pretty_function_typedefs(t : T?) {
     matches_native(t, "pretty_function_typedefs")
 }
 
+[test(description = "the C99 stdio calls the crt module binds beside fputs and fputc - `puts`, `putchar`, `putc`, `getchar`, `perror`, `rewind`, `setbuf`, `fgetpos`, `fsetpos` over the own `fpos_t`, c_runtime's `scanf` and `vscanf` and `scanf`'s value, the same functions declared with a `signed char` result, and errno zero at `main`'s start - through Dumper C: the C-IR Dumper A's byte for byte, the output the native build's (fix queue 193)", timeout = 1800)]
+def test_dumper_c_stdio_c99(t : T?) {
+    for (name in fixed_array("p9_stdio_c99", "p9_errno_start", "p9_stdio_redecl", "p9_fpos", "p9_redecl_va", "p9_va_values", "p9_b1_fprintf_redecl", "p9_b1_fscanf_value", "p9_b1_redecl_direct_all", "p9_b1_fprintf_direct")) {
+        t |> equal(both_dumpers("converter/tests/fixtures/{name}.c", DumpInputs()), "", name)
+        matches_native(t, name)
+    }
+}
+
 [test(description = "a C library function clang declares no builtin of (`atoi`) redeclared without a prototype with another integer result - `short`, `char`, `unsigned char`, `unsigned short`, `long long` - beside `strlen` and `abs`, which clang does declare, given the same narrower and wider results: the call's value converted from the library's result as the native build reads it, in an initializer, an assignment, an argument, a return, an expression, a comparison and an ignored call; the C-IR Dumper A's byte for byte, the output the native build's (clang 22.1.8 native: s13 probes l09, n1-n4, n6)", timeout = 1800)]
 def test_dumper_c_library_results(t : T?) {
     for (name in fixed_array("library_results_short", "library_results_char", "library_results_uchar", "library_results_ushort", "library_results_wide")) {
@@ -304,6 +365,25 @@ def test_library_result_refused(t : T?) {
             // spec: docs/implementation_order.md:4116 - another redeclared difference of a libc function fails closed, as Dumper A's for strlen (probe n5)
             let res <- convert(path, path_join(test_temp_dir(), "atoi-{row._0}-{dumper}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
             t |> success(!res.ok && find(res.error, "`atoi` declared with another result than the C library's `int`, other than one integer for another, is not lowered (C99 6.2.7)") >= 0, "{row._0} {dumper}: {res.error}")
+        }
+    }
+}
+
+[test(description = "`fprintf` and `fscanf` redeclared with a `double` result: over <stdio.h> clang 22.1.8 refuses it (`2:8: error: conflicting types for 'fprintf'`), Dumper A with libclang's own line and Dumper C with its builder's; without the header clang accepts it (only -Wbuiltin-requires-header, silent under -w) and the emitter refuses the call after either dumper, BY-DESIGN: an int result read through a double declaration is undefined (C99 6.2.7)", timeout = 600)]
+def test_stdio_family_non_integer_result(t : T?) {
+    for (fn in fixed_array("fprintf", "fscanf")) {
+        let header = path_join(test_temp_dir(), "{fn}_double_header.c")
+        fwrite(header, "#include <stdio.h>\ndouble {fn}(FILE *, const char *, ...);\nint main(void) \{ return {fn}(stdout, \"x\") > 0.0; \}\n")
+        let plain = path_join(test_temp_dir(), "{fn}_double_plain.c")
+        fwrite(plain, "struct _IO_FILE;\nextern struct _IO_FILE *stdout;\ndouble {fn}(struct _IO_FILE *, const char *, ...);\nint main(void) \{ return {fn}(stdout, \"x\") > 0.0; \}\n")
+        for (dumper in fixed_array("a", "c")) {
+            // clang refuses: clang 22.1.8, the dumpers' flags: `2:8: error: conflicting types for '<fn>'`
+            let refused <- convert(header, path_join(test_temp_dir(), "{fn}-header-{dumper}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+            let said = dumper == "a" ? "2:8: error: conflicting types for '{fn}'" : "2:8: a redeclaration of '{fn}' whose type differs from the earlier one's is not typed yet"
+            t |> success(!refused.ok && find(refused.error, said) >= 0, "header {fn} {dumper}: {refused.error}")
+            // spec: converter/ARCHITECTURE_EMITTER_TEXT.md:227 - the emitter's own refusal, BY-DESIGN (C99 6.2.7)
+            let ours <- convert(plain, path_join(test_temp_dir(), "{fn}-plain-{dumper}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
+            t |> success(!ours.ok && find(ours.error, "4:18: `{fn}` declared with another result than the C library's `int`, other than one integer for another, is not lowered (C99 6.2.7)") >= 0, "plain {fn} {dumper}: {ours.error}")
         }
     }
 }
@@ -2250,4 +2330,12 @@ def test_dumper_a_text_dumps(t : T?) {
             delete d
         }
     }
+}
+
+[test(description = "offsetof of a member path through Dumper C - a member's member, three deep, an element, two indices, a member an anonymous member holds, an index an enumerator, a macro sum or a sizeof makes, in an array size, a static initializer, a _Static_assert, a case label and an argument, an index of a narrow or unsigned type sign-extended from its width, an index clang's evaluator folds from a `const` object at file scope or in a block - is clang's offset as Dumper A writes it: the C-IR Dumper A's byte for byte, the output the native build's (queue row 249)", timeout = 600)]
+def test_dumper_c_offsetof_paths(t : T?) {
+    t |> equal(both_dumpers("converter/tests/fixtures/offsetof_paths.c", DumpInputs()), "")
+    matches_native(t, "offsetof_paths")
+    t |> equal(both_dumpers("converter/tests/fixtures/offsetof_index.c", DumpInputs()), "")
+    matches_native(t, "offsetof_index")
 }

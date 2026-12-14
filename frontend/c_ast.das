@@ -83,6 +83,7 @@ enum CNode {
     STMT_EXPR
     ASM
     ASM_OPERAND
+    SPEC_ATOMIC_TYPE
 }
 
 //! Per node kind, its dump name and the roles of `op`, `a`, `b`, `c`, `d`: `-` unused, `n` a node
@@ -166,11 +167,13 @@ let NODE_FORMS <- fixed_array(
     ("return", "-n---"),
     ("stmt_expr", "-n---"),         // GNU `({ ... })`, its compound statement
     ("asm", "inlll"),               // 1 `volatile`, 2 `inline`; the template, outputs, inputs, clobbers (strings)
-    ("asm_operand", "-snn-"))       // the `[name]` (- for none), the constraint, the expression
+    ("asm_operand", "-snn-"),       // the `[name]` (- for none), the constraint, the expression
+    ("atomic_type", "-n---"))       // `_Atomic ( type-name )`, the type name
 
 //! One node: its kind, its fields by `NODE_FORMS`, the next node of the list it is in, `tok`, the
 //! token it starts at, which places it, and `last`, the token an expression or a statement ends at
-//! as clang's range ends it (a statement's `;` outside it, but the `;` of an empty statement).
+//! as clang's range ends it (a statement's `;` outside it, but the `;` of an empty statement), -1 on
+//! every other node (`c_node_has_last`).
 struct CNodeRec {
     kind : CNode
     op : int
@@ -183,6 +186,12 @@ struct CNodeRec {
     last : int = -1
 }
 
+//! A node of `kind` is an expression or a statement: the nodes `CNodeRec.last` is defined for.
+def c_node_has_last(kind : CNode) : bool {
+    return (int(kind) <= int(CNode.TYPES_COMPATIBLE) || kind == CNode.INIT_LIST
+        || (int(kind) >= int(CNode.COMPOUND) && int(kind) <= int(CNode.ASM)))
+}
+
 //! A tree: its nodes in one array, each referring to others by index.
 struct CAst {
     nodes : array<CNodeRec>
@@ -190,7 +199,7 @@ struct CAst {
 
 //! A new node of `kind` that starts at token `tok`: every field -1, `op` 0.
 def c_node(var ast : CAst; kind : CNode; tok : int) : int {
-    ast.nodes |> push(CNodeRec(kind = kind, op = 0, a = -1, b = -1, c = -1, d = -1, next = -1, tok = tok))
+    ast.nodes |> push(unsafe(CNodeRec(uninitialized kind = kind, op = 0, a = -1, b = -1, c = -1, d = -1, next = -1, tok = tok, last = -1)))  // nolint:STYLE024 - the uninitialized form needs unsafe (error 31031); the rule does not see it
     return length(ast.nodes) - 1
 }
 
