@@ -40,14 +40,17 @@ one alone places it past its type's alignment, else at its name; Dumper A refuse
 declaration, so a raised parameter whose address the body never takes is the same named divergence;
 an unnamed parameter is no object anything addresses, and neither dumper refuses it. A compound
 literal is an object with no name: outside every function of static storage, any other one
-automatic. It is refused where its address escapes: an `&` or an array's decay over it or over a
-member of it read with `.` (`compound_literal_root`), at its opening parenthesis with `a compound
-literal` in place of the name. Both dumpers see that shape where they build the `&` or the decay
-(Dumper A's `literal_kept`, Dumper C's `c_literal_escapes`), so they agree on every literal; a
-literal read only as a value - an initializer, a call's argument by value, an operand - and one in
-an operand no run evaluates (`sizeof`, `_Alignof`, `__typeof__`) place no object anything observes
-and convert; an element of an array member read through a literal goes through the array's decay
-and is refused. Dumper A refuses
+automatic. It is refused where its address escapes: an `&` over it, or an array's decay of it
+other than a subscript's or an arrow's base, through members read with `.` and elements or members
+read through its own decay (`compound_literal_root`: `&lit[1]` and `lit[1].c` passed as a pointer
+escape, `lit[1].c[0]` read does not), at its opening parenthesis with `a compound literal` in place
+of the name. Both dumpers see that shape where they build the `&` or the decay (Dumper A's
+`literal_kept` and `index_operand`, Dumper C's `c_literal_escapes` and `c_rvalue`'s `indexed`), so
+they agree on every literal; a literal read only as a value - an initializer, a call's argument by
+value, an operand, an element or member read through it - converts, and so does every literal
+inside a `sizeof`, `_Alignof` or `__typeof__` operand at any depth, its address taken or not: no
+run observes an address there (a `sizeof` of a variable-length type evaluates its operand, but
+gives only the size). Dumper A refuses
 `_Alignas` and any alignment attribute not spelled `aligned` or `__aligned__` (`gnu_aligned_value`
 reads the spelling at the attribute's location), and an `aligned` typedef whose value the dump does
 not give.
@@ -61,8 +64,9 @@ pointee as the pointer's declared type writes it, a cast's type name, a call's d
 comma's right operand, an assignment's (a compound one's too) and an increment's operand, a unary
 `-`, `+` or `~`'s and a shift's left operand unless promoted, pointer arithmetic's pointer, a
 compound literal's type name, and the common type of an arithmetic operator's or a conditional's
-operands: the one no conversion reached, or where none was, the one typedef both are written with -
-each unqualified. A promoted operand (a `short`), a conversion to the other operand's type, `!`, a
+operands: the one no conversion reached, or where none was, their common sugar - the nearest typedef
+both are written with through typedefs of typedefs (`A1 + A2` with `typedef A1 A2` is `A1`, `A2 + A2`
+is `A2`; clang 22.1.8 `-ast-dump`) - each unqualified. A promoted operand (a `short`), a conversion to the other operand's type, `!`, a
 comparison and `&&` name no typedef. Dumper A reads clang's type; Dumper C types an rvalue by its
 canonical type and recovers the written one where the `typeof` is typed (`typeof_type`, a cast's
 from its type name kept per cast node), and `c_written_alignment` follows it to the typedef. A

@@ -155,6 +155,11 @@ static char gxe_f1_0; static char gxe_f3_0[3]; static __typeof__(*pi32 == *pi32)
 static char gxe_f1_4; static char gxe_f3_4[3]; static __typeof__(*pi32 == *pi32) gxe_4; static char gxe_f1_5; static char gxe_f3_5[3]; static __typeof__(*pi32 == *pi32) gxe_5; static char gxe_f1_6; static char gxe_f3_6[3]; static __typeof__(*pi32 == *pi32) gxe_6; static char gxe_f1_7; static char gxe_f3_7[3]; static __typeof__(*pi32 == *pi32) gxe_7;
 static char gxb_f1_0; static char gxb_f3_0[3]; static __typeof__(1 << *pi32) gxb_0; static char gxb_f1_1; static char gxb_f3_1[3]; static __typeof__(1 << *pi32) gxb_1; static char gxb_f1_2; static char gxb_f3_2[3]; static __typeof__(1 << *pi32) gxb_2; static char gxb_f1_3; static char gxb_f3_3[3]; static __typeof__(1 << *pi32) gxb_3;
 static char gxb_f1_4; static char gxb_f3_4[3]; static __typeof__(1 << *pi32) gxb_4; static char gxb_f1_5; static char gxb_f3_5[3]; static __typeof__(1 << *pi32) gxb_5; static char gxb_f1_6; static char gxb_f3_6[3]; static __typeof__(1 << *pi32) gxb_6; static char gxb_f1_7; static char gxb_f3_7[3]; static __typeof__(1 << *pi32) gxb_7;
+typedef I16 A16; typedef I16 B16; A16 *pa16; B16 *pb16; int gc2;
+static char gxy_f1_0; static char gxy_f3_0[3]; static __typeof__(*pi16 + *pa16) gxy_0; static char gxy_f1_1; static char gxy_f3_1[3]; static __typeof__(*pi16 + *pa16) gxy_1; static char gxy_f1_2; static char gxy_f3_2[3]; static __typeof__(*pi16 + *pa16) gxy_2; static char gxy_f1_3; static char gxy_f3_3[3]; static __typeof__(*pi16 + *pa16) gxy_3;
+static char gxy_f1_4; static char gxy_f3_4[3]; static __typeof__(*pi16 + *pa16) gxy_4; static char gxy_f1_5; static char gxy_f3_5[3]; static __typeof__(*pi16 + *pa16) gxy_5; static char gxy_f1_6; static char gxy_f3_6[3]; static __typeof__(*pi16 + *pa16) gxy_6; static char gxy_f1_7; static char gxy_f3_7[3]; static __typeof__(*pi16 + *pa16) gxy_7;
+static char gxz_f1_0; static char gxz_f3_0[3]; static __typeof__(gc2 ? *pa16 : *pb16) gxz_0; static char gxz_f1_1; static char gxz_f3_1[3]; static __typeof__(gc2 ? *pa16 : *pb16) gxz_1; static char gxz_f1_2; static char gxz_f3_2[3]; static __typeof__(gc2 ? *pa16 : *pb16) gxz_2; static char gxz_f1_3; static char gxz_f3_3[3]; static __typeof__(gc2 ? *pa16 : *pb16) gxz_3;
+static char gxz_f1_4; static char gxz_f3_4[3]; static __typeof__(gc2 ? *pa16 : *pb16) gxz_4; static char gxz_f1_5; static char gxz_f3_5[3]; static __typeof__(gc2 ? *pa16 : *pb16) gxz_5; static char gxz_f1_6; static char gxz_f3_6[3]; static __typeof__(gc2 ? *pa16 : *pb16) gxz_6; static char gxz_f1_7; static char gxz_f3_7[3]; static __typeof__(gc2 ? *pa16 : *pb16) gxz_7;
 static int twice(int x) { return x * 2; }
 static void block_literal_values(void) {
     int v = (I16){5}; int w = twice((I16){3}); long u = (L8){9};
@@ -162,6 +167,14 @@ static void block_literal_values(void) {
 }
 unsigned long gsz = sizeof((T64){{0}}); enum { ESZ = sizeof((I64){1}) };
 static __typeof__((T64){{0}}) *gtq;
+static __typeof__(&(I64){1}) *gtpp;
+static void literal_reads_and_unevaluated_addresses(void) {
+    __typeof__((T8[2]){{{1}}} + 0) q = 0;
+    int v = (T8[2]){{{1}}, {{2}}}[1].c[0]; int u = (T16){{7}}.c[0]; int w = ((T8[2]){{{3}}, {{4}}})->c[0];
+    printf("compound literals read through a subscript, and addressed in unevaluated operands: %d %d %d %d %d %d %d %d\n", v, u, w,
+           (int)sizeof(&(I64){1}), (int)sizeof((T8[2]){{{1}}} + 0), (int)sizeof(sizeof(&(I64){1})), (int)sizeof(__typeof__(&(I64){1})),
+           q == 0 && gtpp == 0);
+}
 static void unevaluated_literals(void) {
     __typeof__((I64){1}) *p = 0;
     printf("compound literals in unevaluated operands: %d %d %d %lu %d %d %d\n", (int)sizeof((I64){1}), (int)sizeof((T32){{0}}), (int)sizeof((T64){{1}}.c),
@@ -202,7 +215,10 @@ int main(void) {
     { const void *a[8] = {&gxl_0, &gxl_1, &gxl_2, &gxl_3, &gxl_4, &gxl_5, &gxl_6, &gxl_7}; row("file static typeof negation of I32, an int 4", a, 1, 4); }
     { const void *a[8] = {&gxe_0, &gxe_1, &gxe_2, &gxe_3, &gxe_4, &gxe_5, &gxe_6, &gxe_7}; row("file static typeof comparison of I32s, an int 4", a, 1, 4); }
     { const void *a[8] = {&gxb_0, &gxb_1, &gxb_2, &gxb_3, &gxb_4, &gxb_5, &gxb_6, &gxb_7}; row("file static typeof shift of an int by I32, an int 4", a, 1, 4); }
+    { const void *a[8] = {&gxy_0, &gxy_1, &gxy_2, &gxy_3, &gxy_4, &gxy_5, &gxy_6, &gxy_7}; row("file static typeof sum of I16 and a typedef of it 16", a, 1, 16); }
+    { const void *a[8] = {&gxz_0, &gxz_1, &gxz_2, &gxz_3, &gxz_4, &gxz_5, &gxz_6, &gxz_7}; row("file static typeof conditional of two typedefs of I16 16", a, 1, 16); }
     block_literal_values();
+    literal_reads_and_unevaluated_addresses();
     unevaluated_literals();
     return 0;
 }

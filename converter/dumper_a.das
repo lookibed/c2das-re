@@ -129,6 +129,8 @@ struct Dumper {
     linkage_names : table<string; string>
     current_fn : string
     literal_refusals : table<uint64; tuple<what : string; at : CirLoc>> // per compound literal node dumped (by its address) that das places short of its alignment, the error and its place, given where its address escapes
+    unevaluated : int // the depth of `sizeof` and `_Alignof` operands being dumped, which place no object a run observes
+    index_base : bool // the next decay dumped is a subscript's or an arrow's base, which lets no literal's address escape
     // the C-IR name of every declaration of the program by clang's declaration id: a reference
     // binds by the id clang resolved, never by its spelling, so a local hiding a static keeps
     // its own binding (`docs/probe-findings.md` F47)
@@ -6585,6 +6587,8 @@ def private dump_cast(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : C
     // plain decay (docs/probe-findings.md F23)
     let raw = js?["castKind"] ?? ""
     let ck = raw == "BuiltinFnToFnPtr" ? "FunctionToPointerDecay" : raw
+    let indexed = d.index_base
+    d.index_base = false
     if (!key_exists(CAST_KINDS, ck)) {
         fail(d, "unknown castKind `{ck}`", at)
         return null
@@ -6596,7 +6600,7 @@ def private dump_cast(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : C
     var inner = child_expr(d, js?["inner"], 0)
     if (inner == null) {
         return null
-    } elif (ck == "ArrayToPointerDecay" && !literal_kept(d, inner)) {
+    } elif (ck == "ArrayToPointerDecay" && !indexed && !literal_kept(d, inner)) {
         delete_expr(inner)
         return null
     }
@@ -6792,6 +6796,16 @@ def private dump_choose(var d : Dumper; js : JsonValue?; at : CirLoc) : CirExpr?
     return child_expr(d, kids, chosen == "0" ? 2 : 1)
 }
 
+// child `idx` of `kids`, a subscript's operand or an arrow's base: an array's decay there is read
+// through, which lets no literal's address escape (`index_base`)
+def private index_operand(var d : Dumper; kids : JsonValue?; idx : int) : CirExpr? {
+    let kid = (kids as _array)[idx]
+    d.index_base = node_kind(kid) == "ImplicitCastExpr" && (kid?["castKind"] ?? "") == "ArrayToPointerDecay"
+    var x = dump_expr(d, kid)
+    d.index_base = false
+    return x
+}
+
 def private dump_subscript(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : CirExpr? {
     if (child_count(js) < 2) {
         fail(d, "subscript without two operands", at)
@@ -6799,9 +6813,9 @@ def private dump_subscript(var d : Dumper; js : JsonValue?; t : int; at : CirLoc
     }
     let kids = js?["inner"]
     var x = new CirExpr(e = "index", t = t)
-    x.base = child_expr(d, kids, 0)
+    x.base = index_operand(d, kids, 0)
     if (x.base != null) {
-        x.i = child_expr(d, kids, 1)
+        x.i = index_operand(d, kids, 1)
     }
     if (x.i == null) {
         delete_expr(x)
@@ -6849,7 +6863,9 @@ def private dump_sizeof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) :
         d.operand_key = ""
         d.type_operand = false
     } elif (child_count(js) > 0) {
+        d.unevaluated++
         var operand = child_expr(d, js?["inner"], 0)
+        d.unevaluated--
         if (operand == null) {
             return null
         }
@@ -6932,7 +6948,7 @@ def private typedef_alignment(var d : Dumper; js : JsonValue?; at : CirLoc) : in
 }
 
 def private dump_member(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : CirExpr? {
-    var base = child_expr(d, js?["inner"], 0)
+    var base = (js?["isArrow"] ?? false) ? index_operand(d, js?["inner"], 0) : child_expr(d, js?["inner"], 0)
     if (base == null) {
         return null
     }
@@ -7199,7 +7215,7 @@ def private dump_compound_literal(var d : Dumper; js : JsonValue?; t : int; at :
 // lets its address escape - under `&` or an array's decay - and das places it short of its alignment
 [arch(at="ARCHITECTURE_OBJECT_ALIGNMENT.md#object-alignment")]
 def private literal_kept(var d : Dumper; x : CirExpr?) : bool {
-    let root = compound_literal_root(x)
+    let root = d.unevaluated > 0 ? 0ul : compound_literal_root(x)
     var kept = true
     if (root != 0ul) {
         get(d.literal_refusals, root) $(held) {

@@ -111,14 +111,21 @@ def object_alignment_refusal(name : string; required, natural : int; automatic :
     return "{object}: an alignment of {required} past the {guaranteed} {storage} is placed at (fix queue row 295)"
 }
 
-//! The address of the compound literal node lvalue `x` names, through members read with `.`; 0 for
-//! none: an `&` or an array's decay over it lets the literal's address escape, which both dumpers
-//! refuse where das places the literal short of its `aligned` typedef's alignment.
+//! The address of the compound literal node lvalue `x` names, through members read with `.` and
+//! elements or members read through the literal's own decay (`[i]`, `->m`); 0 for none: an `&` or
+//! a decay other than a subscript's or an arrow's base over it lets the literal's address escape,
+//! which both dumpers refuse where das places the literal short of its `aligned` typedef's alignment.
 [arch(at="ARCHITECTURE_OBJECT_ALIGNMENT.md#object-alignment")]
 def compound_literal_root(x : CirExpr?) : uint64 {
     var at = x
-    while (at != null && at.e == "member" && !at.arrow) {
-        at = at.base
+    while (at != null) {
+        if (at.e == "member" && !at.arrow) {
+            at = at.base
+        } elif ((at.e == "index" || at.e == "member") && at.base != null && at.base.e == "cast" && at.base.cast_kind == "ArrayToPointerDecay") {
+            at = at.base.a
+        } else {
+            break
+        }
     }
     return at != null && at.e == "compound_lit" ? intptr(at) : 0ul
 }
