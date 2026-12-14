@@ -1489,7 +1489,7 @@ def test_pp_answer(t : T?) {
     t |> equal(pp_answer(r), "pp accepts what clang refuses at u.c:1: 'h.h' file not found")
 }
 
-[test(description = "the oracle's own units against clang alone: impl_line.c (__LINE__ in a call over two lines) and impl_ucn.c (a named UCN in a name) read as clang; impl_colons.c (colons -E prints as `:::`) and impl_prefixes.c (a name beside a literal it prefixes in C++, printed as one literal) read as clang's own tokens; an invalid paste clang refuses and the preprocessor accepts gives clang's first error place and text as its difference; one both refuse at the same line is refused alike, one refused elsewhere is not", timeout = 1200)]
+[test(description = "the oracle's own units against clang alone: impl_line.c (__LINE__ in a call over two lines) and impl_ucn.c (a named UCN in a name) read as clang; impl_colons.c (colons -E prints as `:::`) and impl_prefixes.c (a name beside a literal it prefixes in C++, printed as one literal) read as clang's own tokens; an invalid paste of a `##` run, which clang and the preprocessor both refuse at the same line, is refused alike, as is an #error; one refused elsewhere is not", timeout = 1200)]
 def test_pp6_own_units(t : T?) {
     var error : string
     let flags <- preprocess_flags(error)
@@ -1509,8 +1509,9 @@ def test_pp6_own_units(t : T?) {
     t |> equal(ucn.cls, Pp2Class.clean, "{ucn.shown} {ucn.errors}")
     let paste <- compare_unit_pp2(unit_file("pp6_paste.c", "#define cat(x,y) x##########y\nint abcd;\nint *p = &cat(ab,cd);\n"), work, flags,
                                   setup.entries, setup.search, 5, true)
-    t |> success(paste.clang_refused && empty(paste.errors), "{paste.error} {paste.errors}")
-    t |> equal(pp6_difference(paste), "pp accepts what clang refuses at pp6_paste.c:3: pasting formed 'ab##', an invalid preprocessing token")
+    t |> success(paste.clang_refused && !empty(paste.errors), "{paste.error} {paste.errors}")
+    t |> equal("{paste.clang_error_at} {paste.pp_error_at}", "pp6_paste.c:3 pp6_paste.c:3")
+    t |> success(refused_alike(paste))
     let stop <- compare_unit_pp2(unit_file("pp6_stop.c", "int x;\n#error stop\n"), work, flags, setup.entries, setup.search, 5, true)
     t |> success(stop.clang_refused && !empty(stop.errors), "{stop.error} {stop.errors}")
     t |> equal("{stop.clang_error_at} {stop.pp_error_at}", "pp6_stop.c:2 pp6_stop.c:2")
@@ -1612,8 +1613,9 @@ def test_run_pp6_command_line(t : T?) {
     fwrite(fake, "int z = 2 //* x */ 1;\n")
     let fake_list = path_join(test_temp_dir(), "pp6_fake.txt")
     fwrite(fake_list, "{fake} -std=c89\n")
+    let fake_known = file_at("pp6_fake/known.txt", "c-c++-common/cpp/pr58844-1.c\tpp accepts what clang refuses at pr58844-1.c:6: pasting formed 'x##', an invalid preprocessing token\tqueue row 1\n")
     var changed := argv
-    changed |> push_from(["--list", fake_list])
+    changed |> push_from(["--known-differences", fake_known, "--list", fake_list])
     let changed_rc = run_and_capture(changed, out, 600.0)
     t |> equal(changed_rc, 1, out)
     t |> success(find(out, "pr58844-1.c: differs, listed as a known difference with another one: pp accepts what clang refuses at pr58844-1.c:6: pasting formed 'x##', an invalid preprocessing token") >= 0, out)
@@ -1689,13 +1691,9 @@ def test_pp6_print_corpora_cli(t : T?) {
 
 [test(description = "a unit a known-differences line names with the run's difference line alone passes as known in a corpus list, its cause printed, and the gate's filter keeps that line in a green log; it differs as a unit of a strict corpus: the list never excuses a suite or project unit", timeout = 1200)]
 def test_pp6_known_difference_not_in_strict(t : T?) {
-    let shim = path_join(test_temp_dir(), "pp6_c89_shim")
-    mkdir_rec(path_join(shim, "bin"))
-    let clang = path_join(shim, "bin/clang")
-    fwrite(clang, "#!/bin/sh\nexec \"{default_clang()}\" \"$@\" -std=c89\n")
     var out : string
-    run_and_capture(["chmod", "+x", clang], out)
-    let env <- ["PATH_TO_LIBCLANG={shim}"]
+    let c89 = clang_shim("pp6_c89_shim", "exec \"{default_clang()}\" \"$@\" -std=c89")
+    let env <- ["PATH_TO_LIBCLANG={c89}"]
     let unit = file_at("pp6_known/cpp/c89_comment.c", "int z = 2 //* x */ 1;\n")
     let list = file_at("pp6_known/list.txt", "{unit}\n")
     let known = file_at("pp6_known/known.txt", "cpp/c89_comment.c\tclang [/ 1 ;] | pp []\tclang reads C89 here; queue row 1\n")
@@ -1711,6 +1709,19 @@ def test_pp6_known_difference_not_in_strict(t : T?) {
     t |> equal(rc5, 1, out)
     t |> success(find(out, "c89_comment.c: differs\n") >= 0 && find(out, "1 differ,") >= 0, out)
 }
+
+// a folder whose `bin/clang` is the shell script `script`, for PATH_TO_LIBCLANG
+def private clang_shim(name, script : string) : string {
+    let shim = path_join(test_temp_dir(), name)
+    let clang = file_at("{name}/bin/clang", "#!/bin/sh\n{script}\n")
+    var out : string
+    run_and_capture(["chmod", "+x", clang], out)
+    return shim
+}
+
+// a PATH_TO_LIBCLANG folder whose clang is the pinned one with the dumper's -w taken out and
+// -Werror=#warnings added, so a #warning the preprocessor only warns at is clang's error
+def private werror_shim(name : string) : string => clang_shim(name, "for a in \"$@\"; do shift; [ \"$a\" = -w ] || set -- \"$@\" \"$a\"; done\nexec \"{default_clang()}\" \"$@\" -Werror=#warnings")
 
 // the lines of the run's output `out` that scripts/preflight.sh's pp_oracle_run prints for a green
 // corpus, through the gate's own `grep -E` pattern read from the script
@@ -1780,10 +1791,12 @@ def test_pp6_runs_no_gcc(t : T?) {
     let rc7 = run_pp6_cli(["--list", "compare/pp/corpus/pp6.txt"], env, out)
     t |> equal(rc7, 0, out)
     t |> success(find(out, "pp6.txt (pp6): 3 units, 3 clean, 0 refused by both, 0 known differences") >= 0, out)
-    let list = file_at("pp6_no_gcc/list.txt", "{unit_file("pp6_no_gcc_paste.c", "#define A x######x\nint A = 1;\n")}\n")
-    let rc8 = run_pp6_cli(["--list", list], env, out)
+    let list = file_at("pp6_no_gcc/list.txt", "{unit_file("pp6_no_gcc_warning.c", "#warning w\nint x;\n")}\n")
+    let werror_clang = werror_shim("pp6_no_gcc_werror")
+    let werror <- ["PATH={shim}:{get_env_variable("PATH")}", "PATH_TO_LIBCLANG={werror_clang}"]
+    let rc8 = run_pp6_cli(["--list", list], werror, out)
     t |> equal(rc8, 1, out)
-    t |> success(find(out, "pp6_no_gcc_paste.c: differs\n") >= 0, out)
+    t |> success(find(out, "pp6_no_gcc_warning.c: differs\n") >= 0, out)
     t |> success(!stat(marker).is_reg, stat(marker).is_reg ? fread(marker) : "")
 }
 
@@ -1806,23 +1819,25 @@ def test_forced_include_first(t : T?) {
 
 [test(description = "in a corpus list a unit clang refuses and the preprocessor accepts is never refused by both: unlisted it differs and fails the run, printed with the known-difference line naming clang's first error place and text; listed with that line it passes as known, its cause printed; listed with another clang refusal it fails as changed", timeout = 1200)]
 def test_pp6_refusal_pp_accepts_cli(t : T?) {
-    let unit = unit_file("pp6_cli_paste_hash.c", "#define A x######x\nint A = 1;\n")
+    let unit = unit_file("pp6_cli_warning.c", "#warning w\nint x;\n")
     let list = file_at("pp6_refusal/list.txt", "{unit}\n")
-    let line = "pp accepts what clang refuses at pp6_cli_paste_hash.c:2: pasting formed 'x##', an invalid preprocessing token"
+    let line = "pp accepts what clang refuses at pp6_cli_warning.c:1: w [-Werror,-W#warnings]"
+    let werror_clang = werror_shim("pp6_werror_shim")
+    let env <- ["PATH_TO_LIBCLANG={werror_clang}"]
     var out : string
-    let rc9 = run_pp6_cli(["--list", list], array<string>(), out)
+    let rc9 = run_pp6_cli(["--list", list], env, out)
     t |> equal(rc9, 1, out)
-    t |> success(find(out, "pp6_cli_paste_hash.c: differs\n") >= 0, out)
+    t |> success(find(out, "pp6_cli_warning.c: differs\n") >= 0, out)
     t |> success(find(out, "    known difference: {unit}\t{line}\t<the cause, read from the differences>") >= 0, out)
     t |> success(find(out, "0 clean, 0 refused by both, 0 known differences, 0 listed with another difference, 1 differ") >= 0, out)
-    let known = file_at("pp6_refusal/known.txt", "pp6_cli_paste_hash.c\t{line}\tpp reads x######x as one paste; queue row 1\n")
-    let rc14 = run_pp6_cli(["--known-differences", known, "--list", list], array<string>(), out)
+    let known = file_at("pp6_refusal/known.txt", "pp6_cli_warning.c\t{line}\tclang runs with -Werror here; queue row 1\n")
+    let rc14 = run_pp6_cli(["--known-differences", known, "--list", list], env, out)
     t |> equal(rc14, 0, out)
-    t |> success(find(out, "pp6_cli_paste_hash.c: differs (known): pp reads x######x as one paste; queue row 1") >= 0, out)
-    let other = file_at("pp6_refusal/other.txt", "pp6_cli_paste_hash.c\t{replace(line, "'x##'", "'##x'")}\tqueue row 1\n")
-    let rc15 = run_pp6_cli(["--known-differences", other, "--list", list], array<string>(), out)
+    t |> success(find(out, "pp6_cli_warning.c: differs (known): clang runs with -Werror here; queue row 1") >= 0, out)
+    let other = file_at("pp6_refusal/other.txt", "pp6_cli_warning.c\t{replace(line, ": w ", ": v ")}\tqueue row 1\n")
+    let rc15 = run_pp6_cli(["--known-differences", other, "--list", list], env, out)
     t |> equal(rc15, 1, out)
-    t |> success(find(out, "pp6_cli_paste_hash.c: differs, listed as a known difference with another one: ") >= 0, out)
+    t |> success(find(out, "pp6_cli_warning.c: differs, listed as a known difference with another one: ") >= 0, out)
 }
 
 [test(description = "a token-oracle run that names no corpus and no unit, or whose corpus list has no unit, fails: no run passes having compared nothing", timeout = 1200)]
@@ -1835,12 +1850,13 @@ def test_pp6_nothing_compared_fails(t : T?) {
     t |> equal(rc11, 1, out)
 }
 
-[test(description = "a unit the committed known differences name whose difference is no longer the listed one fails the run, named as listed with its old difference", timeout = 1200)]
+[test(description = "a unit the known differences name whose difference is no longer the listed one fails the run, named as listed with its old difference", timeout = 1200)]
 def test_pp6_listed_difference_pinned(t : T?) {
     let unit = file_at("pp6_changed/gcc.dg/cpp/paste16.c", "int z = 2 //* x */ 1;\n")
     let list = file_at("pp6_changed/list.txt", "{unit} -std=c89\n")
+    let known = file_at("pp6_changed/known.txt", "gcc.dg/cpp/paste16.c\tpp accepts what clang refuses at paste16.c:6: pasting formed 'ab##', an invalid preprocessing token\tqueue row 1\n")
     var out : string
-    let rc12 = run_pp6_cli(["--list", list], array<string>(), out)
+    let rc12 = run_pp6_cli(["--known-differences", known, "--list", list], array<string>(), out)
     t |> equal(rc12, 1, out)
     t |> success(find(out, "paste16.c: differs, listed as a known difference with another one: pp accepts what clang refuses at paste16.c:6: pasting formed 'ab##', an invalid preprocessing token") >= 0, out)
 }
