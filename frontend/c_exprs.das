@@ -252,7 +252,8 @@ def c_take_marks(var lit : CirExpr?; var x : CirExpr?) {
 }
 
 //! The C-IR node of folded value `f` of pool type `t`: one literal, as `docs/c-ir-spec.md` spells a
-//! floating value clang folds - `-` before a negative one, `inf`, `nan(0x0)`.
+//! floating value clang folds - `-` before a negative one, `inf`, `nan(0x0)` (which `used` replaces,
+//! `c_nan_values_built`).
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-special-values")]
 def c_float_node(r : CIr; f : CFloatValue; t : int) : CirExpr? {
     let u = unq(r, t)
@@ -1621,19 +1622,52 @@ def c_fn_constrained(p : CParser; body : CNodeRec) : bool {
     return false
 }
 
-//! Floating operation `x` as the literal of clang's NaN fold (`c_float_node`) where its operands fold
-//! and it folds to a NaN: an invalid one (`0/0`, `inf - inf`, `0 * inf`) clang's positive NaN, das's
-//! run-time one on x86-64 negative; one of a NaN operand that operand, the left one first, whose
-//! sign das's folding flips (`NaN * -1.0` read as a negation); else `x`.
+//! Floating operation `x` negated where clang folds it to a NaN from operands that are none
+//! (`0/0`, `inf - inf`, `0 * inf`): clang's NaN is positive, das's run-time one on x86-64 negative;
+//! else `x`.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
 def c_nan_signed(var r : CIr; var x : CirExpr?) : CirExpr? {
     return x if (!is_float(r, x.t))
     var v, a, b : CFloatValue
-    return x if (!c_fold_float(r, x, v) || !v.nan || !c_fold_float(r, x.a, a) || !c_fold_float(r, x.b, b))
-    var lit = c_float_node(r, v, x.t)
-    c_take_marks(lit, x)
-    delete_expr(x)
-    return lit
+    return x if (!c_fold_float(r, x, v) || !v.nan || !c_fold_float(r, x.a, a) || a.nan || !c_fold_float(r, x.b, b) || b.nan)
+    return new CirExpr(e = "un", op = "neg", t = x.t, a = x)
+}
+
+//! Expression `x` with each floating literal whose value is a NaN (a fold, `c_float_node`) replaced
+//! by `-(0.0 / 0.0)` of the literal's type, positive as clang's, negated for a negative one, which
+//! takes the literal's mark: a NaN fold keeps that form until a NaN result's sign is ruled (fix queue
+//! row 307).
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-special-values")]
+def c_nan_values_built(var r : CIr; var x : CirExpr?) : CirExpr? {
+    return x if (x == null)
+    if (x.e == "float_lit") {
+        let neg = starts_with(x.v, "-")
+        return x if ((neg ? slice(x.v, 1) : x.v) != C_NAN_TEXT)
+        let u = x.t
+        let zero = c_float_text(c_float_of_int(0l, false), c_float_kind(r, u)).text
+        var q = new CirExpr(e = "un", op = "neg", t = u, a = new CirExpr(e = "bin", op = "div", t = u, a = new CirExpr(e = "float_lit", t = u, v = zero), b = new CirExpr(e = "float_lit", t = u, v = zero)))
+        if (neg) {
+            q = new CirExpr(e = "un", op = "neg", t = u, a = q)
+            c_take_marks(q, x)
+        }
+        r.float_spellings |> erase(intptr(x))
+        delete_expr(x)
+        return q
+    }
+    x.a = c_nan_values_built(r, x.a)
+    x.b = c_nan_values_built(r, x.b)
+    x.c = c_nan_values_built(r, x.c)
+    x.fn = c_nan_values_built(r, x.fn)
+    x.base = c_nan_values_built(r, x.base)
+    x.i = c_nan_values_built(r, x.i)
+    x.init = c_nan_values_built(r, x.init)
+    for (k in range(length(x.args))) {
+        x.args[k] = c_nan_values_built(r, x.args[k])
+    }
+    for (item in x.init_items) {
+        item.v = c_nan_values_built(r, item.v)
+    }
+    return x
 }
 
 //! The floating kind of pool type `t` as `c_floats.das` reads it: `float`, `double`, or `long double`,

@@ -67,12 +67,14 @@ def private loc_of(p : CParser; tok : int) : CirLoc {
     return CirLoc(file = c_file_name(p.unit, t.read_file), line = t.read_line, col = t.col)
 }
 
-// typed expression `x` interned and handed out; null stays null
+// typed expression `x` interned and handed out, its NaN literals as `-(0.0 / 0.0)`
+// (`c_nan_values_built`); null stays null
 def private used(var r : CIr; var p : CParser; var x : CirExpr?) : CirExpr? {
     if (x != null && !c_tag_complete(r, p)) {
         delete_expr(x)
         return null
     }
+    x = c_nan_values_built(r, x)
     c_exprs_use(r, x)
     return x
 }

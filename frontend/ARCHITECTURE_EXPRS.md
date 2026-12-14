@@ -264,14 +264,11 @@ other automatic expression at run time, to nearest unless the program calls `fes
 each direct read of it (no address, pointer, `memcpy` or `*&`) is the fold (`c_constant_automatic`). In an automatic object's initializer (`CTypes.folds_automatic`) a comma whose left operand folds without a side effect is its right operand's fold, and a read of a compound literal - the literal, its member, its union's initialized member, its element at a constant index - is its item's fold (`c_literal_read`). An
 initializer with a side effect does not fold, nor under `FENV_ACCESS ON` one with an inexact floating
 operation, nor under linux one with a `long double` node (an 80-bit fold). `c_fold_constants` replaces
-each item of a static or constant aggregate that holds a floating operation by its folded literal under
-a directed rounding, and one of a NaN value in any (section 118), and wherever it reads a `const` object's value - an infinite or NaN value too, its
-literal handed on as section 118 builds it. A `const` scalar whose fold das's arithmetic to nearest
-does not compute (`c_reads_fold`: a directed rounding's other value, a NaN under constrained floating point) keeps its initializer, and `c_rvalue` writes each direct read of it as the fold
+each item of a static or constant aggregate that holds a floating operation by its folded literal under a directed rounding and wherever it reads a `const` object's value - an infinite or NaN value too, as section 118 writes it. A `const` scalar whose fold das's arithmetic to nearest
+does not compute (`c_reads_fold`: a directed rounding's other value, never a NaN, section 117) keeps its initializer, and `c_rvalue` writes each direct read of it as the fold
 (`CTypes.read_folds`). A conversion of a static's floating constant to an integer type that does not hold it is clamped to the type's range, as clang writes it, and so is one inside an automatic `const` scalar's fold (`CTypes.folds_saturated`), as clang's evaluator folds it. Each replacement is a new
 node of the item's own, so no folded value reaches another node, and it carries no macro mark: the
 expansion prints expanded.
-
 
 ## 117. NaN signs {#c-exprs-nan-signs}
 
@@ -284,16 +281,20 @@ directed rounding, `FENV_ACCESS ON`, an exception mode other than ignore - `FE_T
 `FE_DYNAMIC` are not); constrained, it computes them at run time and folds only an initializer its
 evaluator folds (section 116's items). A function is constrained whole where its body's or any inner
 block's options do (`c_fn_constrained`), code outside that block and an inner `FE_TONEAREST` one too. So the builder hands each such folded invalid operation on
-as clang's positive NaN literal (`c_nan_signed`, section 118): `binary` as it makes the node where nothing is constrained, `fold_item` over
-an item's operations innermost first where it is; an operation of a NaN operand is that operand's
-literal, the left one first, which das's own folding would negate (`NaN * -1.0`).
+negated (`c_nan_signed`): `binary` as it makes the node where nothing is constrained, `fold_item` over
+an item's operations innermost first where it is. The negation is the run-time NaN's, so das prints
+clang's sign; an operation with a NaN operand needs none, its operand already signed as clang's. A
+`const` NaN scalar holds that form, each read its storage (clang's constrained storage is the run-time
+NaN, its direct read the fold): a NaN result's sign waits for the owner's ruling, fix queue row 307.
 
 ## 118. Infinite and NaN constants {#c-exprs-special-values}
 
-A floating value the builder writes for clang's fold - section 116's, section 117's NaN - is one
-`float_lit` (`c_float_node`), as `docs/c-ir-spec.md` spells it: `-` before a negative value, `inf`
-for an infinity, `nan(0x0)` for the NaN, positive as clang's, never an expression that recomputes
-it. A literal past the largest finite in the direction it was read in is `inf` as well; a unary
-minus the source writes stays its node. The emitter writes an infinity as `HUGE_VAL` and a NaN by
-its bits, so the program prints the value clang has; an integer context (a comparison, `?:`, an
-array size, a case label) folds the literal itself.
+A floating value the builder writes for clang's fold (section 116) is one `float_lit` (`c_float_node`),
+as `docs/c-ir-spec.md` spells it: `-` before a negative value, `inf` for an infinity, never an
+expression that recomputes it. A fold whose value is a NaN keeps the form `-(0.0 / 0.0)` of its type:
+`used` replaces each `nan(0x0)` literal (`c_nan_values_built`), positive as clang's (section 117), a
+negative one negated; it waits for the owner's ruling on a NaN result's sign, fix queue row 307, so
+its C-IR differs from Dumper A's one `nan(0x0)` literal. A literal past the largest finite in the direction it was read in is `inf` too; a
+unary minus the source writes stays its node. The emitter writes an infinity as `HUGE_VAL`, so the
+program prints clang's value; an integer context (a comparison, `?:`, an array size, a case label)
+folds the literal itself.

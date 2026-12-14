@@ -773,8 +773,7 @@ def private holds_floating_op(r : CIr; x : CirExpr?) : bool {
 
 // scalar item `x` replaced by its value folded in the rounding direction in force, where clang's
 // code generation writes that value and das's arithmetic, nearest, would not: under a directed
-// rounding - an infinite or NaN value too, one literal (`c_float_node`) - and a NaN value in any
-// direction
+// rounding - an infinite or NaN value too, one literal (`c_float_node`)
 def private fold_item(var r : CIr; var x : CirExpr?&) {
     return if (x == null)
     x = wide_shifts_folded(r, x)
@@ -784,9 +783,7 @@ def private fold_item(var r : CIr; var x : CirExpr?&) {
     var folded : CirExpr?
     if (is_float(r, x.t)) {
         var f : CFloatValue
-        // a NaN value is one literal in any direction: das's arithmetic signs an invalid operation's
-        // NaN apart from clang's fold, and the C-IR spells a fold once (`c_float_node`)
-        if (c_fold_float(r, x, f) && (directed || f.nan)) {
+        if (directed && c_fold_float(r, x, f)) {
             folded = c_float_node(r, f, x.t)
         }
     } elif (is_int(r, x.t)) {
@@ -806,7 +803,7 @@ def private fold_item(var r : CIr; var x : CirExpr?&) {
 }
 
 // item `x` with each floating operation clang's evaluator folds to a NaN from operands that are none
-// its positive NaN literal (`c_nan_signed`), innermost first: under constrained floating point the builder leaves
+// negated (`c_nan_signed`), innermost first: under constrained floating point the builder leaves
 // them for the item, the one place clang folds them
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
 def private nan_signed_item(var r : CIr; var x : CirExpr?) : CirExpr? {
@@ -980,8 +977,9 @@ def private same_value(a, b : CFloatValue) : bool => a.nan == b.nan && (a.nan ||
 //! generation writes as a constant (`c_constant_automatic`), holds its initializer's run-time value
 //! in its storage, each direct read of it the fold (`CTypes.read_folds`): its initializer holds a
 //! floating operation whose fold das's arithmetic to nearest does not compute - one under a directed
-//! rounding to another value, a NaN under constrained floating point, whose run-time sign is the
-//! other; `v` an integer one's folded value (`ARCHITECTURE_EXPRS.md#c-exprs-fold-floats`).
+//! rounding to another value, never a NaN, which keeps its initializer and its reads of the storage
+//! (`ARCHITECTURE_EXPRS.md#c-exprs-nan-signs`); `v` an integer one's folded value
+//! (`ARCHITECTURE_EXPRS.md#c-exprs-fold-floats`).
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-fold-floats")]
 def c_reads_fold(var r : CIr; t : int; x : CirExpr?; var v : int64&) : bool {
     let k = kind_of(r, t)
@@ -989,9 +987,7 @@ def c_reads_fold(var r : CIr; t : int; x : CirExpr?; var v : int64&) : bool {
     let fp = r.fp
     if (is_float(r, x.t)) {
         var f, near : CFloatValue
-        return false if (!c_fold_float(r, x, f))
-        return c_fp_constrained(r) if (f.nan)
-        return false if (c_round_mode(r) == C_ROUND_NEAREST)
+        return false if (!c_fold_float(r, x, f) || f.nan || c_round_mode(r) == C_ROUND_NEAREST)
         r.fp.round = PpFpRound.unset
         let folds = c_fold_float(r, x, near)
         r.fp = fp

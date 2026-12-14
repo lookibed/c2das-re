@@ -569,51 +569,51 @@ def test_wide_shifts_folded(t : T?) {
                "decl k=-2147483648<int> ; decl arr=\{-2147483648<int>, 1<int>\} ; decl j=binshl<int>(1<int>, 3<int>) ; return LValueToRValue<int>(k)")
 }
 
-// a double `0.0 / 0.0` computed at run time, clang's folded NaN of it as one literal
-// (`docs/c-ir-spec.md`, `float_lit`), and node `x` negated
+// a double `0.0 / 0.0` computed at run time, and node `x` negated: a NaN fold is `negated(NAN0)`, not
+// the spec's one `nan(0x0)` literal Dumper A writes (waits for fix queue row 307, the NaN sign ruling)
 let private NAN0 = "bindiv<double>(0x0p+0<double>, 0x0p+0<double>)"
-let private NAN_LIT = "nan(0x0)<double>"
 def private negated(x : string) : string => "unneg<double>({x}, -)"
 
 // the literal of an infinity of type `t`, `-` before a negative one
 def private infinity(t : string; negative : bool = false) : string => "{negative ? "-" : ""}inf<{t}>"
 
-[test(description = "an initializer clang folds to an infinity or a NaN: an invalid operation's NaN is clang's positive NaN literal (test_nan_signs) where clang's code generation folds it, a directed fold's infinity the `inf` literal of its type, a unary minus the source writes its node; a static 0.0/0.0, 1.0/0.0, -(0.0/0.0), the largest double doubled under FE_UPWARD, an automatic 0.0/0.0, an overflowing literal's product; a finite neighbour folds to its literal (clang 22.1.8 -O0 native: probes g1b/nan.c, nan2.c, inffix/p2_up.c)")]
+[test(description = "an initializer clang folds to an infinity or a NaN: an invalid operation's NaN negated to clang's sign (test_nan_signs) where clang's code generation folds it, a directed fold's infinity the `inf` literal of its type, a unary minus the source writes its node; a static 0.0/0.0, 1.0/0.0, -(0.0/0.0), the largest double doubled under FE_UPWARD, an automatic 0.0/0.0, an overflowing literal's product; a finite neighbour folds to its literal (clang 22.1.8 -O0 native: probes g1b/nan.c, nan2.c, inffix/p2_up.c)")]
 def test_infinite_nan_constants(t : T?) {
     t |> equal(consts_of("static double n = 0.0 / 0.0; static double i = 1.0 / 0.0; static double m = -(0.0 / 0.0);"),
-               "t__n:double={NAN_LIT} ; t__i:double=bindiv<double>(0x1p+0<double>, 0x0p+0<double>) ; t__m:double=-{NAN_LIT}")
+               "t__n:double={negated(NAN0)} ; t__i:double=bindiv<double>(0x1p+0<double>, 0x0p+0<double>) ; t__m:double={negated(negated(NAN0))}")
     t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double u = {DMAX} * 2.0; static double g = 0.1 * 3.0;"),
                "t__u:double={infinity("double")} ; t__g:double=0x1.3333333333334p-2<double>")
     t |> equal(consts_of("double f(void) \{ double a = 0.0 / 0.0; const double b = 1.0 / 3.0; return a + b; \}", decls = true),
-               "decl a={NAN_LIT} ; decl b=bindiv<double>(0x1p+0<double>, 0x1.8p+1<double>) ; return binadd<double>(LValueToRValue<double>(a), LValueToRValue<double>(b))")
+               "decl a={negated(NAN0)} ; decl b=bindiv<double>(0x1p+0<double>, 0x1.8p+1<double>) ; return binadd<double>(LValueToRValue<double>(a), LValueToRValue<double>(b))")
     t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic double p = 1e308 * 10;"), "t__p:double={infinity("double")}")
 }
 
-[test(description = "a floating operation clang folds to a NaN from operands that are none - 0/0, inf - inf, 0 * inf - is clang's positive NaN and das's run-time one on x86-64 negative, so it is handed on as clang's NaN literal: every such operation where clang's code generation folds (the default environment, FE_TONEAREST, FE_DYNAMIC), and under a directed rounding, FENV_ACCESS or trapping exceptions only in an initializer clang's evaluator folds (a static's) and in a direct read of an automatic const, whose storage computes at run time, the rest computed at run time natively too; an operation of a NaN operand is that operand's literal, its sign carried as both carry it, das's own folding of `NaN * -1.0` negating it (clang 22.1.8 -O0 -w -funsigned-char native: probes c4fix p2/ctx.c, p2/acc.c, close1/nan3.c, g1b/nan2.c; row274 m1.c-m6.c, one per pragma mode below: direct read `direct 7ff8000000000000`, read through a pointer `ptr fff8000000000000`)")]
+[test(description = "a floating operation clang folds to a NaN from operands that are none - 0/0, inf - inf, 0 * inf - is clang's positive NaN and das's run-time one on x86-64 negative, so it is handed on negated: every such operation where clang's code generation folds (the default environment, FE_TONEAREST, FE_DYNAMIC), and under a directed rounding, FENV_ACCESS or trapping exceptions only in an initializer clang's evaluator folds (a static's, an automatic const's), the rest computed at run time natively too; a NaN operand's sign is carried as both carry it; a constrained function's const NaN local holds the negated operation and each read reads its storage - natively its storage holds the run-time NaN and a direct read the fold (row274 m1.c-m6.c: direct 7ff8000000000000, ptr fff8000000000000): a NaN result's sign waits for fix queue row 307 (clang 22.1.8 -O0 native: probes c4fix p2/ctx.c, p2/acc.c, close1/nan3.c, g1b/nan2.c)")]
 def test_nan_signs(t : T?) {
-    let n = NAN_LIT
+    let n = negated(NAN0)
     t |> equal(consts_of("double f(void) \{ double a = 0.0 / 0.0; const double c = 0.0 / 0.0; static double s = 0.0 / 0.0; return a; \}", decls = true),
                "f_s:double={n} ; decl a={n} ; decl c={n} ; return LValueToRValue<double>(a)")
     t |> equal(consts_of("double f(void) \{ const double z = 0.0; return z / z; \}", decls = true),
-               "decl z=0x0p+0<double> ; return {n}")
+               "decl z=0x0p+0<double> ; return {negated("bindiv<double>(LValueToRValue<double>(z), LValueToRValue<double>(z))")}")
     t |> equal(consts_of("double f(void) \{ return 1e308 * 10.0 - 1e308 * 10.0; \}"),
-               "return {n}")
+               "return {negated("binsub<double>(binmul<double>(0x1.1ccf385ebc8ap+1023<double>, 0x1.4p+3<double>), binmul<double>(0x1.1ccf385ebc8ap+1023<double>, 0x1.4p+3<double>))")}")
     t |> equal(consts_of("double f(void) \{ return 0.0 * (1.0 / 0.0); \}"),
-               "return {n}")
+               "return {negated("binmul<double>(0x0p+0<double>, bindiv<double>(0x1p+0<double>, 0x0p+0<double>))")}")
     t |> equal(consts_of("double f(void) \{ return -(0.0 / 0.0) * 2.0 + (float)(0.0 / 0.0); \}"),
-               "return -{n}")
+               "return binadd<double>(binmul<double>(unneg<double>({n}, -), 0x1p+1<double>), FloatingCast<double>(FloatingCast<float>({n})))")
     t |> equal(consts_of("static double n = 0.0 / 0.0, m = -(0.0 / 0.0); static float g = 0.0f / 0.0f;"),
-               "t__n:double={n} ; t__m:double=-{n} ; t__g:float=nan(0x0)<float>")
+               "t__n:double={n} ; t__m:double=unneg<double>({n}, -) ; t__g:float=unneg<float>(bindiv<float>(0x0p+0<float>, 0x0p+0<float>), -)")
     for (mode in ["STDC FENV_ROUND FE_TONEAREST", "STDC FENV_ROUND FE_DYNAMIC"]) {
         t |> equal(consts_of("double f(void) \{\n#pragma {mode}\n double a = 0.0 / 0.0; return 0.0 / 0.0; \}", decls = true), "decl a={n} ; return {n}", mode)
     }
-    t |> equal(consts_of("double f(void) \{ return 2.0 * -(0.0 / 0.0); \}"), "return -{n}")
+    t |> equal(consts_of("double f(void) \{ return 2.0 * -(0.0 / 0.0); \}"), "return binmul<double>(0x1p+1<double>, unneg<double>({n}, -))")
     t |> equal(consts_of("#pragma STDC FENV_ROUND FE_DOWNWARD\nstatic double c = 1.0 + 0.0 / 0.0, d = 0.0 / 0.0 + 1.0;"),
                "t__c:double={n} ; t__d:double={n}")
     for (mode in ["STDC FENV_ROUND FE_UPWARD", "STDC FENV_ACCESS ON\n#pragma clang fp exceptions(ignore)", "STDC FENV_ACCESS ON", "clang fp exceptions(strict)", "clang fp exceptions(maytrap)", "float_control(except, on)"]) {
         t |> equal(consts_of("double f(void) \{\n#pragma {mode}\n double a = 0.0 / 0.0; const double c = 0.0 / 0.0; static double s = 0.0 / 0.0; return 0.0 / 0.0; \}", decls = true),
-                   "f_s:double={n} ; decl a={NAN0} ; decl c={NAN0} ; return {NAN0}", mode)
-        t |> equal(consts_of("double f(void) \{\n#pragma {mode}\n const double c = 0.0 / 0.0; return c; \}", decls = true), "decl c={NAN0} ; return {n}", mode)
+                   "f_s:double={n} ; decl a={NAN0} ; decl c={n} ; return {NAN0}", mode)
+        // differs from native and from Dumper A: waits for fix queue row 307
+        t |> equal(consts_of("double f(void) \{\n#pragma {mode}\n const double c = 0.0 / 0.0; return c; \}", decls = true), "decl c={n} ; return LValueToRValue<double>(c)", mode)
     }
 }
 
@@ -668,5 +668,5 @@ def test_infinite_constants_by_direction(t : T?) {
     t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic float s = 3.40282347e+38f;"), "t__s:float={infinity("float")}")
     // a directed NaN fold of a `const` object, its value read by another initializer (probe inffix/nan_const_read.c)
     t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic const double c = 0.0 / 0.0; static double d = c + 1.0, e = -c;"),
-               "t__c:double={NAN_LIT} ; t__d:double={NAN_LIT} ; t__e:double=-{NAN_LIT}")
+               "t__c:double={negated(NAN0)} ; t__d:double={negated(NAN0)} ; t__e:double={negated(negated(NAN0))}")
 }
