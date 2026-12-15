@@ -169,16 +169,16 @@ unescaped is dropped with clang's warning "invalid string literal, ignoring fina
 
 ### Pasting {#pp-paste}
 
-`##` joins the spelling of the token before it and of the first token of its operand (6.10.3.3); the
-result is one token, kept in the place of the left one with its space. A run of letters, digits and
-`_` is a name, or a pp-number when it starts with a digit, and needs no lexer; any other text is
-lexed by the pp lexer from its own reused buffer, and must be exactly one token that is not OTHER.
-Otherwise the paste is clang's error "pasting formed 'X', an invalid preprocessing token", and both
-tokens stay. An empty operand is a placemarker: pasted with a token it is that token, with the
-placemarker's space, two make one, and the placemarkers left are dropped when the replacement is
-done. A pasted name is a new name: it expands on rescan unless its macro is disabled then, and a
-poisoned one is clang's error (`ARCHITECTURE_PP.md` section 54). A name pasted for the first time is
-interned from the pool's bytes, read in place; a paste allocates no string.
+`##` joins the spellings of its left-hand token and its right-hand side's first token (6.10.3.3) into
+one token in the left one's place: a run of letters, digits and `_` is a name or pp-number, other text
+is lexed from the pp lexer's own buffer and must be one token, not OTHER; else clang's error "pasting
+formed 'X', an invalid preprocessing token" stands at the operator and both tokens stay. Which `##`
+pastes is clang's stream rule (`HashRun`): a body `##` after a token that is no operator's right-hand
+side is an operator, its right-hand side the next token, a `##` included, and the next left-hand token
+after a failed paste (`a ## ## ## b`: 'a##', '##b'); an argument's `##` is a token. An empty argument
+or `__VA_OPT__` takes the `##` after it, else the last before it, by kind (`N(,2)` of `a ## ## b` is
+`## 2`); an operator left last pastes nothing (C17 UB); else an empty operand is a placemarker. A pasted
+name, interned, expands on rescan unless disabled; poisoned, clang's error (`ARCHITECTURE_PP.md` 54).
 
 ## 36. The builtin names {#pp-builtins}
 

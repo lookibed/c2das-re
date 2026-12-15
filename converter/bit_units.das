@@ -98,7 +98,8 @@ let STATIC_OBJECT_ALIGN = 16
 
 //! The refusal both dumpers give object `name` of a type aligned `natural` that its `aligned`
 //! attributes, its own and its typedef's, place at `required`, an `automatic` one where it stands
-//! past `natural`, one of static storage past `STATIC_OBJECT_ALIGN`; "" where das places it so.
+//! past `natural`, one of static storage past `STATIC_OBJECT_ALIGN`; "" where das places it so. An
+//! empty `name` is a compound literal's.
 [arch(at="ARCHITECTURE_OBJECT_ALIGNMENT.md#object-alignment")]
 def object_alignment_refusal(name : string; required, natural : int; automatic : bool) : string {
     let guaranteed = automatic ? natural : max(natural, STATIC_OBJECT_ALIGN)
@@ -106,7 +107,27 @@ def object_alignment_refusal(name : string; required, natural : int; automatic :
         return ""
     }
     let storage = automatic ? "an automatic object of its type" : "a static object"
-    return "`{name}`: an alignment of {required} past the {guaranteed} {storage} is placed at (fix queue row 295)"
+    let object = empty(name) ? "a compound literal" : "`{name}`"
+    return "{object}: an alignment of {required} past the {guaranteed} {storage} is placed at (fix queue row 295)"
+}
+
+//! The address of the compound literal node lvalue `x` names, through members read with `.` and
+//! elements or members read through the literal's own decay (`[i]`, `->m`); 0 for none: an `&` or
+//! a decay other than a subscript's or an arrow's base over it lets the literal's address escape,
+//! which both dumpers refuse where das places the literal short of its `aligned` typedef's alignment.
+[arch(at="ARCHITECTURE_OBJECT_ALIGNMENT.md#object-alignment")]
+def compound_literal_root(x : CirExpr?) : uint64 {
+    var at = x
+    while (at != null) {
+        if (at.e == "member" && !at.arrow) {
+            at = at.base
+        } elif ((at.e == "index" || at.e == "member") && at.base != null && at.base.e == "cast" && at.base.cast_kind == "ArrayToPointerDecay") {
+            at = at.base.a
+        } else {
+            break
+        }
+    }
+    return at != null && at.e == "compound_lit" ? intptr(at) : 0ul
 }
 
 //! The alignment das gives a value of type `t`: a record's is its das mirror's, which for a

@@ -43,7 +43,7 @@ def c_ir_open(var r : CIr; target : CirTarget; library_dir : string; program_dir
     r.fold_type = @@c_fold_node_type
     r.tag_type = @@c_tag_type
     r.init_count = @@c_init_count
-    r.compound_literal = @@c_compound_literal
+    r.compound_literal = @@placed_compound_literal
     r.constant_expr = @@c_constant_expr
     r.statement_value = @@statement_value
     r.expr_type = @@c_expr_type
@@ -68,14 +68,14 @@ def private loc_of(p : CParser; tok : int) : CirLoc {
     return CirLoc(file = c_file_name(p.unit, t.read_file), line = t.read_line, col = t.col)
 }
 
-// typed expression `x` interned and handed out, its infinite and NaN literals as the expressions das
-// evaluates to them (`c_special_values_built`); null stays null
+// typed expression `x` interned and handed out, its NaN literals as `-(0.0 / 0.0)`
+// (`c_nan_values_built`); null stays null
 def private used(var r : CIr; var p : CParser; var x : CirExpr?) : CirExpr? {
     if (x != null && !c_tag_complete(r, p)) {
         delete_expr(x)
         return null
     }
-    x = c_special_values_built(r, x)
+    x = c_nan_values_built(r, x)
     c_exprs_use(r, x)
     return x
 }
@@ -657,10 +657,26 @@ def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int;
         delete_expr(built)
         return false
     }
-    if (built != null && (statics || c_constant_automatic(r, t, built))) {
+    var read_value = 0l
+    r.folds_automatic = !statics
+    let reads_fold = built != null && !statics && c_constant_automatic(r, t, built) && c_reads_fold(r, t, built, read_value)
+    if (built != null && !reads_fold && (statics || c_constant_automatic(r, t, built))) {
         c_fold_constants(r, built)
+    } elif (!statics) {
+        // an array or record copied from a compound literal whose items all fold holds the fold
+        var literal = c_aggregate_literal(r, t, built)
+        if (literal != null && c_constant_automatic(r, t, literal.init)) {
+            c_fold_constants(r, literal.init)
+        }
     }
+    r.folds_saturated = reads_fold
     c_fold_const_object(r, sym, t, built)
+    r.folds_saturated = false
+    r.folds_automatic = false
+    if (reads_fold && key_exists(r.ids, sym) && r.ids[sym].fold_at >= 0) {
+        // the storage holds the initializer's run-time value, each direct read the fold
+        r.read_folds[r.ids[sym].fold_at] = read_value
+    }
     value = used(r, p, built)
     return value != null
 }
@@ -891,6 +907,22 @@ def private raised_alignment(var r : CIr; var p : CParser; specs, after, d, base
     let at = !empty(object_alignment_refusal("", own, natural, automatic)) && at_attribute ? own_at : name
     r.aligned_names[at] = what
     return at
+}
+
+// `c_compound_literal` of node `n`, its refusal held where das places the literal short of its
+// `aligned` typedef's alignment (`object_alignment_refusal`), given where its address escapes
+// (`c_literal_escapes`): one outside every function is of static storage, any other one automatic
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private placed_compound_literal(var r : CIr; var p : CParser; n : int) : CirExpr? {
+    var x = c_compound_literal(r, p, n)
+    return x if (x == null)
+    let required = c_written_alignment(r, p, x.t).x
+    let what = object_alignment_refusal("", required, c_type_align(r, x.t), !empty(r.id_marks))
+    r.literal_refusals |> erase(intptr(x))
+    if (!empty(what)) {
+        r.literal_refusals[intptr(x)] = (what = what, place = c_where(p.unit, p.ast.nodes[n].tok))
+    }
+    return x
 }
 
 // the name of the first `fallthrough` among attributes `at`, -1 for none
@@ -1694,7 +1726,9 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     ok = entry_statements(r, p, ok, entry, loc_of(p, p.ast.nodes[n.d].tok), opened)
     var body : array<CirStmt?>
     r.in_body = true
+    r.fn_constrained = c_fn_constrained(p, p.ast.nodes[n.d])
     ok = ok && statement(r, p, n.d, name, body) && fallthrough_precedes_label(r, p, n.d)
+    r.fn_constrained = false
     r.in_body = false
     entry_spliced(ok, opened, body)
     r.in_unavailable = false

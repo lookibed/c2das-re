@@ -257,18 +257,18 @@ array size clang's evaluator folds from floating arithmetic fold in the directio
 automatic object or typedef (`CTypes.vla_sizes`) takes no such fold, its array being a
 variable-length array to clang.
 
-Clang's code generation writes the folded value of a static object's initializer, of an automatic
-`const`, not `volatile`, scalar's and of an automatic array's or record's whose items all fold; the
-native -O0 build computes every other automatic expression at run time, to nearest unless the program
-calls `fesetround` (at -O1 and up clang folds those in the direction as well). `c_fold_constants`
-replaces each such item that holds a floating operation by its folded literal under a directed
-rounding, and wherever it reads a `const` object's value - an infinite or NaN value too, its literal
-handed on as section 118 builds it, whatever das's arithmetic to nearest would make of the source
-expression. A conversion
-of a static's floating constant to an integer type that does not hold it is clamped to the type's range, as clang writes it. Each replacement is a new
+Clang's code generation writes the folded value of a static object's initializer and of an
+automatic array's or record's whose items all fold, in memory, a compound literal's it is copied from too (`c_aggregate_literal`); the native -O0 build computes every
+other automatic expression at run time, to nearest unless the program calls `fesetround`. An automatic
+`const`, not `volatile`, scalar whose initializer folds holds its run-time value in its storage, and
+each direct read of it (no address, pointer, `memcpy` or `*&`) is the fold (`c_constant_automatic`). In an automatic object's initializer (`CTypes.folds_automatic`) a comma whose left operand folds without a side effect is its right operand's fold, and a read of a compound literal - the literal, its member, its union's initialized member, its element at a constant index - is its item's fold (`c_literal_read`). An
+initializer with a side effect does not fold, nor under `FENV_ACCESS ON` one with an inexact floating
+operation, nor under linux one with a `long double` node (an 80-bit fold). `c_fold_constants` replaces
+each item of a static or constant aggregate that holds a floating operation by its folded literal under a directed rounding and wherever it reads a `const` object's value - an infinite or NaN value too, as section 118 writes it. A `const` scalar whose fold das's arithmetic to nearest
+does not compute (`c_reads_fold`: a directed rounding's other value, never a NaN, section 117) keeps its initializer, and `c_rvalue` writes each direct read of it as the fold
+(`CTypes.read_folds`). A conversion of a static's floating constant to an integer type that does not hold it is clamped to the type's range, as clang writes it, and so is one inside an automatic `const` scalar's fold (`CTypes.folds_saturated`), as clang's evaluator folds it. Each replacement is a new
 node of the item's own, so no folded value reaches another node, and it carries no macro mark: the
 expansion prints expanded.
-
 
 ## 117. NaN signs {#c-exprs-nan-signs}
 
@@ -279,18 +279,22 @@ operand's sign through an operation and flip it under unary minus. Clang's code 
 every operation `c_fold_float` folds unless its floating point is constrained (`c_fp_constrained`: a
 directed rounding, `FENV_ACCESS ON`, an exception mode other than ignore - `FE_TONEAREST` and
 `FE_DYNAMIC` are not); constrained, it computes them at run time and folds only an initializer its
-evaluator folds (section 116's items). So the builder hands each such folded invalid operation on
+evaluator folds (section 116's items). A function is constrained whole where its body's or any inner
+block's options do (`c_fn_constrained`), code outside that block and an inner `FE_TONEAREST` one too. So the builder hands each such folded invalid operation on
 negated (`c_nan_signed`): `binary` as it makes the node where nothing is constrained, `fold_item` over
 an item's operations innermost first where it is. The negation is the run-time NaN's, so das prints
-clang's sign; an operation with a NaN operand needs none, its operand already signed as clang's.
+clang's sign; an operation with a NaN operand needs none, its operand already signed as clang's. A
+`const` NaN scalar holds that form, each read its storage (clang's constrained storage is the run-time
+NaN, its direct read the fold): a NaN result's sign waits for the owner's ruling, fix queue row 307.
 
 ## 118. Infinite and NaN constants {#c-exprs-special-values}
 
-das has no literal for an infinity or a NaN, so no such literal reaches the emitter: `used` hands
-every expression on through `c_special_values_built`, which replaces a floating literal whose value
-is an infinity - a literal past the largest finite in the direction it was read in, a fold's
-(section 116) - by `1.0 / 0.0` of the literal's type, and a NaN fold's by `-(0.0 / 0.0)`, positive as
-clang's (section 117). A negative one is that node under the unary minus the literal already carries.
-das evaluates the quotient to that value in any rounding direction, so the program prints the value
-clang has; an integer context (a comparison, `?:`, an array size, a case label) folds the literal
-itself, before the replacement.
+A floating value the builder writes for clang's fold (section 116) is one `float_lit` (`c_float_node`),
+as `docs/c-ir-spec.md` spells it: `-` before a negative value, `inf` for an infinity, never an
+expression that recomputes it. A fold whose value is a NaN keeps the form `-(0.0 / 0.0)` of its type:
+`used` replaces each `nan(0x0)` literal (`c_nan_values_built`), positive as clang's (section 117), a
+negative one negated; it waits for the owner's ruling on a NaN result's sign, fix queue row 307, so
+its C-IR differs from Dumper A's one `nan(0x0)` literal. A literal past the largest finite in the direction it was read in is `inf` too; a
+unary minus the source writes stays its node. The emitter writes an infinity as `HUGE_VAL`, so the
+program prints clang's value; an integer context (a comparison, `?:`, an array size, a case label)
+folds the literal itself.

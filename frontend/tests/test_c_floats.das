@@ -67,7 +67,7 @@ def test_extended(t : T?) {
     t |> equal(c_float_literal("1e5000", "extended"), "inf")
 }
 
-[test(description = "a hex-float's integer value truncated toward zero; inf and a value past 63 bits have none")]
+[test(description = "a hex-float's integer value truncated toward zero, a negative one's after its `-`; inf, a NaN and a value past 63 bits have none")]
 def test_float_integer(t : T?) {
     var v = 0l
     t |> success(c_float_integer("0x1.8p+1", v) && v == 3l)
@@ -78,6 +78,21 @@ def test_float_integer(t : T?) {
     t |> success(!c_float_integer("inf", v))
     t |> success(c_float_integer("0x1.fffffffffffffp-12", v) && v == 0l)
     t |> success(!c_float_integer("0x1.8p+63", v))
+    t |> success(c_float_integer("-0x1.8p+1", v) && v == -3l)
+    t |> success(!c_float_integer("-inf", v))
+    t |> success(!c_float_integer("nan(0x0)", v))
+}
+
+[test(description = "a C-IR floating literal's value: a hex-float, `inf` and `nan(0x0)`, each after a `-` for a negative one")]
+def test_float_of_hex(t : T?) {
+    let half = c_float_of_hex("-0x1.8p+0")
+    t |> success(half.neg && !half.nan && c_float_compared(half, c_float_negated(c_float_of_hex("0x1.8p+0"))) == 0)
+    let inf = c_float_of_hex("-inf")
+    t |> success(inf.inf && inf.neg)
+    let nan = c_float_of_hex("nan(0x0)")
+    t |> success(nan.nan && !nan.neg)
+    let neg_nan = c_float_of_hex("-nan(0x0)")
+    t |> success(neg_nan.nan && neg_nan.neg)
 }
 
 [test(description = "a decimal constant whose exponent is far past any type's range saturates to inf or underflows to 0 at once, as clang gives it", timeout = 30)]
@@ -265,7 +280,7 @@ def test_special_values(t : T?) {
     t |> equal(c_float_text(c_float_sum(one, one, true, C_ROUND_NEAREST), "double").neg, false)
     t |> equal(c_float_text(c_float_sum(one, one, true, C_ROUND_DOWN), "double").neg, true)
     let nan = c_float_quotient(zero, zero, "double", C_ROUND_NEAREST)
-    t |> equal(c_float_text(nan, "double").text, "nan")
+    t |> equal(c_float_text(nan, "double").text, "nan(0x0)")
     t |> equal(c_float_text(nan, "double").neg, false)
     t |> equal(c_float_compared(nan, nan), 2)
     let inf = c_float_quotient(c_float_negated(one), zero, "double", C_ROUND_NEAREST)
