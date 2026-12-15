@@ -99,7 +99,7 @@ let C_MAX_DEPTH = 256
 let C_PROTOTYPE_ENUMERATOR = int(CBinding.TYPEDEF) + 1
 
 //! A `CScopes.word`'s fields: the symbol's `CBinding` in the bits of `C_SCOPE_KIND`, `C_SCOPE_ENUMERATOR` set for
-//! an enumerator's binding, and from bit `C_SCOPE_LEVEL` on the scope depth that made the binding; 0 for unbound.
+//! an enumerator's binding, and from bit `C_SCOPE_LEVEL` on the scope depth that made the binding; kind 0 for unbound.
 let C_SCOPE_KIND = 3
 let C_SCOPE_ENUMERATOR = 4
 let C_SCOPE_LEVEL = 3

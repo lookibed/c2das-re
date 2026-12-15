@@ -93,7 +93,7 @@ left chain n nodes deep, though parsing it costs no recursion either (section 18
 
 An identifier in C is a type name or an ordinary name, and only the declarations in scope say which. The
 parser asks `c_is_typedef`, one index into an array that holds one word per symbol: its binding now
-(`CBinding`), whether an enumerator made it and the scope depth that made it (`C_SCOPE_KIND`). `c_declare` logs
+(`CBinding`), whether an enumerator made it and the scope depth that made it (`C_SCOPE_KIND`, `C_SCOPE_ENUMERATOR`, `C_SCOPE_LEVEL`). `c_declare` logs
 the word it replaces and `c_scope_close` restores the log to the scope's mark: one step per name bound. A
 prototype's parameter list is a scope. A name its scope binds again as another kind - typedef and ordinary, an
 enumerator and anything - or as a parameter at all is clang's redefinition error at it (`c_redefinition`,
