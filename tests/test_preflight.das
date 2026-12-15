@@ -473,3 +473,50 @@ def test_import_fetches(t : T?) {
     }
     rmdir_rec(dir)
 }
+
+// `scripts/preflight.sh --only ast-verify` over `files` (a space between) as the changed files, `verifier` (when not
+// empty) standing in for the verifier command, no corpus fetched
+def private ast_verify_gate(files, verifier : string; var out : string&) : int {
+    let knob = empty(verifier) ? "" : "PREFLIGHT_AST_VERIFY=\"$2\" "
+    let cmd = "PREFLIGHT_CHANGED_DAS=\"$1\" {knob}PREFLIGHT_IMPORT_FETCHES=true exec bash scripts/preflight.sh --only ast-verify 2>&1"
+    return run_and_capture(["bash", "-c", cmd, "gate", files, verifier], out, 300.0)
+}
+
+[test(description = "the ast-verify gate fails a changed module that does not compile or that the verifier exits nonzero on, the file and the tool's first lines shown; a finding fails it as before; a clean module passes", timeout = 600)]
+def test_ast_verify_gate(t : T?) {
+    var dir_error : string
+    let dir = create_temp_directory("c2das_preflight_ast_verify", dir_error)
+    t |> equal(dir_error, "")
+    let clean = path_join(dir, "clean.das")
+    fwrite(clean, "options gen2\n\n//! a stand-in module\ndef probe : int => 1\n")
+    let broken = path_join(dir, "broken.das")
+    fwrite(broken, "options gen2\n\ndef probe : int \{\n    return 1 +\n")
+    let missing = path_join(dir, "missing.das")
+    fwrite(missing, "options gen2\n\nrequire no_such_module_of_the_gate_test\n\ndef probe : int => 1\n")
+    let finding = path_join(dir, "finding.sh")
+    fwrite(finding, "echo 'AST verify: a stand-in finding'\nexit 1\n")
+    t |> run("a clean changed module passes") @(t : T?) {
+        var out : string
+        t |> equal(ast_verify_gate(clean, "", out), 0, out)
+        t |> success(out |> contains("[PASS] ast-verify (1 changed files)"), out)
+    }
+    t |> run("a changed module that does not compile or requires a missing module fails the gate, the file and the compile error shown") @(t : T?) {
+        for (f in [broken, missing]) {
+            var out : string
+            t |> equal(ast_verify_gate("{clean} {f}", "", out), 1, "{f}: {out}")
+            t |> success(out |> contains("[FAIL] ast-verify - {f} does not compile or cannot be verified (exit "), "{f}: {out}")
+            t |> success(out |> contains("error["), "{f}: {out}")
+        }
+    }
+    t |> run("a verifier that exits nonzero without a finding fails the gate") @(t : T?) {
+        var out : string
+        t |> equal(ast_verify_gate(clean, "false", out), 1, out)
+        t |> success(out |> contains("[FAIL] ast-verify - {clean} does not compile or cannot be verified (exit 1), its first lines above"), out)
+    }
+    t |> run("a finding fails the gate, its line shown") @(t : T?) {
+        var out : string
+        t |> equal(ast_verify_gate(clean, "bash {finding}", out), 1, out)
+        t |> success(out |> contains("AST verify: a stand-in finding\n[FAIL] ast-verify - {clean}\n"), out)
+    }
+    rmdir_rec(dir)
+}
