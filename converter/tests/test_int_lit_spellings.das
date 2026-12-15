@@ -48,13 +48,16 @@ def test_int_lit_spellings(t : T?) {
     rmdir_rec(work_root)
 }
 
-[test(description = "a static _Bool clang folds under FE_UPWARD to 0 and 1 is false and true through Dumper C, and an unsigned enum's static folded past INT_MAX is its value through Dumper A, on the four tiers, as natively", timeout = 900)]
+[test(description = "a static _Bool clang folds under FE_UPWARD to 0 and 1 is false and true through Dumper C, the reads of const unsigned locals clang folds under FE_UPWARD are their folds through Dumper C, and an unsigned enum's static folded past INT_MAX is its value through Dumper A, on the four tiers, as natively", timeout = 900)]
 def test_int_lit_one_dumper(t : T?) {
     var dir_error : string
     let work_root = create_temp_directory("c2das_int_lit_one_dumper", dir_error)
     t |> equal(dir_error, "")
     // Dumper A refuses the `_Bool` static: a fold it pairs with no node of clang's
     tiers_native(t, work_root, "int_lit_bool_static", "c")
+    // Dumper A reads the const locals' storage, the value das computes to nearest: a fix queue row of
+    // its own
+    tiers_native(t, work_root, "int_lit_read_folds", "c")
     // Dumper C writes the enum's fold as an `int_lit` of the enum type, `U(3000000000)` in das, which
     // does not compile
     tiers_native(t, work_root, "int_lit_enum_fold", "a")
