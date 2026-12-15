@@ -349,9 +349,9 @@ def test_c_import_in_lanes(t : T?) {
     t |> success(has_value(listed_words(script, "das_dirs=(); for d in $\{PREFLIGHT_DAS_DIRS-", "\}"), "c_import"), "das_dirs")
 }
 
-// `scripts/preflight.sh --only lint` over the `.das` files of `dir` alone, at env.sh's log level
+// `scripts/preflight.sh --only lint` over the `.das` files of `dir` alone, at env.sh's log level, no corpus fetched
 def private lint_gate(dir : string; var out : string&) : int {
-    let cmd = "DAS_LOG_LEVEL=info PREFLIGHT_DAS_DIRS=\"$1\" exec bash scripts/preflight.sh --only lint 2>&1"
+    let cmd = "DAS_LOG_LEVEL=info PREFLIGHT_DAS_DIRS=\"$1\" PREFLIGHT_IMPORT_FETCHES=true exec bash scripts/preflight.sh --only lint 2>&1"
     return run_and_capture(["bash", "-c", cmd, "lint", dir], out, 300.0)
 }
 
