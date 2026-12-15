@@ -37,6 +37,12 @@ The table holds canonical types, as Dumper A desugars every node's type (`ARCHIT
 section 24): `c_types_use` of a type that is not its own canonical type is the use of its
 canonical type, but where its spelling names an opaque record (sections 133 and 134).
 
+A typedef name declared again in the scope that binds it names the same type when the two
+canonical types are one pool type (C11 6.7p3), so `typedef int T; typedef T U; typedef int U;` is
+taken. Otherwise `c_typedef_redefinition` gives clang's `typedef redefinition with different types`
+at the second name, each type quoted as clang quotes it, a typedef entry as `'T' (aka '...')`; a
+pair with a qualifier or a type `clang_type_text` does not spell is clang's rejection at that name.
+
 ## 133. Spellings that name an opaque record {#c-types-spelled}
 
 Dumper A reads a type from clang's desugared spelling, which strips the typedef names at the top

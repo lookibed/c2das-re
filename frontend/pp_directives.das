@@ -618,6 +618,7 @@ struct Preprocessor {
     expansion : PpExpansion?            //!< the macro expansion `pp_next_token` hands out through; none: the directive layer's tokens
     buffer_data : array<uint8?>         //!< per buffer id, the first byte of a file's working buffer, valid for the unit's life
     closed : array<array<uint8>>        //!< the working buffers of the closed files, kept so their spellings outlive them
+    closed_splices : table<int; array<PpSplice>> //!< per buffer id of a closed file that held a line splice, its splices
     name_scratch : array<uint8>         //!< a `#line` name unescaped, zero-ended, looked up in place
     unexpanded : array<int>             //!< with no expansion set: the tokens handed out before each undecided conditional line and each `#line` line that names a macro, which only PP.3 reads as clang does
     sym_has_include : int
@@ -901,6 +902,9 @@ def private pop_file(var pp : Preprocessor) {
     var syms <- pp.lx.flex.syms
     var diags <- pp.lx.diags
     pp.closed |> emplace(pp.lx.flex.bytes)
+    if (!empty(pp.lx.splices)) {
+        pp.closed_splices[pp.state.buffer] <- pp.lx.splices
+    }
     delete pp.lx.splices
     pp.lx <- frame.lx
     pp.lx.flex.syms <- syms
@@ -1129,6 +1133,31 @@ def held_text(held : array<PpHeld>; text : array<uint8>) : string {
 
 //! The first byte of working buffer `buffer`, a file's text past translation phase 2 (section 5).
 def pp_buffer_data(pp : Preprocessor; buffer : int) : uint8 const? => pp.buffer_data[buffer]
+
+//! The line splices inside `len` bytes at `at` of the file buffer `buffer`, a token's spelling past translation phase
+//! 2: their count in `x` and, when there is one, the column past the last byte in `y` - the bytes after the last
+//! splice's newline; `int2(0, 0)` for none.
+[arch(at="ARCHITECTURE.md#pp-phases"), cold_path]
+def pp_spliced_end(pp : Preprocessor; buffer, at, len : int) : int2 {
+    return spliced_end(pp.lx.splices, at, len) if (buffer == pp.state.buffer)
+    var r = int2(0, 0)
+    pp.closed_splices |> get(buffer) $(splices) {
+        r = spliced_end(splices, at, len)
+    }
+    return r
+}
+
+// the splices of `splices` inside `len` working-buffer bytes at `at` and the column past the last byte
+def private spliced_end(splices : array<PpSplice>; at, len : int) : int2 {
+    var r = int2(0, 0)
+    for (sp in splices) {
+        break if (sp.at >= at + len)
+        if (sp.at >= at) {
+            r = int2(r.x + 1, at + len - sp.at + 1)
+        }
+    }
+    return r
+}
 
 //! The bytes of token `t`'s spelling: of a file, valid for the unit's life; of a macro body, until
 //! the next `#define` grows the pool; of the expansion's pool, until the next `pp_next_token`; of a
