@@ -205,7 +205,7 @@ readers (`ARCHITECTURE_RECORDS.md` section 64) and the type refusal (section 25)
 object's alignment: an object its `aligned` (its own largest, or its typedef's) places past what das
 places it at (`object_alignment_refusal`, `converter/ARCHITECTURE_OBJECT_ALIGNMENT.md`) is refused
 when it has external linkage or a reference takes its address (`raised_alignment`, `first_reference`) - under `&`,
-as the base of a member or element whose address is taken, an array's decay - at its name, a parameter's at its own attribute. A `section` the target's C runtime calls at startup or
+as the base of a member or element whose address is taken, an array's decay - at its name, a parameter's at its own attribute; a `typeof` names its operand's typedef as clang's type of it writes it (`typeof_type`, `c_written_alignment`); a compound literal is refused at its `(` where `&` or an array's decay lets its address escape (`placed_compound_literal`, `c_literal_escapes`). A `section` the target's C runtime calls at startup or
 exit (`c_startup_section_name`: `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`,
 `.init`, `.fini`, alone or `.`-suffixed, on linux; `.CRT$X` ones on msvc) on a function or a
 static-storage variable is refused at its name; Dumper A drops it. A `#pragma clang section` places
