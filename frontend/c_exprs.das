@@ -194,9 +194,71 @@ def c_rvalue(var r : CIr; var x : CirExpr?) : CirExpr? {
     } elif (k == "array") {
         return cast_node(x, c_pointer(r, r.pool[x.t].elem), "ArrayToPointerDecay")
     } elif (is_lvalue(x)) {
-        return cast_node(x, unq_value(r, x.t), "LValueToRValue")
+        var read = folded_read(r, x)
+        return cast_node(x, unq_value(r, x.t), "LValueToRValue") if (read == null)
+        c_take_marks(read, x)
+        delete_expr(x)
+        return read
     }
     return x
+}
+
+// the fold a direct read of lvalue `x` is, null for none: `x` names an automatic `const` scalar
+// whose storage holds its initializer's run-time value and whose direct reads clang's -O0 build
+// writes as its fold (`CTypes.read_folds`, `c_reads_fold`); an address or a read through a pointer
+// reads its storage
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-fold-floats")]
+def private folded_read(r : CIr; x : CirExpr?) : CirExpr? {
+    return null if (x.e != "ref" || empty(r.read_folds))
+    var at = -1
+    get(r.ref_folds, intptr(x)) $(known) {
+        at = known.name == x.name && key_exists(r.read_folds, known.at) ? known.at : -1
+    }
+    return null if (at < 0)
+    let u = unq_value(r, x.t)
+    if (is_float(r, u)) {
+        return c_float_node(r, r.const_folds[at], u)
+    }
+    let v = r.read_folds?[at] ?? 0l
+    return new CirExpr(e = "int_lit", t = u, v = r.pool[unq(r, u)].is_signed ? "{v}" : "{uint64(v)}")
+}
+
+//! Folded value `f` clamped to the range of integer pool type `t` into `v`, as clang clamps a
+//! conversion of a floating constant that range does not hold; false for a NaN and a value it holds.
+def c_float_clamped(r : CIr; f : CFloatValue; t : int; var v : int64&) : bool {
+    return false if (f.nan)
+    let u = unq(r, t)
+    let w = r.pool[u].w
+    let signed = r.pool[u].is_signed
+    let top = c_float_of_int(signed ? int64((1ul << uint64(w - 1)) - 1ul) : w >= 64 ? -1l : int64((1ul << uint64(w)) - 1ul), !signed)
+    let bottom = c_float_of_int(signed ? int64(0ul - (1ul << uint64(w - 1))) : 0l, false)
+    if (c_float_compared(f, top) > 0) {
+        v = signed ? int64((1ul << uint64(w - 1)) - 1ul) : w >= 64 ? -1l : int64((1ul << uint64(w)) - 1ul)
+    } elif (c_float_compared(f, bottom) < 0) {
+        v = signed ? int64(0ul - (1ul << uint64(w - 1))) : 0l
+    } else {
+        return false
+    }
+    return true
+}
+
+//! Literal `lit` that replaces node `x` takes `x`'s macro fields, as Dumper A marks a folded node
+//! (`ARCHITECTURE_MACROS.md#c-macros-folds`).
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-folds")]
+def c_take_marks(var lit : CirExpr?; var x : CirExpr?) {
+    lit.macro = x.macro
+    lit.fn_macro <- x.fn_macro
+    lit.macro_args <- x.macro_args
+}
+
+//! The C-IR node of folded value `f` of pool type `t`: one literal, as `docs/c-ir-spec.md` spells a
+//! floating value clang folds - `-` before a negative one, `inf`, `nan(0x0)` (which `used` replaces,
+//! `c_nan_values_built`).
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-special-values")]
+def c_float_node(r : CIr; f : CFloatValue; t : int) : CirExpr? {
+    let u = unq(r, t)
+    let text = c_float_text(f, c_float_kind(r, u))
+    return new CirExpr(e = "float_lit", t = u, v = text.neg ? "-{text.text}" : text.text)
 }
 
 // the pool type `int`
@@ -791,7 +853,7 @@ def private fold_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
 def private fold_cast(r : CIr; x : CirExpr?; var v : int64&) : bool {
     var inner = 0l
     if (x.a != null && x.a.e == "float_lit" && is_bool(r, x.t)) {
-        v = x.a.v != "0x0p+0" ? 1l : 0l
+        v = x.a.v != "0x0p+0" && x.a.v != "-0x0p+0" ? 1l : 0l
         return true
     } elif (x.a != null && x.a.e == "float_lit" && c_float_integer(x.a.v, inner)) {
         // a floating constant's value the integer type does not hold is no integer constant (C11 6.3.1.4p1)
@@ -805,7 +867,9 @@ def private fold_cast(r : CIr; x : CirExpr?; var v : int64&) : bool {
             return true
         }
         let unsigned = !r.pool[unq(r, x.t)].is_signed
-        return false if (!c_float_truncated(f, unsigned, inner) || held_in(r, x.t, inner) != inner)
+        if (!c_float_truncated(f, unsigned, inner) || held_in(r, x.t, inner) != inner) {
+            return r.folds_saturated && c_float_clamped(r, f, x.t, v)
+        }
     } elif (x.a != null && is_ptr(r, x.a.t)) {
         // GNU's extension folds a pointer's truth, and a null pointer's integer value 0
         let state = r.folds_consts ? pointer_value(r, x.a).state : -1
@@ -872,6 +936,62 @@ def private const_read(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
     return read
 }
 
+//! The value of scalar lvalue `x` into `v` where it is a compound literal or a member or an element
+//! of one (below `.` and a constant index) and an automatic object's initializer is folded
+//! (`CTypes.folds_automatic`), as clang's evaluator reads the literal's items (`c_const_init`);
+//! false for a union's inactive member, an element out of bounds and an item it does not fold.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-fold-floats")]
+def c_literal_read(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
+    return false if (!r.folds_automatic)
+    var path = ""
+    var members : array<tuple<at : string; field : int>>
+    let root = literal_path(r, x, path, members)
+    return false if (root == null || root.init == null)
+    let ci <- c_const_init(r, root.t, root.init)
+    for (m in members) {
+        // clang's evaluator reads only the union's initialized member, the first one for none
+        return false if ((ci.unions?[m.at] ?? 0) != m.field)
+    }
+    var prefix = ""
+    for (part in split(path, "/")) {
+        prefix = empty(part) ? prefix : "{prefix}/{part}"
+        return false if (key_exists(ci.opaque, prefix))
+    }
+    var read = false
+    get(ci.leaves, path) $(known) {
+        read = settled(v, clone_to_move(known))
+    }
+    return read || settled(v, c_float_of_int(0l, false))
+}
+
+// the compound literal lvalue `x` is or names a member or element of (`c_literal_read`), null for
+// none: the item's path of positions into `path`, each union member's path and field into `members`
+def private literal_path(r : CIr; x : CirExpr?; var path : string&; var members : array<tuple<at : string; field : int>>) : CirExpr const? {
+    if (x == null) {
+        return null
+    } elif (x.e == "compound_lit") {
+        return x
+    } elif (x.e == "cast" && x.cast_kind == "ArrayToPointerDecay") {
+        return literal_path(r, x.a, path, members)
+    } elif (x.e == "member" && !x.arrow && x.base != null) {
+        let root = literal_path(r, x.base, path, members)
+        if (root != null && kind_of(r, unq(r, x.base.t)) == "union") {
+            members |> push((at = path, field = x.field))
+        }
+        path = "{path}/{x.field}"
+        return root
+    } elif (x.e == "index" && x.base != null && x.i != null) {
+        let arr = is_ptr(r, x.base.t) ? x.base : x.i
+        let i = is_ptr(r, x.base.t) ? x.i : x.base
+        var n = 0l
+        return null if (arr.e != "cast" || arr.cast_kind != "ArrayToPointerDecay" || !c_fold(r, i, n) || n < 0l || n >= int64(r.pool[unq(r, arr.a.t)].count))
+        let root = literal_path(r, arr.a, path, members)
+        path = "{path}/{n}"
+        return root
+    }
+    return null
+}
+
 //! Whether `x` reads a `const` object whose value clang's evaluator folds (`c_fold_float`).
 def c_reads_folded_const(r : CIr; x : CirExpr?) : bool {
     return false if (x == null)
@@ -899,6 +1019,8 @@ def c_fold_float(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
         let floating = is_float(r, x.c.t)
         return false if (!(floating ? c_fold_float(r, x.c, cf) : c_fold(r, x.c, c)))
         return c_fold_float(r, (floating ? c_float_nonzero(cf) : c != 0l) ? x.a : x.b, v)
+    } elif (x.e == "comma" && r.folds_automatic) {
+        return discarded_folds(r, x.a) && c_fold_float(r, x.b, v)
     } elif (x.e != "bin" || (x.op != "add" && x.op != "sub" && x.op != "mul" && x.op != "div")) {
         return false
     }
@@ -941,7 +1063,7 @@ def private float_cast(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
     if (ck == "NoOp") {
         return c_fold_float(r, x.a, v)
     } elif (ck == "LValueToRValue") {
-        return const_read(r, x.a, v)
+        return const_read(r, x.a, v) || c_literal_read(r, x.a, v)
     } elif (ck == "FloatingCast") {
         return c_fold_float(r, x.a, a) && settled(v, c_float_rounded(a, kind, mode))
     } elif (ck != "IntegralToFloating" || x.a == null) {
@@ -1467,17 +1589,38 @@ def private float_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
 
 //! The rounding direction `#pragma STDC FENV_ROUND` puts in force where the builder reads (`r.fp`):
 //! nearest for none and for `FE_DYNAMIC`, whose constants clang folds to nearest.
-def c_round_mode(r : CIr) : int {
-    let m = r.fp.round
+def c_round_mode(r : CIr) : int => round_mode_of(r.fp)
+
+// the rounding direction options `o` put in force (`c_round_mode`)
+def private round_mode_of(o : CFpOptions) : int {
+    let m = o.round
     return (m == PpFpRound.upward ? C_ROUND_UP : m == PpFpRound.downward ? C_ROUND_DOWN : m == PpFpRound.toward_zero ? C_ROUND_ZERO
         : m == PpFpRound.to_nearest_from_zero ? C_ROUND_AWAY : C_ROUND_NEAREST)
 }
 
 //! Whether clang's code generation computes the floating operations at run time where the builder
-//! reads (`r.fp`): a directed rounding, `FENV_ACCESS ON` or an exception mode other than ignore - its
-//! constrained floating point, which folds only what its evaluator folds for an initializer.
+//! reads: in a function it decides for the whole function (`r.fn_constrained`, `c_fn_constrained`),
+//! elsewhere by the options in force (`r.fp`) - its constrained floating point, which folds only
+//! what its evaluator folds for an initializer.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
-def c_fp_constrained(r : CIr) : bool => c_round_mode(r) != C_ROUND_NEAREST || r.fp.fenv_access || c_fp_exceptions(r.fp) != PpFpExceptions.ignore
+def c_fp_constrained(r : CIr) : bool => r.fn_constrained || constrained_options(r.fp)
+
+// whether options `o` constrain floating point: a directed rounding, `FENV_ACCESS ON` or an exception
+// mode other than ignore
+def private constrained_options(o : CFpOptions) : bool => round_mode_of(o) != C_ROUND_NEAREST || o.fenv_access || c_fp_exceptions(o) != PpFpExceptions.ignore
+
+//! Whether the function whose body is compound node `body` computes in constrained floating point, as
+//! clang's -O0 build decides for a function as a whole: the options in force at its body's or any
+//! inner block's `{` (a file-scope pragma's included) constrain it (`c_fp_constrained`), an inner
+//! `FE_TONEAREST` block and the code before and after a constrained block alike.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
+def c_fn_constrained(p : CParser; body : CNodeRec) : bool {
+    return true if (constrained_options(c_fp_at(p, body.tok)))
+    for (tok, state in keys(p.fp_at), values(p.fp_at)) {
+        return true if (tok > body.tok && tok <= body.last && constrained_options(p.fp_states[state]))
+    }
+    return false
+}
 
 //! Floating operation `x` negated where clang folds it to a NaN from operands that are none
 //! (`0/0`, `inf - inf`, `0 * inf`): clang's NaN is positive, das's run-time one on x86-64 negative;
@@ -1490,36 +1633,39 @@ def c_nan_signed(var r : CIr; var x : CirExpr?) : CirExpr? {
     return new CirExpr(e = "un", op = "neg", t = x.t, a = x)
 }
 
-//! Expression `x` with each floating literal whose value is an infinity or a NaN replaced by the
-//! expression das evaluates to that value - das has no literal for either: `1.0 / 0.0` of the
-//! literal's type for an infinity, `-(0.0 / 0.0)` for a NaN, positive as clang's.
+//! Expression `x` with each floating literal whose value is a NaN (a fold, `c_float_node`) replaced
+//! by `-(0.0 / 0.0)` of the literal's type, positive as clang's, negated for a negative one, which
+//! takes the literal's mark: a NaN fold keeps that form until a NaN result's sign is ruled (fix queue
+//! row 307).
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-special-values")]
-def c_special_values_built(var r : CIr; var x : CirExpr?) : CirExpr? {
+def c_nan_values_built(var r : CIr; var x : CirExpr?) : CirExpr? {
     return x if (x == null)
     if (x.e == "float_lit") {
-        return x if (x.v != "inf" && x.v != "nan")
+        let neg = starts_with(x.v, "-")
+        return x if ((neg ? slice(x.v, 1) : x.v) != C_NAN_TEXT)
         let u = x.t
-        let nan = x.v == "nan"
-        let kind = c_float_kind(r, u)
-        let one = c_float_text(c_float_of_int(nan ? 0l : 1l, false), kind).text
-        let zero = c_float_text(c_float_of_int(0l, false), kind).text
+        let zero = c_float_text(c_float_of_int(0l, false), c_float_kind(r, u)).text
+        var q = new CirExpr(e = "un", op = "neg", t = u, a = new CirExpr(e = "bin", op = "div", t = u, a = new CirExpr(e = "float_lit", t = u, v = zero), b = new CirExpr(e = "float_lit", t = u, v = zero)))
+        if (neg) {
+            q = new CirExpr(e = "un", op = "neg", t = u, a = q)
+            c_take_marks(q, x)
+        }
         r.float_spellings |> erase(intptr(x))
         delete_expr(x)
-        var q = new CirExpr(e = "bin", op = "div", t = u, a = new CirExpr(e = "float_lit", t = u, v = one), b = new CirExpr(e = "float_lit", t = u, v = zero))
-        return nan ? new CirExpr(e = "un", op = "neg", t = u, a = q) : q
+        return q
     }
-    x.a = c_special_values_built(r, x.a)
-    x.b = c_special_values_built(r, x.b)
-    x.c = c_special_values_built(r, x.c)
-    x.fn = c_special_values_built(r, x.fn)
-    x.base = c_special_values_built(r, x.base)
-    x.i = c_special_values_built(r, x.i)
-    x.init = c_special_values_built(r, x.init)
+    x.a = c_nan_values_built(r, x.a)
+    x.b = c_nan_values_built(r, x.b)
+    x.c = c_nan_values_built(r, x.c)
+    x.fn = c_nan_values_built(r, x.fn)
+    x.base = c_nan_values_built(r, x.base)
+    x.i = c_nan_values_built(r, x.i)
+    x.init = c_nan_values_built(r, x.init)
     for (k in range(length(x.args))) {
-        x.args[k] = c_special_values_built(r, x.args[k])
+        x.args[k] = c_nan_values_built(r, x.args[k])
     }
     for (item in x.init_items) {
-        item.v = c_special_values_built(r, item.v)
+        item.v = c_nan_values_built(r, item.v)
     }
     return x
 }

@@ -422,10 +422,12 @@ def private exact_of(b : CBinary; neg : bool) : CFloatValue {
 //! `mode`, exact.
 def c_float_exact(spelled : string; kind : string; mode : int) : CFloatValue => <- exact_of(c_float_value(spelled, precision_of(kind), emin_of(kind), emax_of(kind), mode), false)
 
-//! The value of double `hex` as `c_hex_float` writes it (`inf` too), exact.
+//! The value of double `hex` as a C-IR floating literal spells it (`c_float_text`): `c_hex_float`'s
+//! text, `inf` or `nan(0x0)`, after a `-` for a negative one; exact.
 def c_float_of_hex(hex : string) : CFloatValue {
+    return <- c_float_negated(c_float_of_hex(slice(hex, 1))) if (starts_with(hex, "-"))
     return <- CFloatValue(inf = true) if (hex == "inf")
-    return <- CFloatValue(nan = true) if (hex == "nan")
+    return <- CFloatValue(nan = true) if (hex == C_NAN_TEXT)
     return <- exact_of(c_float_value(hex, 53, -1022, 1023), false)
 }
 
@@ -621,10 +623,14 @@ def private bits_above(a : array<uint>; k : int) : array<uint> {
     return <- out
 }
 
-//! Value `v`, rounded to floating kind `kind` already, as a C-IR floating literal spells it
-//! (`c_float_literal`'s text) and its sign: `inf` for an infinity, `nan` for a NaN.
+//! The C-IR spelling of a quiet NaN of payload zero, the only NaN a fold makes (`docs/c-ir-spec.md`,
+//! `float_lit`).
+let C_NAN_TEXT = "nan(0x0)"
+
+//! Value `v`, rounded to floating kind `kind` already, as a C-IR floating literal spells its magnitude
+//! (`c_float_literal`'s text) and its sign: `inf` for an infinity, `C_NAN_TEXT` for a NaN.
 def c_float_text(v : CFloatValue; kind : string) : tuple<text : string; neg : bool> {
-    return (text = "nan", neg = v.neg) if (v.nan)
+    return (text = C_NAN_TEXT, neg = v.neg) if (v.nan)
     return (text = "inf", neg = v.neg) if (v.inf)
     return (text = "0x0p+0", neg = v.neg) if (empty(v.m))
     let len = bit_length(v.m)
@@ -632,9 +638,14 @@ def c_float_text(v : CFloatValue; kind : string) : tuple<text : string; neg : bo
     return (text = written(CBinary(m = m, exp = v.e), kind), neg = v.neg)
 }
 
-//! The integer value of hex-float `hex` (as `c_hex_float` writes it) truncated toward zero, into
-//! `v`; false for `inf` and a value past 63 bits.
+//! The integer value of hex-float `hex` (as `c_float_text` writes it, after a `-` for a negative one)
+//! truncated toward zero, into `v`; false for an infinity, a NaN and a value past 63 bits.
 def c_float_integer(hex : string; var v : int64&) : bool {
+    if (starts_with(hex, "-")) {
+        return false if (!c_float_integer(slice(hex, 1), v))
+        v = -v
+        return true
+    }
     let at_p = find(hex, "p")
     return false if (at_p < 0)
     let digits = slice(hex, 2, at_p)
