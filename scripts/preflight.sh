@@ -119,16 +119,21 @@ gate_compile() {
     done < <(das_files)
     pass "compile ($n files)"
 }
+# PREFLIGHT_AST_VERIFY replaces the verifier command and PREFLIGHT_CHANGED_DAS the changed files (a space
+# between words, between files), for a test of the gate
+read -ra ast_verify <<< "${PREFLIGHT_AST_VERIFY-das -dry-run --ast-verify}"
 gate_ast_verify() {
-    local n=0 f
+    local n=0 f out rc
     fetch_imports ast-verify || return 1
     while IFS= read -r f; do
         [ -n "$f" ] && [ -f "$f" ] || continue
         case "$f" in */fixtures/*) continue ;; esac
-        local out; out=$(das -dry-run --ast-verify "$f" 2>&1) || true
+        # a finding is a compile error, so the exit code alone cannot tell it from a module that does not compile
+        out=$("${ast_verify[@]}" "$f" 2>&1); rc=$?
         echo "$out" | grep -q "AST verify" && { echo "$out" | grep "AST verify" | head -5; fail ast-verify "$f"; return 1; }
+        [ $rc = 0 ] || { echo "$out" | head -10; fail ast-verify "$f does not compile or cannot be verified (exit $rc), its first lines above"; return 1; }
         n=$((n + 1))
-    done < <(changed_das | sort -u)
+    done < <(if [ -n "${PREFLIGHT_CHANGED_DAS+set}" ]; then printf '%s\n' $PREFLIGHT_CHANGED_DAS; else changed_das | sort -u; fi)
     pass "ast-verify ($n changed files)"
 }
 gate_md_ascii() {
