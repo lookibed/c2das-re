@@ -328,6 +328,10 @@ struct Dumper {
     static_long_double : bool
     // the folds are taken from a parse with `long double` laid out as `double` (`-mlong-double-64`)
     long_double_64 : bool
+    // the automatic `const` scalars and aggregates of the program's files, in walk order: each its
+    // instance where its initializer is a constant reading `long double`, else "" (`join_local_refolds`)
+    local_order : array<string>
+    local_long_double : bool
     trait_splits : table<string>
     trait_by_instance : table<string; int64>
     trait_instances : InstanceSet
@@ -1982,19 +1986,32 @@ def private register_local_folds(var d : Dumper; var c : CXCursor) {
     let var_key = cursor_key(d, c)
     let instance = "{var_key}#L{d.local_vars_met?[var_key] ?? 0}"
     d.local_vars_met[var_key] = (d.local_vars_met?[var_key] ?? 0) + 1
-    var t = clang_getCursorType(c)
-    let k = clang_getCanonicalType(t).kind
-    let aggregate = k == CXTypeKind.ConstantArray || k == CXTypeKind.Record
-    if (!aggregate && (clang_isConstQualifiedType(t) == 0u || clang_isVolatileQualifiedType(t) != 0u)) {
+    var aggregate = false
+    if (!local_fold_candidate(c, aggregate)) {
         return
     }
     note_fenv_round(d, cursor_loc(d, c).file)
     var nodes : array<FoldNode>
     var init <- expr_kids(c)
-    if (local_fold_tree(d, c, nodes) && constant_initializer(nodes, aggregate) && !evaluated_effect(init.back())) {
+    let constant = local_fold_tree(d, c, nodes) && constant_initializer(nodes, aggregate) && !evaluated_effect(init.back())
+    let long_double = constant && reads_long_double(init.back())
+    if (in_program(d, clang_name(d.clang_names, presumed_file(c)))) {
+        d.local_order |> push(long_double ? instance : "")
+    }
+    d.local_long_double = d.local_long_double || long_double
+    if (constant) {
         d.fold_trees[instance] <- nodes
         d.local_constants |> insert(instance)
     }
+}
+
+// whether automatic variable `c` with an initializer is one whose initializer clang's -O0 build may
+// emit as its fold: a `const` non-volatile scalar, or an array or record (`aggregate`)
+def private local_fold_candidate(var c : CXCursor; var aggregate : bool&) : bool {
+    var t = clang_getCursorType(c)
+    let k = clang_getCanonicalType(t).kind
+    aggregate = k == CXTypeKind.ConstantArray || k == CXTypeKind.Record
+    return aggregate || (clang_isConstQualifiedType(t) != 0u && clang_isVolatileQualifiedType(t) == 0u)
 }
 
 // whether expression cursor `c` has a side effect where clang's evaluator meets one: a call it
@@ -2038,20 +2055,23 @@ def private evaluated_effect(var c : CXCursor) : bool {
     return false
 }
 
-// the fold tree of automatic variable `c`'s initializer into `nodes`, false where it reads a value
-// or the layout of `long double` (`reads_long_double`), whose folds the dialect takes as `double`'s
-// from the static refold alone: the static folds' flags stay as the unit's statics set them
+// the fold tree of automatic variable `c`'s initializer into `nodes`, a `long double` node tagged as
+// a `double` one: its 80-bit fold says whether clang folds it, and the parse with `long double` as
+// `double` gives its value (`join_local_refolds`); the static folds' flags stay as the unit's
+// statics set them
 def private local_fold_tree(var d : Dumper; var c : CXCursor; var nodes : array<FoldNode>) : bool {
     let missed = d.static_fold_missed
     let long_double = d.static_long_double
+    let wide = d.long_double_64
+    d.long_double_64 = true
     let recorded = record_initializer(d, c, nodes)
+    d.long_double_64 = wide
     d.static_fold_missed = missed
     d.static_long_double = long_double
-    var init <- expr_kids(c)
-    return recorded && !reads_long_double(init.back())
+    return recorded
 }
 
-// whether expression cursor `c` reads a value or the layout of `long double` (`local_fold_tree`):
+// whether expression cursor `c` reads a value or the layout of `long double` (`register_local_folds`):
 // a node of that type, or a `sizeof` or `_Alignof` whose operand's type lays one out
 // (`holds_long_double`); a builtin type operand, which libclang exposes no cursor of, by clang's
 // value of the trait: a multiple of 16, as `long double`'s size and alignment are
@@ -2294,20 +2314,21 @@ def private refold_static_folds(var d : Dumper; var idx : CXIndex; clang : strin
     var text : string
     var cmd <- [clang, "-E", "-dD"]
     cmd |> push_from(args, [d.clang_names.main])
-    var trees : array<array<FoldNode>>
-    let parsed = run_and_capture(cmd, text, 120.0) == 0 && refold_preprocessed(d, idx, access_pragmas_blanked(text), frontend, trees)
-    if (!parsed && d.static_long_double && empty(d.error)) {
+    var trees, local_trees : array<array<FoldNode>>
+    let parsed = run_and_capture(cmd, text, 120.0) == 0 && refold_preprocessed(d, idx, access_pragmas_blanked(text), frontend, trees, local_trees)
+    if (!parsed && (d.static_long_double || d.local_long_double) && empty(d.error)) {
         // the 80-bit folds of a `long double` node are not the dialect's
         d.error = "libclang: the parse with `long double` as `double` failed"
     }
     if (parsed) {
         join_refolds(d, trees)
+        join_local_refolds(d, local_trees)
     }
 }
 
 // the fold trees of the static-storage variables of the program's files in preprocessed text `text`
 // parsed with `long double` as `double`, in walk order, into `trees`; false where the parse fails
-def private refold_preprocessed(var d : Dumper; var idx : CXIndex; text : string; frontend : array<string>; var trees : array<array<FoldNode>>) : bool {
+def private refold_preprocessed(var d : Dumper; var idx : CXIndex; text : string; frontend : array<string>; var trees, local_trees : array<array<FoldNode>>) : bool {
     let name = "{spelled_absolute(d.c_path)}{STATIC_FOLDS_SUFFIX}"
     var inscope unsaved <- [CXUnsavedFile(Filename = name, Contents = text, Length = uint64(long_length(text)))]
     var wide_args := frontend
@@ -2330,6 +2351,10 @@ def private refold_preprocessed(var d : Dumper; var idx : CXIndex; text : string
             if (record_initializer(d, kid, nodes)) {
                 trees |> emplace(nodes)
             }
+        } elif (!failed && d.local_long_double && clang_getCursorKind(kid) == CXCursorKind.VarDecl && local_refold_candidate(kid) && in_program(d, clang_name(d.clang_names, presumed_file(kid)))) {
+            var nodes : array<FoldNode>
+            local_fold_tree(d, kid, nodes)
+            local_trees |> emplace(nodes)
         }
         return CXChildVisitResult.Recurse
     }
@@ -2349,11 +2374,47 @@ def private presumed_file(var c : CXCursor) : string {
 // the two walks met as many variables and every node pair agrees in kind, operator and operands:
 // one token stream gives one tree, so a disagreement leaves every unit fold as it was
 def private join_refolds(var d : Dumper; var trees : array<array<FoldNode>>) {
-    if (length(trees) != length(d.fold_order)) {
+    if (refolds_agree(d, d.fold_order, trees)) {
+        take_refolds(d, d.fold_order, trees)
+    }
+}
+
+// the folds of trees `trees` taken into the trees of the automatic constants reading `long double`
+// (`d.local_order`), each the value its initializer has with `long double` as `double`, whether it
+// folds staying its 80-bit fold's; walks that meet the program's automatic constants apart fail closed
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
+def private join_local_refolds(var d : Dumper; var trees : array<array<FoldNode>>) {
+    if (!d.local_long_double) {
+        return
+    } elif (!refolds_agree(d, d.local_order, trees)) {
+        d.error = "libclang: the parse with `long double` as `double` meets the automatic constants apart"
         return
     }
+    for (instance, tree in d.local_order, trees) {
+        get(d.fold_trees, instance) $(var nodes) {
+            for (node, fold in nodes, tree) {
+                node.value = node.folded && fold.folded ? fold.value : node.value
+                node.folded = node.folded && fold.folded
+            }
+        }
+    }
+}
+
+// whether automatic variable `c` of the parse with `long double` as `double` is one
+// `register_local_folds` counts in `d.local_order`
+def private local_refold_candidate(var c : CXCursor) : bool {
+    var aggregate = false
+    return !is_static_initialized(c) && clang_Cursor_hasVarDeclExternalStorage(c) == 0 && clang_Cursor_isNull(clang_Cursor_getVarDeclInitializer(c)) == 0 && local_fold_candidate(c, aggregate)
+}
+
+// whether trees `trees` and the trees of `order`'s instances ("" for none) are as many and agree
+// node by node in kind, operator and operands: one token stream gives one tree
+def private refolds_agree(var d : Dumper; order : array<string>; trees : array<array<FoldNode>>) : bool {
+    if (length(trees) != length(order)) {
+        return false
+    }
     var agree = true
-    for (instance, tree in d.fold_order, trees) {
+    for (instance, tree in order, trees) {
         get(d.fold_trees, instance) $(nodes) {
             agree = agree && length(nodes) == length(tree)
             for (i in range(agree ? length(nodes) : 0)) {
@@ -2361,10 +2422,12 @@ def private join_refolds(var d : Dumper; var trees : array<array<FoldNode>>) {
             }
         }
     }
-    if (!agree) {
-        return
-    }
-    for (instance, tree in d.fold_order, trees) {
+    return agree
+}
+
+// the folds of trees `trees` taken into the trees of `order`'s instances
+def private take_refolds(var d : Dumper; order : array<string>; var trees : array<array<FoldNode>>) {
+    for (instance, tree in order, trees) {
         get(d.fold_trees, instance) $(var nodes) {
             for (node, fold in nodes, tree) {
                 node.tag = fold.tag
@@ -5094,7 +5157,7 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
         var root = clang_getTranslationUnitCursor(unit)
         walk_records(d, root)
         note_included_pragmas(d, root)
-        if ((d.static_fold_missed && d.fenv_round) || d.static_long_double) {
+        if ((d.static_fold_missed && d.fenv_round) || d.static_long_double || d.local_long_double) {
             refold_static_folds(d, idx, clang, frontend, args)
         }
         order_instances(d.typedef_instances, d.list_items)

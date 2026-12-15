@@ -909,12 +909,11 @@ def c_const_object(r : CIr; t : int) : bool {
 //! Whether automatic object of pool type `t` initialized by `x` is one clang's code generation
 //! writes as a constant: a `const`, not `volatile`, scalar whose initializer folds, an array or a
 //! record whose initializer's items all fold; under `FENV_ACCESS ON` none holding an inexact
-//! floating operation, which clang's evaluator does not fold there, and under linux none holding a
-//! `long double` node, whose 80-bit fold is not the dialect's `double` one
-//! (`ARCHITECTURE_EXPRS.md#c-exprs-fold-floats`).
+//! floating operation, which clang's evaluator does not fold there; a `long double` node folds as
+//! the `double` it is (`ARCHITECTURE_EXPRS.md#c-exprs-fold-floats`).
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-fold-floats")]
 def c_constant_automatic(var r : CIr; t : int; x : CirExpr?) : bool {
-    return false if (x == null || (r.fp.fenv_access && inexact_operation(r, x)) || (!is_msvc(r.tu.target) && holds_long_double(r, x)))
+    return false if (x == null || (r.fp.fenv_access && inexact_operation(r, x)))
     let k = kind_of(r, t)
     if (k == "array" || k == "struct" || k == "union") {
         return initializer_state(r, x, AUTOMATIC) == Fold.folds
@@ -959,15 +958,6 @@ def private inexact_operation(var r : CIr; x : CirExpr?) : bool {
     let folds_down = c_fold_float(r, x, down)
     r.fp = fp
     return folds_up && folds_down && !same_value(up, down)
-}
-
-// whether initializer `x` holds a node of type `long double`
-def private holds_long_double(r : CIr; x : CirExpr?) : bool {
-    return false if (x == null)
-    for (item in x.init_items) {
-        return true if (holds_long_double(r, item.v))
-    }
-    return (is_float(r, x.t) && c_float_kind(r, x.t) == "long double") || holds_long_double(r, x.a) || holds_long_double(r, x.b) || holds_long_double(r, x.c)
 }
 
 // whether folded values `a` and `b` are one value, the sign of a zero included

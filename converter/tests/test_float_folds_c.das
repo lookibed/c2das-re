@@ -44,7 +44,7 @@ def private program_lines(out : string) : string => join([for (ln in split(out, 
 // fixture `name` converted through Dumper C and run on the four tiers against its native build
 // (the pinned clang, -O0): each tier prints what it prints but for the lines `tier_line` flips
 def private tiers_native(t : T?; work_root, name : string) {
-    let native = native_run(default_clang(), ["-w", "-funsigned-char", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0)
+    let native = native_run(default_clang(), ["-w", "-funsigned-char", "-mlong-double-64", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0)
     t |> equal(native.built, true, native.output)
     let res <- convert("{FIXTURES}/{name}.c", path_join(work_root, name), "linux", "", "", "", "", "", "", false, "", "", false, "", "", "c")
     t |> equal(res.error, "")
@@ -97,6 +97,9 @@ def test_float_folds_c(t : T?) {
     }
     t |> run("const integer locals of conversions and shifts clang folds, a `_Bool` from a floating constant among them in a unit spelling FENV_ROUND, convert and read as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_int")
+    }
+    t |> run("a function's long double const scalars and constant aggregates fold as the double they are in each FENV_ROUND direction, a sizeof of the type 8, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_long_double")
     }
     rmdir_rec(work_root)
 }
