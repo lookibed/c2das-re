@@ -136,6 +136,63 @@ def test_va_opt(t : T?) {
     t |> equal(expanded("#define W(...) __VA_OPT__(x ## x) end\n#define S(x, ...) #__VA_OPT__(x ## x __VA_ARGS__)\nW() W(1) S(a) S(a,b)\n").out, "end xx end \"\" \"aa b\"")
 }
 
+// the stream of `main.c` holding `text`, and each paste error as `<line>:<col> '<formed>' @<line>:<col>`
+// of the `##` that pasted
+def private paste_errors(text : string) : tuple<out : string; diags : string> {
+    var pp <- started([("main.c", text)])
+    let out = stream(pp)
+    let parts <- [for (d in pp.diags); "{d.line}:{d.col} {replace(replace(d.what, "pasting formed ", ""), ", an invalid preprocessing token", "")} @{d.spelling.line}:{d.spelling.col}"]
+    return (out = out, diags = join(parts, " | "))
+}
+
+[test(description = "a body ## pastes by clang's stream rule: it is an operator after a token that is no operator's right-hand side, and that right-hand side is the next token, a ## included; a failed paste keeps both and its right-hand side is the next left-hand side; empty arguments and __VA_OPT__ drop a ## by kind; an argument's ## is a token (clang 22 -E -P, each row's tokens and errors at the use and the operator)", timeout = 60)]
+def test_paste_runs_as_clang(t : T?) {
+    let rows = [
+        ("#define N(a,b) a ## ## b\nN(,2) N(,)\n", "## 2", ""),
+        ("#define L(a,b) a ## ## b c\nL(1,)\n", "1c", ""),
+        ("#define V2(a,...) __VA_OPT__(x) ## ## a\nV2(q,1) V2(q)\n", "x ## q ## q", "2:1 'x##' @1:33"),
+        ("#define V3(a,...) a ## ## __VA_OPT__(z)\nV3(q,1)\n", "q ## z", "2:1 'q##' @1:21"),
+        ("#define G2(a,args...) f(a , ## ## args)\nG2(1) G2(1,2)\n", "f ( 1 , ) f ( 1 , ## 2 )", "2:1 ',)' @1:29 | 2:7 ',##' @1:29"),
+        ("#define G3(a,...) f(a , ## ## __VA_ARGS__)\nG3(1) G3(1,2)\n", "f ( 1 , ) f ( 1 , ## 2 )", "2:1 ',)' @1:25 | 2:7 ',##' @1:25"),
+        ("#define G4(a,...) f(a ## ## , ## __VA_ARGS__)\nG4(1) G4(1,2)\n", "f ( 1 ) f ( 1 ## , 2 )", "2:1 '1)' @1:23 | 2:7 '1##' @1:23"),
+        ("#define G1(a,args...) f(a , ## args)\nG1(1) G1(1,2)\n", "f ( 1 ) f ( 1 , 2 )", ""),
+        ("#define F2(a,...) f(a ## , ## __VA_ARGS__)\nF2() F2(1)\n", "f ( ) f ( 1 )", ""),
+        ("#define N3(a,b) a ## ## ## b\nN3(1,)\n", "1 ##", "2:1 '1##' @1:19"),
+        ("#define S1(x,y) #x ## y\n#define S2(x,y) x ## #y\nS1(a,b) S2(a,b)\n", "\"a\" b a \"b\"", "3:1 '\"a\"b' @1:20 | 3:9 'a\"b\"' @2:19"),
+        ("#define S3(x,y) #x ## ## y\n#define S4(x,y) x ## ## #y\nS3(a,b) S4(a,b)\n", "\"a\" ## b a ## \"b\"", "3:1 '\"a\"##' @1:20 | 3:9 'a##' @2:19"),
+        ("#define HH # ## #\n#define HH2 # ## ## #\nHH HH2\n", "## # ## #", "3:4 '###' @2:15"),
+        ("#define AB 5\n#define A 1\n#define B 2\n#define R(a,b) a ## ## b\nR(A,B)\n", "1 ## 2", "5:1 'A##' @4:18"),
+        ("#define V1(a,...) __VA_OPT__(a ## ## b)\nV1(q,1)\n", "q ## b", "2:1 'q##' @1:32"),
+        ("#define K(a,b) a ## ## b\nK(1,K(2,3))\n", "1 ## K ( 2 , 3 )", "2:1 '1##' @1:18"),
+        ("#define O1 a ## ## ## b\n#define O2 a ## ## ## ## ## b\nO1 O2\n", "a ## b a ## ## b",
+         "3:1 'a##' @1:14 | 3:1 '##b' @1:20 | 3:4 'a##' @2:14 | 3:4 '####' @2:20 | 3:4 '##b' @2:26"),
+        ("#define I(a) a\n#define P(a,b) a ## b\n#define Q(a) a ## z\nI(x ## y) P(x, ## y) Q(y ##) P(##,##)\n", "x ## y x ## y y ## z ## ##",
+         "4:11 'x##' @2:18 | 4:22 '##z' @3:16 | 4:30 '####' @2:18"),
+        ("#define Z(a,b) x a ## ## b\nZ(,2)\n", "x2", ""),
+        ("#define Y(a,b) x ## ## a ## b\nY(,2)\n", "x ## 2", "2:1 'x##' @1:18"),
+        ("#define X2(a,b) x ## a ## ## b\nX2(,2)\n", "x ## 2", "2:1 'x##' @1:19"),
+        ("#define AB2(a,b,c) a ## b ## ## c\nAB2(,,3)\n", "## 3", ""),
+        ("#define PH(a,b) a b ## ## c\nPH(,)\n", "## c", "")
+    ]
+    for (row in rows) {
+        let r = paste_errors(row._0)
+        t |> equal(r.out, row._1, row._0)
+        t |> equal(r.diags, row._2, row._0)
+    }
+}
+
+[test(description = "an operator ## left with no right-hand side after an empty argument is dropped with no diagnostic: C17 6.10.3.3p3 leaves it undefined and clang 22 reads past the replacement there; a run of 64 ## alternates operator and operand with no rescan of the run", timeout = 60)]
+def test_paste_run_ends(t : T?) {
+    let tail = paste_errors("#define N(a,b) a ## ## b\n#define V3(a,...) a ## ## __VA_OPT__(z)\n#define Y(a,b) x ## ## a ## b\nN(1,) V3(q) Y(,)\n")
+    t |> equal(tail.out, "1 q x")
+    t |> equal(tail.diags, "")
+    let ops = join([for (_k in range(64)); "##"], " ")
+    let r = paste_errors("#define O64 a {ops} b\nO64\n")
+    t |> equal(r.out, "a {join([for (_k in range(32)); "##"], " ")} b")
+    let errors <- [for (k in range(32)); "2:1 '{k == 0 ? "a##" : "####"}' @1:{15 + 6 * k}"]
+    t |> equal(r.diags, join(errors, " | "))
+}
+
 [test(description = "rescanning by the context model: a macro is disabled while its replacement is rescanned, a name read then is painted for good, and a context is left only when read past")]
 def test_rescan_context_model(t : T?) {
     t |> equal(expanded("#define AA BB\n#define BB AA\nAA BB\n").out, "AA BB")

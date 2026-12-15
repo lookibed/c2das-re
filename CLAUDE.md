@@ -159,5 +159,6 @@ enforces. `print` is for user-facing scripts only; tools and tests use `to_log`,
 only under `DAS_LOG_LEVEL=info` (daslang's floor is `warning`; `scripts/env.sh` sets it).
 
 Converter-specific: the converter emits `struct`, never `class`; generated modules carry the
-generated banner and relaxed lint options; C strings are `uint8` bytes, never das `string`;
+generated banner and no lint option of their own (a module that splices converted C through
+`%c_import~` names the codes that C raises in its own `options _nolint` line); C strings are `uint8` bytes, never das `string`;
 no C data ever lives on the das GC heap (`docs/stdlib-examples.md`, the GC ruling).

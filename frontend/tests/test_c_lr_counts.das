@@ -9,34 +9,30 @@ require daslib/apply
 require bison/bison_parser
 require ../c_grammar.das
 require ../c_dump.das
-require ../c_defines.das
-require ../pp_eval.das
+require _lr_counts_input
 
-//! The LR driver's operation counts over one fixture unit of the repository, pinned exactly: the
-//! grammar's `counted` twin `c_lr_parse_counted` reads the unit, so a change of the driver or of the
-//! grammar that adds work per token changes a total here.
+//! The LR driver's operation counts over one self-contained unit, pinned exactly: the grammar's
+//! `counted` twin `c_lr_parse_counted` reads the unit, so a change of the driver or of the grammar
+//! that adds work per token changes a total here. The unit includes no file and is read with no
+//! include path and no predefines, so the own headers and the predefined tables cannot move a count.
 
-// the fixture: a whole C file of the converter's tests, read through the preprocessor with the own
-// headers and the linux predefines
-let private FIXTURE = "converter/tests/fixtures/p5_lua_exprs.c"
+// the unit's text, LR_COUNTS_INPUT's lines each ended by a newline
+let private FIXTURE = "{join(LR_COUNTS_INPUT, "\n")}\n"
 
-// one read of the fixture: its tree's dump, and with `counted` the counts the read adds to the
+// one read of the unit: its tree's dump, and with `counted` the counts the read adds to the
 // twin's global context, by counter name
 struct private UnitRead {
     tree : string
     counts : table<string; int64>
 }
 
-def private read_unit(path : string; counted : bool) : UnitRead {
+def private read_unit(text : string; counted : bool) : UnitRead {
     var out : UnitRead
-    var error = ""
-    let predefines <- read_predefined(predefined_path("linux"), error)
-    out.tree = error
-    return <- out if (!empty(error))
-    var provider = new PpFioProvider()
+    var mem = new PpMemoryProvider()
+    mem->add("main.c", text)
     var p : CLrParser
     p.counted = counted
-    c_parser_open_source(p.lexer.cp, provider, path, predefines, [own_include_dir()], false, -1l, features_path("linux"), 0)
+    c_parser_open_source(p.lexer.cp, mem, "main.c", array<string>(), array<string>())
     let before = c_lr_parse_counted_counts()
     let u = c_lr_unit(p)
     let after = c_lr_parse_counted_counts()
@@ -48,7 +44,7 @@ def private read_unit(path : string; counted : bool) : UnitRead {
     return <- out
 }
 
-[test(description = "the LR driver's operation counts over one fixture unit (converter/tests/fixtures/p5_lua_exprs.c through the preprocessor), read by the counted twin on a warm context, are pinned exactly - no production test, no stack growth and no refusal among them, every declaration ending before the token after it (ends_before) - and the twin's tree equals the plain parse's")]
+[test(description = "the LR driver's operation counts over one self-contained unit (frontend/tests/_lr_counts_input.das's text, which includes no file, read from memory with no include path and no predefines), read by the counted twin on a warm context, are pinned exactly - no production test, no stack growth and no refusal among them, every declaration ending before the token after it (ends_before) - and the twin's tree equals the plain parse's")]
 def test_c_lr_counts(t : T?) {
     let plain <- read_unit(FIXTURE, false)
     t |> success(!starts_with(plain.tree, "error: "), slice(plain.tree, 0, 300))
@@ -56,12 +52,12 @@ def test_c_lr_counts(t : T?) {
     let got <- read_unit(FIXTURE, true)
     t |> equal(got.tree, plain.tree)
     let want <- {
-        "turns" => 8299l, "defred_reads" => 94l, "defaulted_reads" => 5750l, "lexer_calls" => 2667l,
-        "action_reads" => 10000l, "shifts" => 2572l, "reductions" => 10322l, "free_units" => 4818l,
-        "action_calls" => 5504l, "goto_reads" => 10322l, "dispatch_tests" => 0l, "state_writes" => 12894l,
-        "token_writes" => 2572l, "token_reads" => 1899l, "value_reads" => 5155l, "value_writes" => 5504l,
-        "saved_writes" => 3044l, "stack_grows" => 0l, "refusals" => 0l, "accepts" => 95l,
-        "ends_before" => 94l, "room_resets" => 0l
+        "turns" => 5279l, "defred_reads" => 19l, "defaulted_reads" => 3647l, "lexer_calls" => 1751l,
+        "action_reads" => 8093l, "shifts" => 1731l, "reductions" => 8219l, "free_units" => 4744l,
+        "action_calls" => 3475l, "goto_reads" => 8219l, "dispatch_tests" => 0l, "state_writes" => 9950l,
+        "token_writes" => 1731l, "token_reads" => 1282l, "value_reads" => 3407l, "value_writes" => 3475l,
+        "saved_writes" => 2064l, "stack_grows" => 0l, "refusals" => 0l, "accepts" => 20l,
+        "ends_before" => 19l, "room_resets" => 0l
     }
     t |> equal(length(got.counts), length(want))
     for (k, v in keys(want), values(want)) {

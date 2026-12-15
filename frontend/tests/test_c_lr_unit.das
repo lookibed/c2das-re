@@ -2258,12 +2258,12 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // digest per input set
 let private READING_DIGESTS <- {
     "text" => 0xf0c6f6a9922bd409ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
-    "definition" => 0xf79fd43ac23d4bdeul, "file" => 0x22036d03eeb7d4b3ul, "fixtures" => 0x202af4d5836ac963ul,
+    "definition" => 0xf79fd43ac23d4bdeul, "file" => 0x22036d03eeb7d4b3ul, "fixtures" => 0x2b4fd8131040b56dul,
     "program" => 0x97678e468ad26a29ul, "prefix" => 0x5ef8402b85f1acfaul, "seam" => 0x44a2f9be751171b7ul,
     "statements" => 0xaca8b300087d221eul, "expressions" => 0x55b51b5298997f77ul, "type names" => 0xc5be1c3dd1e704a8ul
 }
 
-[test(description = "what the LR grammar reads - the tree, typedef-name table and side tables, or the error's text and place and the side tables - over every unit input of this file (text, built, source, definition, file-scope, fixture and whole-program rows), the prefix and seam rows each read with its prefix re-read, and statements, expressions and type names read by their own entries, whole and cut, folds into the pinned digest of each input set")]
+[test(description = "what the LR grammar reads - the tree, typedef-name table and side tables, or the error's text and place and the side tables - over every unit input of this file (text, built, source, definition, file-scope and whole-program rows, and the fixtures that include no file - the own headers move the others' readings, and test_lr_unit_fixtures holds LR == RD on all of them), the prefix and seam rows each read with its prefix re-read, and statements, expressions and type names read by their own entries, whole and cut, folds into the pinned digest of each input set")]
 def test_lr_reading_digests(t : T?) {
     var got : table<string; uint64>
     var inscope built <- built_rows()
@@ -2272,7 +2272,8 @@ def test_lr_reading_digests(t : T?) {
     got |> insert("source", readings_digest(SOURCE_ROWS) $(text) => source_unit(text, true))
     got |> insert("definition", readings_digest(DEFINITION_ROWS) $(text) => text_unit(text, true))
     got |> insert("file", readings_digest(FILE_ROWS) $(text) => source_unit(text, true))
-    got |> insert("fixtures", readings_digest(FIXTURES) $(path) => file_unit(path, true))
+    var inscope own <- [for (path in FIXTURES); path; where find(fread(path), "#include") < 0]
+    got |> insert("fixtures", readings_digest(own) $(path) => file_unit(path, true))
     var whole : CLrParser
     c_parser_open_text(whole.lexer.cp, "{join(PREPROCESSED_HEADERS, "\n")}\n{join(PROGRAM, "\n")}", "x.c")
     got |> insert("program", folded(DIGEST_SEED, unit_dump(whole, true)))
