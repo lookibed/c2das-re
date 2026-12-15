@@ -629,7 +629,7 @@ def test_attribute_refusals(t : T?) {
     t |> equal(types_of("struct S \{ int m; \} s;\nint __attribute__((aligned(8))) g;\nint a = __alignof__(s.m);"), "error: t.c:2:33: `g`: the attribute 'aligned'{read}")
     t |> equal(types_of("int __attribute__((aligned(8))) g __attribute__((__aligned__(16)));\nint a = _Alignof(g);"), "error: t.c:1:33: `g`: the attribute 'aligned'{read}")
     t |> equal(types_of("int g __attribute__((aligned(8)));\nint h;\nint a = __alignof__((h));"), "error: t.c:3:9: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
-    t |> equal(types_of("int * __attribute__((aligned(16))) p;\nint g __attribute__((aligned(64)));\nint s = sizeof(g);\nint a = __alignof__(int);"), "int:32:true:int ptr:0 int:64:false:unsigned long")
+    t |> equal(types_of("int * __attribute__((aligned(16))) p;\nstatic int g __attribute__((aligned(64)));\nint s = sizeof(g);\nint a = __alignof__(int);"), "int:32:true:int ptr:0 int:64:false:unsigned long")
     t |> equal(types_of("# 1 \"/lib/h.h\" 1\nunion W \{ int a; \} __attribute__((transparent_union));\nvoid f(void) __attribute__((constructor));\n# 2 \"t.c\" 2\nunion W w;\n", false, "/lib/"), "tag:0 int:32:true:int")
 }
 
@@ -637,6 +637,37 @@ def test_attribute_refusals(t : T?) {
 def private rejected_as_clang(t : T?; rows : array<tuple<string; string>>) {
     for (row in rows) {
         t |> equal(types_of(row._0), "error: t.c:{row._1}", row._0)
+    }
+}
+
+// the first error of unit `text` (named `t.c`) as Dumper C raises it, read by `parser`: the parser's, or the builder's
+// of the constructs complete before it (`c_ir_unit_error`)
+def private first_error(text : string; parser : CParserKind) : string {
+    var p : CParser
+    c_parser_open_text(p, text, "t.c")
+    let u = c_unit_by(p, parser)
+    var r = new CIr
+    c_ir_open(*r, target_lp64_linux(), "")
+    var err = ""
+    try {
+        err = c_ir_unit_error(*r, p, u, parser)
+    } recover {
+        err = "panic"
+    }
+    delete_tu(r.tu)
+    unsafe {
+        delete r
+    }
+    return err
+}
+
+[test(description = "a parse error right after an attributed null statement: the builder of the constructs before it places that statement at the end that stands for its `;`, reading no token past the end, with either parser - the parser's error stands (clang's statement-attribute errors there are an open item)")]
+def test_prefix_attributed_null_statement(t : T?) {
+    for (parser in fixed_array(CParserKind.RD, CParserKind.LR)) {
+        for (text in fixed_array("int x; void f(void)\{ if (1) __attribute__((unused)) x = 1; \}", "int x; void f(int a)\{ switch (a) \{ case 1: __attribute__((fallthrough)) x = 1; \} \}")) {
+            let err = first_error(text, parser)
+            t |> success(starts_with(err, "parser: t.c:1:"), "{parser} {text}: {err}")
+        }
     }
 }
 
@@ -875,37 +906,58 @@ def test_attribute_startup_sections(t : T?) {
     }
 }
 
-[test(description = "an object an `aligned` places past its type's alignment - its own, an `aligned` typedef's - at file scope, in a block, `static` or not, or a parameter, an old-style one too, is refused once the unit takes its address: under `&`, of a member or an element, or any reference to an array, which decays; at its name, a parameter's at the attribute. An object whose address the unit never takes, a natural alignment, a `sizeof` operand, a shadowing local and a struct copy convert")]
+[test(description = "an object its `aligned` - its own, an `aligned` typedef's, the larger - places past what das places it at - a static object past 16, an automatic one or a parameter, an old-style one too, past its type's alignment - is refused once the unit takes its address: under `&`, of a member or an element, or any reference to an array, which decays; at its name, a parameter's at its own attribute, naming fix queue row 295. An object of external linkage counts as one whose address another unit takes. A static object aligned 8 or 16 whose address the unit takes, an object of internal or no linkage whose address the unit never takes, a natural alignment, a `sizeof` operand, a shadowing local and a struct copy convert")]
 def test_attribute_aligned_objects(t : T?) {
-    let tail = ": an alignment past its type's on an object whose address the unit takes is not typed yet"
+    let tail = " (fix queue row 295) is not typed yet"
+    let static_at = "a static object is placed at"
+    let automatic_at = "an automatic object of its type is placed at"
     let m = "\nint main(void) \{ return 0; \}"
     // probes: j2i_p30_aligned_global_addr, j2i_q17_aligned_global_arr, j2i_al_arr_index, j2i_al_member_addr, j2i_al_ptr_escape, j2i_q18_aligned_static_local_lowbits,
     // j2i_al_auto_addr, j2i_p15_aligned_local_addr, j2i_al_typedef_addr, j2i_al_param_addr (native 0 for each address; main and the old head convert another value)
-    for (row in [("int big __attribute__((aligned(4096))) = 5;\nint *p = &big;", "1:5: `big`"),
-                 ("long arr[2] __attribute__((aligned(64))) = \{ 1, 2 \};\nlong f(void) \{ return arr[1]; \}", "1:6: `arr`"),
-                 ("struct P \{ int a, b; \};\nstruct P s __attribute__((aligned(256)));\nint *f(void) \{ return &s.b; \}", "2:10: `s`"),
-                 ("struct P \{ int a[2]; \};\nstruct P s __attribute__((aligned(256)));\nint f(void) \{ return s.a[1]; \}", "2:10: `s`"),
-                 ("int f(void) \{ int x __attribute__((aligned(64))) = 3; int *p = &x; return *p; \}", "1:19: `x`"),
-                 ("int f(void) \{ static char sb __attribute__((aligned(256))); return (int)(long)&sb; \}", "1:27: `sb`"),
-                 ("int f(void) \{ char buf[3] __attribute__((aligned(64))) = \{ 1, 2, 3 \}; return buf[2]; \}", "1:20: `buf`"),
-                 ("typedef int ai __attribute__((aligned(64)));\nai x;\nint *p = &x;", "2:4: `x`"),
-                 ("int f(char c, int p __attribute__((aligned(64)))) \{ return (int)(long)&p + c; \}", "1:36: `p`"),
+    for (row in [("int big __attribute__((aligned(4096))) = 5;\nint *p = &big;", "1:5: `big`: an alignment of 4096 past the 16 {static_at}"),
+                 ("long arr[2] __attribute__((aligned(64))) = \{ 1, 2 \};\nlong f(void) \{ return arr[1]; \}", "1:6: `arr`: an alignment of 64 past the 16 {static_at}"),
+                 ("struct P \{ int a, b; \};\nstruct P s __attribute__((aligned(256)));\nint *f(void) \{ return &s.b; \}", "2:10: `s`: an alignment of 256 past the 16 {static_at}"),
+                 ("struct P \{ int a[2]; \};\nstruct P s __attribute__((aligned(256)));\nint f(void) \{ return s.a[1]; \}", "2:10: `s`: an alignment of 256 past the 16 {static_at}"),
+                 ("int f(void) \{ int x __attribute__((aligned(64))) = 3; int *p = &x; return *p; \}", "1:19: `x`: an alignment of 64 past the 4 {automatic_at}"),
+                 ("int f(void) \{ static char sb __attribute__((aligned(256))); return (int)(long)&sb; \}", "1:27: `sb`: an alignment of 256 past the 16 {static_at}"),
+                 ("int f(void) \{ char buf[3] __attribute__((aligned(64))) = \{ 1, 2, 3 \}; return buf[2]; \}", "1:20: `buf`: an alignment of 64 past the 1 {automatic_at}"),
+                 ("typedef int ai __attribute__((aligned(64)));\nai x;\nint *p = &x;", "2:4: `x`: an alignment of 64 past the 16 {static_at}"),
+                 ("int f(char c, int p __attribute__((aligned(64)))) \{ return (int)(long)&p + c; \}", "1:36: `p`: an alignment of 64 past the 4 {automatic_at}"),
                  // probes: j2j_al_kr_param_addr, j2j_al_kr_param_two (an old-style parameter; native 3 and 7, the old head 55 for the second)
-                 ("int f(a) int a __attribute__((aligned(64))); \{ return (int)(long)&a + a; \}", "1:31: `a`"),
-                 ("int f(a, b) int a; int b __attribute__((aligned(128))); \{ int *p = &b; return (int)(long)p + a + b; \}", "1:41: `b`")]) {
+                 ("int f(a) int a __attribute__((aligned(64))); \{ return (int)(long)&a + a; \}", "1:31: `a`: an alignment of 64 past the 4 {automatic_at}"),
+                 ("int f(a, b) int a; int b __attribute__((aligned(128))); \{ int *p = &b; return (int)(long)p + a + b; \}", "1:41: `b`: an alignment of 128 past the 4 {automatic_at}"),
+                 // row292 fixture typedef_over and own_over (native 0 for each address, Dumper A at the base printed another value past 16)
+                 ("typedef struct \{ char c[32]; \} T32 __attribute__((aligned(32)));\nT32 v;\nT32 *w = &v;", "2:5: `v`: an alignment of 32 past the 16 {static_at}"),
+                 ("int f(void) \{ static int s __attribute__((aligned(32))); return (int)(long)&s; \}", "1:26: `s`: an alignment of 32 past the 16 {static_at}"),
+                 ("typedef struct \{ char c[8]; \} T8 __attribute__((aligned(8)));\nint f(void) \{ T8 v; T8 *w = &v; return w->c[0]; \}", "2:18: `v`: an alignment of 8 past the 1 {automatic_at}"),
+                 ("typedef int I16 __attribute__((aligned(16)));\nint f(I16 v) \{ return (int)(long)&v; \}", "2:11: `v`: an alignment of 16 past the 4 {automatic_at}"),
+                 // audit probe p/mtu (native 0 0, Dumper C at 1f78674f 0 32 / 32 0): another unit may take the address of an object of external linkage
+                 ("int big __attribute__((aligned(64))) = 5;\nint f(void) \{ return big; \}", "1:5: `big`: an alignment of 64 past the 16 {static_at}"),
+                 ("typedef int ai __attribute__((aligned(64)));\nai x;\nint f(void) \{ return x + 1; \}", "2:4: `x`: an alignment of 64 past the 16 {static_at}")]) {
         t |> equal(types_of("{row._0}{m}"), "error: t.c:{row._1}{tail}", row._0)
+    }
+    // row292 fixture aligned_objects and gcc_torture 20050215-1 (native 0 for each address, as the converted program prints on four tiers)
+    for (row in ["typedef struct \{ char c[8]; \} V __attribute__((aligned(8)));\nV v;\nV *w = &v;",
+                 "typedef int ai __attribute__((aligned(16)));\nai x;\nint *p = &x;",
+                 "int g __attribute__((aligned(16)));\nint *p = &g;",
+                 "char g[3] __attribute__((aligned(8), aligned(16)));\nchar *p = g;",
+                 "typedef struct \{ char c[8]; \} V __attribute__((aligned(8)));\ntypedef V VA[2];\nVA x;\nV *p = x;",
+                 "int f(void) \{ static int s __attribute__((aligned(16))); return (int)(long)&s; \}",
+                 "_Thread_local int t __attribute__((aligned(16)));\nint *f(void) \{ return &t; \}"]) {
+        let got = types_of("{row}{m}")
+        t |> equal(find(got, "error"), -1, "{row}: {got}")
     }
     // probes: j2i_al_global_noaddr, j2i_al_auto_noaddr, j2i_al_block_static_noaddr, j2i_al_struct_copy, j2i_al_natural, j2i_al_sizeof_addr, j2i_al_shadow,
     // j2i_al_typedef_noaddr, j2i_al_param_noaddr, j2i_al_arr_sizeof: converted output = native
-    for (row in ["int big __attribute__((aligned(4096))) = 5;\nint f(void) \{ big += 2; return big; \}",
+    for (row in ["static int big __attribute__((aligned(4096))) = 5;\nint f(void) \{ big += 2; return big; \}",
                  "int f(void) \{ int x __attribute__((aligned(64))) = 3; x *= 5; return x; \}",
                  "int f(void) \{ static char sb __attribute__((aligned(256))) = 4; return ++sb; \}",
-                 "struct P \{ int a, b; \};\nstruct P s __attribute__((aligned(256)));\nint f(void) \{ struct P t = s; return t.a; \}",
+                 "struct P \{ int a, b; \};\nstatic struct P s __attribute__((aligned(256)));\nint f(void) \{ struct P t = s; return t.a; \}",
                  "int four __attribute__((aligned(4))) = 3;\nint one __attribute__((aligned(1))) = 4;\nint *p = &four, *q = &one;",
-                 "int x __attribute__((aligned(64))) = 3;\nunsigned long f(void) \{ return sizeof(&x); \}",
-                 "int arr[4] __attribute__((aligned(64)));\nunsigned long f(void) \{ return sizeof arr / sizeof arr[0]; \}",
-                 "int x __attribute__((aligned(64))) = 3;\nint f(void) \{ int x = 4; int *p = &x; return *p; \}",
-                 "typedef int ai __attribute__((aligned(64)));\nai x;\nint f(void) \{ return x + 1; \}",
+                 "static int x __attribute__((aligned(64))) = 3;\nunsigned long f(void) \{ return sizeof(&x); \}",
+                 "static int arr[4] __attribute__((aligned(64)));\nunsigned long f(void) \{ return sizeof arr / sizeof arr[0]; \}",
+                 "static int x __attribute__((aligned(64))) = 3;\nint f(void) \{ int x = 4; int *p = &x; return *p; \}",
+                 "typedef int ai __attribute__((aligned(64)));\nstatic ai x;\nint f(void) \{ return x + 1; \}",
                  "int f(char c, int p __attribute__((aligned(64)))) \{ return c + p * 3; \}",
                  // probes: j2j_al_kr_param_value, j2j_al_kr_param_natural
                  "int f(a) int a __attribute__((aligned(64))); \{ return a + 1; \}", "int f(a) int a __attribute__((aligned(4))); \{ return (int)(long)&a + a; \}"]) {
@@ -983,7 +1035,7 @@ def test_attribute_redeclarations_merged(t : T?) {
         t |> equal(types_of(row._0), "error: t.c:{row._1}{tail}", row._0)
     }
     // probes: j2i_m_aligned_extern_first, j2i_m_aligned_tentative_first: an earlier declaration's `aligned` is the object's
-    let aligned = ": an alignment past its type's on an object whose address the unit takes is not typed yet"
+    let aligned = ": an alignment of 4096 past the 16 a static object is placed at (fix queue row 295) is not typed yet"
     t |> equal(types_of("extern int big;\nint *p = &big;\nint big __attribute__((aligned(4096))) = 5;{m42}"), "error: t.c:3:5: `big`{aligned}")
     t |> equal(types_of("int big __attribute__((aligned(4096)));\nint big = 5;\nint *p = &big;{m42}"), "error: t.c:1:5: `big`{aligned}")
     // probes: j2i_q11_dtor_after_def, j2i_d_after_def_all, j2i_d_aligned_after_def, j2i_d_used_after_def_static, j2i_r05_section_on_later_decl, j2i_m_section_later_plain,
@@ -1228,6 +1280,66 @@ def test_attribute_errors_vector_size(t : T?) {
         // clang refuses, probe: j2d_vs_paren
         ("typedef int (vq) __attribute__((vector_size(6)));", "1:33: vector size not an integral multiple of component size")
     ])
+}
+
+[test(description = "a typedef name declared again in its scope names the same type (C11 6.7p3): the same canonical type again - written the same, through another typedef name, with its qualifiers in another order, an array of the same size - is taken at file and block scope, an inner scope's shadows; another type is clang's redefinition error at the second name, its types spelled as clang spells them (logs_db/s17 u2_*)")]
+def test_typedef_redefinitions(t : T?) {
+    rejected_as_clang(t, [
+        ("typedef int T; typedef long T;", "1:29: typedef redefinition with different types ('long' vs 'int')"),
+        ("typedef int A[3]; typedef int A[4];", "1:31: typedef redefinition with different types ('int[4]' vs 'int[3]')"),
+        ("typedef int A[]; typedef int A[3];", "1:30: typedef redefinition with different types ('int[3]' vs 'int[]')"),
+        ("typedef int *P; typedef long *P;", "1:31: typedef redefinition with different types ('long *' vs 'int *')"),
+        ("void f(void)\{ typedef int T; typedef long T; \}", "1:43: typedef redefinition with different types ('long' vs 'int')"),
+        ("typedef int T; typedef T U; typedef long U;", "1:42: typedef redefinition with different types ('long' vs 'T' (aka 'int'))"),
+        ("typedef char T; typedef signed char T;", "1:37: typedef redefinition with different types ('signed char' vs 'char')"),
+        ("typedef struct S S; typedef struct S2 S;", "1:39: typedef redefinition with different types ('struct S2' vs 'struct S')"),
+        ("typedef int T, *T;", "1:17: typedef redefinition with different types ('int *' vs 'int')")
+    ])
+    for (text in [
+            "typedef int T; typedef int T;", "typedef int T; typedef T U; typedef int U;",
+            "typedef const int C; typedef int const C;", "typedef int A[3]; typedef int A[3];",
+            "typedef int T; typedef signed T;", "typedef unsigned T; typedef unsigned int T;",
+            "typedef int *P; typedef int *P;", "typedef struct S S; typedef struct S S;",
+            "void f(void)\{ typedef int T; typedef int T; \}", "typedef int T; void f(void)\{ typedef long T; \}",
+            "typedef int (*F)(int); typedef int (*F)(int);", "typedef long T; typedef long int T;",
+            "typedef int T; typedef const T C; typedef const int C;",
+            "typedef int T; void g(void)\{ typedef long T; typedef long T; \}", "typedef int T, T;"]) {
+        let got = types_of(text)
+        t |> success(!starts_with(got, "error") && !starts_with(got, "parse error"), "{text}: {got}")
+    }
+    for (row in [
+            ("typedef int T; typedef volatile int T;", "1:37", "('volatile int' vs 'int')"),
+            ("typedef int (*F)(int); typedef int (*F)(long);", "1:38", "('int (*)(long)' vs 'int (*)(int)')")]) {
+        let got = types_of(row._0)
+        t |> success(starts_with(got, "error: t.c:{row._1}: "), "{row._0}: clang {row._1} typedef redefinition with different types {row._2}; got {got}")
+    }
+}
+
+[test(description = "a declarator's name binds after its trailing attributes, a parameter's too: an `aligned`/`vector_size` argument naming it reads the outer typedef or nothing - clang's error at it, or the typedef's size - while an earlier parameter or declarator is bound; each row clang 22.1.8's verdict (logs_db/s17)")]
+def test_attribute_binding(t : T?) {
+    rejected_as_clang(t, [
+        ("void f ( int n __attribute__((aligned(sizeof n))) ) ;", "1:46: use of undeclared identifier 'n'"),
+        ("void f ( char c __attribute__((aligned(sizeof n))) , int n ) ;", "1:47: use of undeclared identifier 'n'"),
+        ("void * f ( int n ) __attribute__((aligned(sizeof n))) ;", "1:50: use of undeclared identifier 'n'"),
+        ("typedef int T __attribute__((aligned(sizeof(T)))) ;", "1:45: use of undeclared identifier 'T'"),
+        ("int x __attribute__((vector_size(sizeof(x))));", "1:41: use of undeclared identifier 'x'"),
+        ("void f(int x __attribute__((vector_size(sizeof(x)))));", "1:48: use of undeclared identifier 'x'"),
+        ("typedef struct \{ char c[3]; \} T; void f(int T __attribute__((aligned(sizeof(T)))));", "1:62: requested alignment is not a power of 2"),
+        ("typedef struct \{ char c[3]; \} T; void f(int a, int T __attribute__((aligned(sizeof(T)))), int y);", "1:69: requested alignment is not a power of 2")
+    ])
+    for (text in [
+            "void f ( int n , char c __attribute__((aligned(sizeof n))) ) ;",
+            "typedef int n ; void f ( int n , char c __attribute__((aligned(sizeof n))) ) ;",
+            "typedef int n ; void f ( char c __attribute__((aligned(sizeof(n)))) , int n ) ;",
+            "void f ( int n , __attribute__((aligned(sizeof n))) char c ) ;",
+            "void f ( int n __attribute__((unused)) , char c __attribute__((aligned(sizeof n))) ) ;",
+            "typedef int T ; void f ( T x __attribute__((aligned(sizeof(T)))) ) ;",
+            "typedef int T ; void f ( void ) \{ int __attribute__((aligned(sizeof(T)))) T ; T = 1 ; \}",
+            "typedef int T ; void f ( void ) \{ int T , c __attribute__((aligned(sizeof T))) ; \}",
+            "typedef struct \{ char c[3]; \} T; void f(int T, int a __attribute__((aligned(sizeof(T)))));"]) {
+        t |> success(!starts_with(types_of(text), "error") && !starts_with(types_of(text), "parse error"), text)
+    }
+    t |> equal(types_of("typedef int T ; void f ( void ) \{ int T __attribute__((aligned(sizeof T))) ; \}"), "parse error: t.c:1:70: expected parentheses around type name in sizeof expression", "clang 1:70: expected parentheses around type name in sizeof expression")
 }
 
 [test(description = "a name no declaration in scope binds, outside a call's callee, is clang's undeclared identifier at it wherever it stands: an initializer, a statement expression, an array size, sizeof, an assignment, an enumerator, a case value, a static assertion")]
@@ -1549,5 +1661,25 @@ def test_attribute_errors_neighbours(t : T?) {
     ]
     for (text in accepted) {
         t |> equal(starts_with(types_of(text), "error"), false, text)
+    }
+}
+
+// function declarators returning a function or an array, each with clang 22.1.8's error: named and
+// abstract, prototyped, variadic and unprototyped, through a typedef name (clang's `'T' (aka '...')`)
+let private RETURNING_ROWS = fixed_array(
+    ("int g(void)(int);", "error: t.c:1:6: function cannot return function type 'int (int)'"),
+    ("int h(void)[3];", "error: t.c:1:6: function cannot return array type 'int[3]'"),
+    ("typedef int F(int); F k(void);", "error: t.c:1:24: function cannot return function type 'F' (aka 'int (int)')"),
+    ("int m(void)(void);", "error: t.c:1:6: function cannot return function type 'int (void)'"),
+    ("int n(void)(int, ...);", "error: t.c:1:6: function cannot return function type 'int (int, ...)'"),
+    ("typedef int T; void q(int (T)(void));", "error: t.c:1:27: function cannot return function type 'int (void)'"),
+    ("int r(void)();", "error: t.c:1:6: function cannot return function type 'int ()'"),
+    ("typedef int A[2]; A s(void);", "error: t.c:1:22: function cannot return array type 'A' (aka 'int[2]')"),
+    ("typedef int T; void f(int (T)(int));", "error: t.c:1:27: function cannot return function type 'int (int)'"))
+
+[test(description = "a function declarator returning a function or an array type is clang's error at its parameter list's `(`, the type spelled as clang spells it")]
+def test_function_returning_function(t : T?) {
+    for (row in RETURNING_ROWS) {
+        t |> equal(types_of(row._0), row._1, row._0)
     }
 }

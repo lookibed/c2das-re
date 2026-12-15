@@ -6,11 +6,14 @@ module c_ir public
 require strings
 require daslib/strings_boost
 require daslib/cmp
+require daslib/fio
 require math
 require c_exprs public
 require c_records public
 require c_inits public
 require c_consts public
+require c_grammar
+require ../converter/bit_units.das
 
 //! A unit's C-IR from the parser's tree as Dumper A writes it (`ARCHITECTURE_TYPES.md`,
 //! `ARCHITECTURE_EXPRS.md`): its declarations, the statements of its function bodies, their
@@ -40,7 +43,7 @@ def c_ir_open(var r : CIr; target : CirTarget; library_dir : string; program_dir
     r.fold_type = @@c_fold_node_type
     r.tag_type = @@c_tag_type
     r.init_count = @@c_init_count
-    r.compound_literal = @@c_compound_literal
+    r.compound_literal = @@placed_compound_literal
     r.constant_expr = @@c_constant_expr
     r.statement_value = @@statement_value
     r.expr_type = @@c_expr_type
@@ -65,14 +68,14 @@ def private loc_of(p : CParser; tok : int) : CirLoc {
     return CirLoc(file = c_file_name(p.unit, t.read_file), line = t.read_line, col = t.col)
 }
 
-// typed expression `x` interned and handed out, its infinite and NaN literals as the expressions das
-// evaluates to them (`c_special_values_built`); null stays null
+// typed expression `x` interned and handed out, its NaN literals as `-(0.0 / 0.0)`
+// (`c_nan_values_built`); null stays null
 def private used(var r : CIr; var p : CParser; var x : CirExpr?) : CirExpr? {
     if (x != null && !c_tag_complete(r, p)) {
         delete_expr(x)
         return null
     }
-    x = c_special_values_built(r, x)
+    x = c_nan_values_built(r, x)
     c_exprs_use(r, x)
     return x
 }
@@ -187,7 +190,7 @@ def private parameter(var r : CIr; var p : CParser; param : int; var into : arra
     var aligned_at = -1
     if (defines) {
         let base = c_specifier_type(r, p, pn.a)
-        aligned_at = raised_alignment(r, p, pn.a, pn.c, pn.b, base, pt, name_tok(p, pn.b, pn.tok), true)
+        aligned_at = raised_alignment(r, p, pn.a, pn.c, pn.b, base, pt, name_tok(p, pn.b, pn.tok), true, true)
         return false if (aligned_at == -2)
     }
     c_ir_bind(r, psym, CId(t = pt, old_style = -1, name = local, automatic = true, aligned_at = aligned_at))
@@ -559,10 +562,12 @@ def private static_assertion(var r : CIr; var p : CParser; n : CNodeRec) : bool 
     return true
 }
 
-// typedef declaration `sym` (`name`) of pool type `t` at `at`: the name bound in its scope, so a
-// record its type reached first sees it, with what an `aligned` typedef makes of `t` (`aligns`), then
-// its type, its entry by the name and its declaration
-def private typedef_declaration(var r : CIr; var p : CParser; sym : int; name : string; t : int; aligns : int2; at : CirLoc) : bool {
+// typedef declaration `sym` (`name`, token `tok`) of pool type `t` at `at`: clang's error when its
+// scope binds the name to another type; else the name bound in its scope, so a record its type reached
+// first sees it, with what an `aligned` typedef makes of `t` (`aligns`), then its type, its entry by
+// the name and its declaration
+def private typedef_declaration(var r : CIr; var p : CParser; sym : int; name : string; t : int; aligns : int2; at : CirLoc; tok : int) : bool {
+    return false if (!c_typedef_redefinition(r, p, sym, t, tok))
     c_types_bind(r, sym, t, aligns)
     return false if (!c_tag_complete(r, p))
     var td = CirType(k = "typedef", name = name, to = c_types_use(r, t))
@@ -652,10 +657,26 @@ def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int;
         delete_expr(built)
         return false
     }
-    if (built != null && (statics || c_constant_automatic(r, t, built))) {
+    var read_value = 0l
+    r.folds_automatic = !statics
+    let reads_fold = built != null && !statics && c_constant_automatic(r, t, built) && c_reads_fold(r, t, built, read_value)
+    if (built != null && !reads_fold && (statics || c_constant_automatic(r, t, built))) {
         c_fold_constants(r, built)
+    } elif (!statics) {
+        // an array or record copied from a compound literal whose items all fold holds the fold
+        var literal = c_aggregate_literal(r, t, built)
+        if (literal != null && c_constant_automatic(r, t, literal.init)) {
+            c_fold_constants(r, literal.init)
+        }
     }
+    r.folds_saturated = reads_fold
     c_fold_const_object(r, sym, t, built)
+    r.folds_saturated = false
+    r.folds_automatic = false
+    if (reads_fold && key_exists(r.ids, sym) && r.ids[sym].fold_at >= 0) {
+        // the storage holds the initializer's run-time value, each direct read the fold
+        r.read_folds[r.ids[sym].fold_at] = read_value
+    }
     value = used(r, p, built)
     return value != null
 }
@@ -815,7 +836,7 @@ def private object_declaration(var r : CIr; var p : CParser; specs, id, base, t,
     let d = p.ast.nodes[id].a
     let local = !empty(fn)
     let automatic = local && !is_static && !is_extern
-    let aligned_at = (automatic || !after_definition) ? raised_alignment(r, p, specs, p.ast.nodes[id].d, d, base, t, name_tok(p, d, p.ast.nodes[id].tok), false) : -1
+    let aligned_at = (automatic || !after_definition) ? raised_alignment(r, p, specs, p.ast.nodes[id].d, d, base, t, name_tok(p, d, p.ast.nodes[id].tok), false, automatic) : -1
     return false if (aligned_at == -2)
     let ti = c_types_use(r, t)
     let global = empty(fn)
@@ -859,11 +880,11 @@ def private static_object_sections(var r : CIr; p : CParser; specs : int; name :
 
 // the token an object of pool type `t` is refused at once the unit takes its address, declared by
 // specifiers `specs` of pool type `base`, attribute list `after` and declarator `d` named at `name`,
-// when an alignment past its type's places it: its own largest `aligned` (at that attribute where
-// `at_attribute`, else at `name`) or an `aligned` typedef's (at `name`); -1 for none, -2 with the
-// error set
+// when the larger of its own largest `aligned` and an `aligned` typedef's places it past what das
+// places an `automatic` or static object at (`object_alignment_refusal`): at its own attribute
+// where that one does and `at_attribute`, else at `name`; -1 for none, -2 with the error set
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
-def private raised_alignment(var r : CIr; var p : CParser; specs, after, d, base, t, name : int; at_attribute : bool) : int {
+def private raised_alignment(var r : CIr; var p : CParser; specs, after, d, base, t, name : int; at_attribute, automatic : bool) : int {
     var own = 0
     var own_at = -1
     var failed = false
@@ -880,12 +901,28 @@ def private raised_alignment(var r : CIr; var p : CParser; specs, after, d, base
     }
     return -2 if (failed)
     let natural = c_type_align(r, t)
-    let at = own > natural && at_attribute ? own_at : name
-    let raised = own > natural || c_typedef_alignment(r, p, specs, base, t, 0).x > natural
-    if (raised) {
-        r.aligned_names[at] = c_spelling(p.unit, name)
+    let spelled = c_typedef_alignment(r, p, specs, base, t, 0).x
+    let what = object_alignment_refusal(c_spelling(p.unit, name), max(own, spelled), natural, automatic)
+    return -1 if (empty(what))
+    let at = !empty(object_alignment_refusal("", own, natural, automatic)) && at_attribute ? own_at : name
+    r.aligned_names[at] = what
+    return at
+}
+
+// `c_compound_literal` of node `n`, its refusal held where das places the literal short of its
+// `aligned` typedef's alignment (`object_alignment_refusal`), given where its address escapes
+// (`c_literal_escapes`): one outside every function is of static storage, any other one automatic
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private placed_compound_literal(var r : CIr; var p : CParser; n : int) : CirExpr? {
+    var x = c_compound_literal(r, p, n)
+    return x if (x == null)
+    let required = c_written_alignment(r, p, x.t).x
+    let what = object_alignment_refusal("", required, c_type_align(r, x.t), !empty(r.id_marks))
+    r.literal_refusals |> erase(intptr(x))
+    if (!empty(what)) {
+        r.literal_refusals[intptr(x)] = (what = what, place = c_where(p.unit, p.ast.nodes[n].tok))
     }
-    return raised ? at : -1
+    return x
 }
 
 // the name of the first `fallthrough` among attributes `at`, -1 for none
@@ -1128,7 +1165,8 @@ def private declaration(var r : CIr; var p : CParser; decl : int; fn : string; v
         if (typedef_decl) {
             // an `aligned` the builder refuses has set the unit's error, which ends it
             let own = c_typedef_aligned(r, p, n.a, p.ast.nodes[id].d)
-            return false if (!typedef_declaration(r, p, sym, name, t, c_typedef_alignment(r, p, n.a, base, t, own), at))
+            let name_at = name_tok(p, d, p.ast.nodes[id].tok)
+            return false if (!typedef_declaration(r, p, sym, name, t, c_typedef_alignment(r, p, n.a, base, t, own), at, name_at))
             continue
         }
         return false if (!c_tag_complete(r, p))
@@ -1198,6 +1236,7 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
     } elif (n.kind == CNode.STATIC_ASSERT) {
         return static_assertion(r, p, n)
     } elif (n.kind == CNode.LABEL || n.kind == CNode.CASE || n.kind == CNode.DEFAULT) {
+        let markers = length(into)
         if (n.kind == CNode.LABEL) {
             let labelled = fallthrough_name(p, n.d)
             if (labelled >= 0) {
@@ -1209,6 +1248,9 @@ def private statement(var r : CIr; var p : CParser; s : int; fn : string; var in
             into |> push(new CirStmt(s = "default", loc = at))
         } elif (!case_marker(r, p, n, at, into)) {
             return false
+        }
+        if (length(into) > markers) {
+            c_macros_stmt(r, p, s, into[length(into) - 1])
         }
         let sub = n.kind == CNode.LABEL ? n.b : n.kind == CNode.DEFAULT ? n.a : n.c
         if (sub < 0) {
@@ -1261,7 +1303,7 @@ def private attributed_end(p : CParser; at : int) : int {
         last = p.ast.nodes[last].next
     }
     var t = p.ast.nodes[last].b
-    while (t < length(p.unit.toks) && p.unit.toks[t].kind != int(CTok.SEMI)) {
+    while (t < p.last && p.unit.toks[t].kind != int(CTok.SEMI)) {
         t++
     }
     return t
@@ -1515,7 +1557,7 @@ def private old_style_type(var r : CIr; var p : CParser; n : CNodeRec; param : i
     let specs = p.ast.nodes[old].a
     let base = c_specifier_type(r, p, specs)
     r.mode_applied = false
-    aligned_at = raised_alignment(r, p, specs, p.ast.nodes[typed_by].d, typing, base, pt, name_tok(p, typing, p.ast.nodes[typed_by].tok), true)
+    aligned_at = raised_alignment(r, p, specs, p.ast.nodes[typed_by].d, typing, base, pt, name_tok(p, typing, p.ast.nodes[typed_by].tok), true, true)
     return false if (aligned_at == -2)
     c_ir_bind(r, p.ast.nodes[param].a, CId(t = pt, old_style = -1, name = c_symbol_text(p.unit, p.ast.nodes[param].a), automatic = true))
     return true
@@ -1684,7 +1726,9 @@ def private definition(var r : CIr; var p : CParser; def_node : int) : bool {
     ok = entry_statements(r, p, ok, entry, loc_of(p, p.ast.nodes[n.d].tok), opened)
     var body : array<CirStmt?>
     r.in_body = true
+    r.fn_constrained = c_fn_constrained(p, p.ast.nodes[n.d])
     ok = ok && statement(r, p, n.d, name, body) && fallthrough_precedes_label(r, p, n.d)
+    r.fn_constrained = false
     r.in_body = false
     entry_spliced(ok, opened, body)
     r.in_unavailable = false
@@ -1770,16 +1814,46 @@ def private library_declaration(var r : CIr; var p : CParser; decl : int) {
     }
 }
 
+//! The parser that reads a unit (`ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch`).
+enum CParserKind {
+    RD  //!< the recursive-descent parser, `c_unit`
+    LR  //!< the LR grammar, `c_lr_unit`
+}
+
+//! The parser `C2DAS_PARSER` names - unset, empty or `rd` the recursive-descent parser, `lr` the LR
+//! grammar - with "", or the RD parser with the error a value naming neither is.
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch")]
+def c_parser_named() : tuple<parser : CParserKind; error : string> {
+    let value = get_env_variable("C2DAS_PARSER")
+    if (value == "lr") {
+        return (parser = CParserKind.LR, error = "")
+    }
+    let named = empty(value) || value == "rd"
+    return (parser = CParserKind.RD, error = named ? "" : "C2DAS_PARSER is '{value}': it names a parser, 'rd' (the default) or 'lr'")
+}
+
+//! The producer a C-IR built over a unit `parser` read names: `C_IR_PRODUCER`, with ` / lr` after it
+//! for the LR grammar; `c_ir_unit_error` passes the parser that ran (`CParser.read_by_lr`).
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch")]
+def c_ir_producer(parser : CParserKind) : string => parser == CParserKind.LR ? "{C_IR_PRODUCER} / lr" : C_IR_PRODUCER
+
+//! The unit at `p`'s cursor read by `parser`: `c_unit` or `c_lr_unit` (`c_lr_unit_of`).
+[arch(at="ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch")]
+def c_unit_by(var p : CParser; parser : CParserKind) : int => parser == CParserKind.LR ? c_lr_unit_of(p) : c_unit(p)
+
 //! The unit's C-IR built over the parsed unit `u`, "" then, or its first error as clang's compile
 //! raises it, `parser: ` or `builder: ` before it: after a parse error, or a read's error the parse
 //! met, the builder's error of a construct complete before it (`c_parse_prefix`) when clang raises
-//! that one, as clang's Sema checks each construct once it is read; else the parse's.
+//! that one, as clang's Sema checks each construct once it is read; else the parse's. `parser` read
+//! the unit and reads the prefix.
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-first-error")]
-def c_ir_unit_error(var r : CIr; var p : CParser; u : int) : string {
+def c_ir_unit_error(var r : CIr; var p : CParser; u : int; parser : CParserKind) : string {
     if (!p.failed) {
-        return c_ir_unit(r, p, u) ? "" : "builder: {r.err}"
+        let built = c_ir_unit(r, p, u)
+        r.tu.producer = c_ir_producer(p.read_by_lr ? CParserKind.LR : CParserKind.RD)
+        return built ? "" : "builder: {r.err}"
     }
-    let prefix = c_parse_prefix(p, is_msvc(r.tu.target))
+    let prefix = c_parse_prefix(p, is_msvc(r.tu.target)) $(var q) => c_unit_by(q, parser)
     return prefix >= 0 && !c_ir_unit(r, p, prefix) && r.rejected ? "builder: {r.err}" : "parser: {p.err}"
 }
 
@@ -1829,6 +1903,7 @@ def private first_reference_in(r : CIr; linked : table<string; int>; s : CirStmt
 // the name the C runtime calls; at the `section`, or the name a `#pragma clang section` placed, of a
 // name in a section the C runtime calls through that clang emits - an external or `used` one, a
 // static a reference names; or at an object `CId.aligned_at` marks whose address a reference takes
+// or that has external linkage
 [arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
 def private references_unread(var r : CIr; p : CParser) : bool {
     return true if (empty(r.references) && empty(r.startup_sections) && empty(r.aligned_names))
@@ -1850,12 +1925,16 @@ def private references_unread(var r : CIr; p : CParser) : bool {
         }
     }
     for (d in r.tu.decls) {
+        if (d.k == "global" && !d.is_static && key_exists(r.aligned_objects, d.name)) {
+            // another unit of the program may take the address of an object of external linkage
+            at = earliest(at, r.aligned_objects?[d.name] ?? -1)
+        }
         at = first_reference(r, linked, d.init, at)
         at = first_reference_in(r, linked, d.body, at)
     }
     return true if (at < 0)
     if (key_exists(r.aligned_names, at)) {
-        c_refuse(r, p, at, "`{r.aligned_names?[at] ?? ""}`: an alignment past its type's on an object whose address the unit takes")
+        c_refuse(r, p, at, r.aligned_names?[at] ?? "")
     } elif (key_exists(r.pragma_placed, at)) {
         c_refuse(r, p, at, "`{c_spelling(p.unit, at)}`: the section '{r.pragma_placed?[at] ?? ""}' a `#pragma clang section` gives it, which acts outside the C-IR,")
     } else {

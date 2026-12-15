@@ -53,7 +53,7 @@ def private ends(text : string) : string {
     var out : array<string>
     for (n in p.ast.nodes) {
         let name = NODE_FORMS[int(n.kind)]._0
-        if (has_value(fixed_array("if", "while", "do", "for", "switch", "goto", "null", "expr_stmt", "return", "break", "compound", "ident"), name)) {
+        if (has_value(fixed_array("if", "while", "do", "for", "switch", "goto", "null", "expr_stmt", "return", "break", "compound", "ident", "label", "case", "default", "asm"), name)) {
             out |> push("{name}={c_range_text(p.unit, n.tok, n.last)}")
         }
     }
@@ -68,6 +68,21 @@ def test_statement_ends(t : T?) {
     t |> equal(ends("for (;;) goto l;"), "for=for (;;) goto l goto=goto l")
     t |> equal(ends("switch (a) ;"), "ident=a null=; switch=switch (a) ;")
     t |> equal(ends("\{ break; \}"), "break=break compound=\{ break; \}")
+}
+
+[test(description = "a label, `case` and `default` end where clang's range ends them, with their statement: a run of labels each with the last statement, a compound statement, a declaration at its `;`, a null statement, a GNU case range; a label before a block's `}` at its `:`; an asm statement at its `)` (clang 22 -ast-dump gnu17: LabelStmt, CaseStmt, DefaultStmt end with the substatement, GCCAsmStmt at the `)`)")]
+def test_label_and_asm_ends(t : T?) {
+    t |> equal(ends("switch (c) \{ case 1: case 2: x++; \}"), "ident=c case=case 1: case 2: x++ case=case 2: x++ ident=x expr_stmt=x++ compound=\{ case 1: case 2: x++; \} switch=switch (c) \{ case 1: case 2: x++; \}")
+    t |> equal(ends("\{ case 3 ... 5: y; default: l1: x; \}"), "case=case 3 ... 5: y ident=y expr_stmt=y default=default: l1: x label=l1: x ident=x expr_stmt=x compound=\{ case 3 ... 5: y; default: l1: x; \}")
+    t |> equal(ends("\{ case 6: \{ x; \} case 8: ; \}"), "case=case 6: \{ x; \} ident=x expr_stmt=x compound=\{ x; \} case=case 8: ; null=; compound=\{ case 6: \{ x; \} case 8: ; \}")
+    t |> equal(ends("\{ l3: int z = 1; \}"), "label=l3: int z = 1; compound=\{ l3: int z = 1; \}")
+    t |> equal(ends("l2: \{ y; \}"), "label=l2: \{ y; \} ident=y expr_stmt=y compound=\{ y; \}")
+    t |> equal(ends("l4: l5: ;"), "label=l4: l5: ; label=l5: ; null=;")
+    t |> equal(ends("\{ l6: \}"), "label=l6: compound=\{ l6: \}")
+    t |> equal(ends("\{ a: b: \}"), "label=a: b: label=b: compound=\{ a: b: \}")
+    t |> equal(ends("\{ x; l7: \}"), "ident=x expr_stmt=x label=l7: compound=\{ x; l7: \}")
+    t |> equal(ends("__asm__ volatile (\"mov %1, %0\" : \"=r\"(x) : \"r\"(y) : \"cc\", \"memory\");"), "asm=__asm__ volatile (\"mov %1, %0\" : \"=r\"(x) : \"r\"(y) : \"cc\", \"memory\") ident=x ident=y")
+    t |> equal(ends("asm(\"nop\");"), "asm=asm(\"nop\")")
 }
 
 [test(description = "labels: a name, `case` with a constant expression and a GNU range, `default`, a run of labels each the statement of the one before, a label named like a typedef, attributes after a label, and a label at a block's end or before a declaration as clang takes them")]
@@ -100,8 +115,9 @@ def test_control(t : T?) {
     t |> equal(stmt("for (T x; x; ) ;"), "(for (decl 0 [(typedef_name T)] [(init_decl (d_name x) - -)]) (ident x) - (null))")
     t |> equal(stmt("for (auto int i = 0; ; ) ;"), "(for (decl 0 [(spec auto) (spec int)] [(init_decl (d_name i) (int 0) -)]) - - (null))")
     t |> equal(stmt("for (register int i = 0; ; ) ;"), "(for (decl 0 [(spec register) (spec int)] [(init_decl (d_name i) (int 0) -)]) - - (null))")
+    // clang 22.1.8 reads each in gnu17, C23 having dropped C11 6.8.5p3's limit to auto and register
     for (word in fixed_array("static", "extern", "typedef", "_Thread_local")) {
-        t |> equal(stmt("for (const {word} int i; ; ) ;"), "error: t.c:1:12: expected 'auto' or 'register' as a for declaration's storage class, got '{word}'", word)
+        t |> equal(stmt("for (const {word} int i; ; ) ;"), "(for (decl 0 [(spec const) (spec {word}) (spec int)] [(init_decl (d_name i) - -)]) - - (null))", word)
     }
 }
 
@@ -137,7 +153,9 @@ def test_scopes(t : T?) {
     t |> run("f1 and f5: a block's object or typedef ends with the block") @(t : T?) {
         t |> equal(stmt("\{ \{ int T; T = 1; \} T c; \}"),
                    "(compound [(compound [(decl 0 [(spec int)] [(init_decl (d_name T) - -)]) (expr_stmt (assign = (ident T) (int 1)))]) (decl 0 [(typedef_name T)] [(init_decl (d_name c) - -)])])")
-        t |> equal(stmt("\{ \{ typedef char U; U c; \} U d; \}"), "error: t.c:1:30: expected ';', got 'd'")
+        // clang 22.1.8 in a function body: "use of undeclared identifier 'U'" at 1:28, a lookup the parser does not make;
+        // with `U` an object, "expected ';' after expression" at 1:29
+        t |> equal(stmt("\{ \{ typedef char U; U c; \} U d; \}"), "error: t.c:1:29: expected ';' after expression")
     }
     t |> run("an `if` body and a `while` body end their declarations") @(t : T?) {
         t |> equal(stmt("\{ if (1) \{ int T; \} T a; while (1) \{ int T; \} T b; \}"),
@@ -172,7 +190,7 @@ def test_refusals(t : T?) {
     t |> equal(stmt("\{ __label__ a; \}"), "error: t.c:1:3: a local label declaration (__label__) is not parsed")
     t |> equal(stmt("p = &&l;"), "error: t.c:1:5: a label address (&&label) is not parsed")
     t |> equal(stmt("\{ int g(void) \{ return 0; \} \}"), "error: t.c:1:15: a nested function definition is not parsed")
-    t |> equal(stmt("\{ __attribute__((x)) x++; \}"), "error: t.c:1:3: a specifier list with no type specifier is not parsed")
+    t |> equal(stmt("\{ __attribute__((x)) x++; \}"), "error: t.c:1:22: unknown type name 'x'")
 }
 
 [test(description = "an asm statement's template, constraints and clobbers take an ordinary or a raw string literal; a wide or Unicode one is clang's error at the token after it, two prefixes that differ the concatenation's error at the second (clang 22 -fsyntax-only)")]
@@ -197,39 +215,45 @@ def test_asm_string_literals(t : T?) {
 [test(description = "a malformed statement ends with a located error at each position: a block's end, each parenthesis, `while` after `do`, each `;` of a `for`, a label, a `case`, an asm statement's parts, and a declaration where a statement must stand")]
 def test_malformed(t : T?) {
     let cases = fixed_array(
-        ("\{ x; ", "t.c:1:5: expected '\}', got end of input"),
-        ("if x) ;", "t.c:1:4: expected '(', got 'x'"),
-        ("if (x ;", "t.c:1:7: expected ')', got ';'"),
-        ("if (x) int y;", "t.c:1:8: expected an expression, got 'int'"),
-        ("while (x) ", "t.c:1:10: expected an expression, got end of input"),
-        ("switch x;", "t.c:1:8: expected '(', got 'x'"),
-        ("do x; (x);", "t.c:1:7: expected 'while', got '('"),
-        ("do x; while (x)", "t.c:1:16: expected ';', got end of input"),
-        ("for (;;", "t.c:1:8: expected an expression, got end of input"),
-        ("for (int i = 0 i;;) ;", "t.c:1:16: expected ';', got 'i'"),
-        ("for (i; i ) ;", "t.c:1:11: expected ';', got ')'"),
-        ("for (i i;;) ;", "t.c:1:8: expected ';', got 'i'"),
+        ("\{ x; ", "t.c:1:6: expected '\}'"),
+        ("if x) ;", "t.c:1:4: expected '(' after 'if'"),
+        ("if (x ;", "t.c:1:7: expected ')'"),
+        ("if (x) int y;", "t.c:1:8: expected expression"),
+        ("while (x) ", "t.c:1:11: expected expression"),
+        ("switch x;", "t.c:1:8: expected '(' after 'switch'"),
+        ("do x; (x);", "t.c:1:7: expected 'while' in do/while loop"),
+        ("do x; while (x)", "t.c:1:16: expected ';' after do/while statement"),
+        ("for (;;", "t.c:1:8: expected expression"),
+        ("for (int i = 0 i;;) ;", "t.c:1:16: expected ';' in 'for' statement specifier"),
+        ("for (i; i ) ;", "t.c:1:11: expected ';' in 'for' statement specifier"),
+        ("for (i i;;) ;", "t.c:1:8: expected ';' in 'for' statement specifier"),
         ("goto 1;", "t.c:1:6: expected a label name, got '1'"),
-        ("return 1", "t.c:1:9: expected ';', got end of input"),
-        ("case 1 x;", "t.c:1:8: expected ':', got 'x'"),
-        ("case 1 ... ;", "t.c:1:12: expected an expression, got ';'"),
-        ("default x;", "t.c:1:9: expected ':', got 'x'"),
-        ("x", "t.c:1:2: expected ';', got end of input"),
-        ("else x;", "t.c:1:1: expected an expression, got 'else'"),
+        ("return 1", "t.c:1:9: expected ';' after return statement"),
+        ("case 1 x;", "t.c:1:7: expected ':' after 'case'"),
+        ("case 1 ... ;", "t.c:1:12: expected expression"),
+        ("default x;", "t.c:1:8: expected ':' after 'default'"),
+        ("x", "t.c:1:2: expected ';' after expression"),
+        ("else x;", "t.c:1:1: expected expression"),
         ("asm(x);", "t.c:1:5: expected a string literal, got 'x'"),
-        ("asm \"\";", "t.c:1:5: expected '(', got '\"\"'"),
-        ("asm volatile volatile (\"\");", "t.c:1:14: expected '(', got 'volatile'"),
+        ("asm \"\";", "t.c:1:5: expected 'volatile', 'inline', 'goto', or '('"),
+        ("asm volatile volatile (\"\");", "t.c:1:14: duplicate asm qualifier 'volatile'"),
+        ("asm __volatile__ volatile (\"\");", "t.c:1:18: duplicate asm qualifier 'volatile'"),
+        ("asm inline __inline (\"\");", "t.c:1:12: duplicate asm qualifier 'inline'"),
+        ("asm goto goto (\"\" : : : : L);", "t.c:1:10: duplicate asm qualifier 'goto'"),
         ("asm(\"\" : , );", "t.c:1:10: expected a string literal, got ','"),
         ("asm(\"\" : [1] \"r\"(x));", "t.c:1:11: expected an asm operand name, got '1'"),
-        ("asm(\"\" : [o \"r\"(x));", "t.c:1:13: expected ']', got '\"r\"'"),
-        ("asm(\"\" : \"=r\" x);", "t.c:1:15: expected '(', got 'x'"),
-        ("asm(\"\" : \"=r\"(x);", "t.c:1:17: expected ')', got ';'"),
-        ("if (1) l: int x;", "t.c:1:11: expected an expression, got 'int'"),
-        ("switch (1) case 1: int x;", "t.c:1:20: expected an expression, got 'int'"),
-        ("while (1) l: int x;", "t.c:1:14: expected an expression, got 'int'"),
-        ("asm(\"\" : \"r\"(x) : : : );", "t.c:1:21: expected ')', got ':'"),
-        ("asm(\"\" : \"r\"(x", "t.c:1:15: expected ')', got end of input"),
-        ("asm(\"nop\")", "t.c:1:11: expected ';', got end of input"))
+        ("asm(\"\" : [o \"r\"(x));", "t.c:1:13: expected ']'"),
+        ("asm(\"\" : \"=r\" x);", "t.c:1:15: expected '(' after 'asm operand'"),
+        ("asm(\"\" : \"=r\"(x);", "t.c:1:17: expected ')'"),
+        ("if (1) l: int x;", "t.c:1:11: expected expression"),
+        ("switch (1) case 1: int x;", "t.c:1:20: expected expression"),
+        ("while (1) l: int x;", "t.c:1:14: expected expression"),
+        ("asm(\"\" : \"r\"(x) : : : );", "t.c:1:21: expected ')'"),
+        ("asm(\"\" : \"r\"(x", "t.c:1:15: expected ')'"),
+        ("asm(\"\" : \"=r\"(x) : \"r\"(x) :", "t.c:1:28: expected ')'"),
+        ("asm(\"\" : : :", "t.c:1:13: expected ')'"),
+        ("asm(\"\" :", "t.c:1:9: expected a string literal, got end of input"),
+        ("asm(\"nop\")", "t.c:1:11: expected ';' after asm statement"))
     for (c in cases) {
         t |> equal(stmt(c._0), "error: {c._1}", c._0)
     }
@@ -309,12 +333,12 @@ def test_whole_unit(t : T?) {
 
 [test(description = "the audit's arms: each required parenthesis is located when missing; an `else if` chain closes every scope it opened; the lookahead past several `__extension__` and attribute groups reaches a declaration, and an unclosed attribute ends at the input's end; an asm statement with outputs alone keeps them; a `_Static_assert` as a `for` declaration; 256 nested `if`s with null bodies are exactly the bound")]
 def test_audit_arms(t : T?) {
-    t |> equal(stmt("x = (\{ 1; \};"), "error: t.c:1:12: expected ')', got ';'")
-    t |> equal(stmt("while (1 ;"), "error: t.c:1:10: expected ')', got ';'")
-    t |> equal(stmt("do ; while 1);"), "error: t.c:1:12: expected '(', got '1'")
-    t |> equal(stmt("do ; while (1;"), "error: t.c:1:14: expected ')', got ';'")
-    t |> equal(stmt("for ;;) ;"), "error: t.c:1:5: expected '(', got ';'")
-    t |> equal(stmt("for (;;i ;"), "error: t.c:1:10: expected ')', got ';'")
+    t |> equal(stmt("x = (\{ 1; \};"), "error: t.c:1:12: expected ')'")
+    t |> equal(stmt("while (1 ;"), "error: t.c:1:10: expected ')'")
+    t |> equal(stmt("do ; while 1);"), "error: t.c:1:12: expected '(' after 'do/while'")
+    t |> equal(stmt("do ; while (1;"), "error: t.c:1:14: expected ')'")
+    t |> equal(stmt("for ;;) ;"), "error: t.c:1:5: expected '(' after 'for'")
+    t |> equal(stmt("for (;;i ;"), "error: t.c:1:10: expected ')'")
     t |> equal(stmt("\{ if (sizeof(enum \{ T \})) ; else if (1) ; T x; \}"),
                "(compound [(if (sizeof_type (type_name [(enum - 1 [(enumerator T -)])] -)) (null) (if (int 1) (null) -)) (decl 0 [(typedef_name T)] [(init_decl (d_name x) - -)])])")
     t |> equal(stmt("\{ __extension__ __extension__ int x; \}"), "(compound [(decl 1 [(spec int)] [(init_decl (d_name x) - -)])])")

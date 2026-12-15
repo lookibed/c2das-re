@@ -10,6 +10,7 @@ require c_types public
 require c_records public
 require c_macros public
 require c_diag_state
+require ../converter/bit_units.das
 
 //! The expressions of a unit as Dumper A writes them (`ARCHITECTURE_EXPRS.md`): each parser
 //! expression a C-IR expression node whose `t` is its pool type, with every conversion clang makes
@@ -184,19 +185,98 @@ def c_implicit(r : CIr; var x : CirExpr?; t : int; kind : string) : CirExpr? {
 // materializes), a dereference
 def private is_lvalue(x : CirExpr?) : bool => x.e == "ref" || x.e == "index" || x.e == "str_lit" || x.e == "member" || x.e == "compound_lit" || (x.e == "un" && x.op == "deref")
 
+//! The refusal `placed_compound_literal` holds for the compound literal lvalue `x` names
+//! (`compound_literal_root`), given as the first error: its address escapes under `&` or an
+//! array's decay; a literal read only as a value, or in an operand no run evaluates, is no object
+//! whose address anything observes.
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def c_literal_escapes(var r : CIr; x : CirExpr?) {
+    let root = r.unevaluated > 0 ? 0ul : compound_literal_root(x)
+    return if (root == 0ul)
+    get(r.literal_refusals, root) $(held) {
+        c_refuse_where(r, held.place, held.what)
+    }
+}
+
 //! `x` as a value (C11 6.3.2.1): a function decays to a pointer to it, an array lvalue to a
-//! pointer to its first element, any other lvalue is read (`LValueToRValue`, its type unqualified).
+//! pointer to its first element, any other lvalue is read (`LValueToRValue`, its type unqualified);
+//! a decay that is a subscript's or an arrow's base (`indexed`) lets no literal's address escape.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-casts")]
-def c_rvalue(var r : CIr; var x : CirExpr?) : CirExpr? {
+def c_rvalue(var r : CIr; var x : CirExpr?; indexed : bool = false) : CirExpr? {
     let k = kind_of(r, x.t)
     if (k == "func") {
         return cast_node(x, c_pointer(r, x.t), "FunctionToPointerDecay")
     } elif (k == "array") {
+        if (!indexed) {
+            c_literal_escapes(r, x)
+        }
         return cast_node(x, c_pointer(r, r.pool[x.t].elem), "ArrayToPointerDecay")
     } elif (is_lvalue(x)) {
-        return cast_node(x, unq_value(r, x.t), "LValueToRValue")
+        var read = folded_read(r, x)
+        return cast_node(x, unq_value(r, x.t), "LValueToRValue") if (read == null)
+        c_take_marks(read, x)
+        delete_expr(x)
+        return read
     }
     return x
+}
+
+// the fold a direct read of lvalue `x` is, null for none: `x` names an automatic `const` scalar
+// whose storage holds its initializer's run-time value and whose direct reads clang's -O0 build
+// writes as its fold (`CTypes.read_folds`, `c_reads_fold`); an address or a read through a pointer
+// reads its storage
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-fold-floats")]
+def private folded_read(r : CIr; x : CirExpr?) : CirExpr? {
+    return null if (x.e != "ref" || empty(r.read_folds))
+    var at = -1
+    get(r.ref_folds, intptr(x)) $(known) {
+        at = known.name == x.name && key_exists(r.read_folds, known.at) ? known.at : -1
+    }
+    return null if (at < 0)
+    let u = unq_value(r, x.t)
+    if (is_float(r, u)) {
+        return c_float_node(r, r.const_folds[at], u)
+    }
+    let v = r.read_folds?[at] ?? 0l
+    return new CirExpr(e = "int_lit", t = u, v = r.pool[unq(r, u)].is_signed ? "{v}" : "{uint64(v)}")
+}
+
+//! Folded value `f` clamped to the range of integer pool type `t` into `v`, as clang clamps a
+//! conversion of a floating constant that range does not hold; false for a NaN and a value it holds.
+def c_float_clamped(r : CIr; f : CFloatValue; t : int; var v : int64&) : bool {
+    return false if (f.nan)
+    let u = unq(r, t)
+    let w = r.pool[u].w
+    let signed = r.pool[u].is_signed
+    let top = c_float_of_int(signed ? int64((1ul << uint64(w - 1)) - 1ul) : w >= 64 ? -1l : int64((1ul << uint64(w)) - 1ul), !signed)
+    let bottom = c_float_of_int(signed ? int64(0ul - (1ul << uint64(w - 1))) : 0l, false)
+    if (c_float_compared(f, top) > 0) {
+        v = signed ? int64((1ul << uint64(w - 1)) - 1ul) : w >= 64 ? -1l : int64((1ul << uint64(w)) - 1ul)
+    } elif (c_float_compared(f, bottom) < 0) {
+        v = signed ? int64(0ul - (1ul << uint64(w - 1))) : 0l
+    } else {
+        return false
+    }
+    return true
+}
+
+//! Literal `lit` that replaces node `x` takes `x`'s macro fields, as Dumper A marks a folded node
+//! (`ARCHITECTURE_MACROS.md#c-macros-folds`).
+[arch(at="ARCHITECTURE_MACROS.md#c-macros-folds")]
+def c_take_marks(var lit : CirExpr?; var x : CirExpr?) {
+    lit.macro = x.macro
+    lit.fn_macro <- x.fn_macro
+    lit.macro_args <- x.macro_args
+}
+
+//! The C-IR node of folded value `f` of pool type `t`: one literal, as `docs/c-ir-spec.md` spells a
+//! floating value clang folds - `-` before a negative one, `inf`, `nan(0x0)` (which `used` replaces,
+//! `c_nan_values_built`).
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-special-values")]
+def c_float_node(r : CIr; f : CFloatValue; t : int) : CirExpr? {
+    let u = unq(r, t)
+    let text = c_float_text(f, c_float_kind(r, u))
+    return new CirExpr(e = "float_lit", t = u, v = text.neg ? "-{text.text}" : text.text)
 }
 
 // the pool type `int`
@@ -789,7 +869,7 @@ def private fold_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
 def private fold_cast(r : CIr; x : CirExpr?; var v : int64&) : bool {
     var inner = 0l
     if (x.a != null && x.a.e == "float_lit" && is_bool(r, x.t)) {
-        v = x.a.v != "0x0p+0" ? 1l : 0l
+        v = x.a.v != "0x0p+0" && x.a.v != "-0x0p+0" ? 1l : 0l
         return true
     } elif (x.a != null && x.a.e == "float_lit" && c_float_integer(x.a.v, inner)) {
         // a floating constant's value the integer type does not hold is no integer constant (C11 6.3.1.4p1)
@@ -803,7 +883,9 @@ def private fold_cast(r : CIr; x : CirExpr?; var v : int64&) : bool {
             return true
         }
         let unsigned = !r.pool[unq(r, x.t)].is_signed
-        return false if (!c_float_truncated(f, unsigned, inner) || held_in(r, x.t, inner) != inner)
+        if (!c_float_truncated(f, unsigned, inner) || held_in(r, x.t, inner) != inner) {
+            return r.folds_saturated && c_float_clamped(r, f, x.t, v)
+        }
     } elif (x.a != null && is_ptr(r, x.a.t)) {
         // GNU's extension folds a pointer's truth, and a null pointer's integer value 0
         let state = r.folds_consts ? pointer_value(r, x.a).state : -1
@@ -870,6 +952,62 @@ def private const_read(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
     return read
 }
 
+//! The value of scalar lvalue `x` into `v` where it is a compound literal or a member or an element
+//! of one (below `.` and a constant index) and an automatic object's initializer is folded
+//! (`CTypes.folds_automatic`), as clang's evaluator reads the literal's items (`c_const_init`);
+//! false for a union's inactive member, an element out of bounds and an item it does not fold.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-fold-floats")]
+def c_literal_read(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
+    return false if (!r.folds_automatic)
+    var path = ""
+    var members : array<tuple<at : string; field : int>>
+    let root = literal_path(r, x, path, members)
+    return false if (root == null || root.init == null)
+    let ci <- c_const_init(r, root.t, root.init)
+    for (m in members) {
+        // clang's evaluator reads only the union's initialized member, the first one for none
+        return false if ((ci.unions?[m.at] ?? 0) != m.field)
+    }
+    var prefix = ""
+    for (part in split(path, "/")) {
+        prefix = empty(part) ? prefix : "{prefix}/{part}"
+        return false if (key_exists(ci.opaque, prefix))
+    }
+    var read = false
+    get(ci.leaves, path) $(known) {
+        read = settled(v, clone_to_move(known))
+    }
+    return read || settled(v, c_float_of_int(0l, false))
+}
+
+// the compound literal lvalue `x` is or names a member or element of (`c_literal_read`), null for
+// none: the item's path of positions into `path`, each union member's path and field into `members`
+def private literal_path(r : CIr; x : CirExpr?; var path : string&; var members : array<tuple<at : string; field : int>>) : CirExpr const? {
+    if (x == null) {
+        return null
+    } elif (x.e == "compound_lit") {
+        return x
+    } elif (x.e == "cast" && x.cast_kind == "ArrayToPointerDecay") {
+        return literal_path(r, x.a, path, members)
+    } elif (x.e == "member" && !x.arrow && x.base != null) {
+        let root = literal_path(r, x.base, path, members)
+        if (root != null && kind_of(r, unq(r, x.base.t)) == "union") {
+            members |> push((at = path, field = x.field))
+        }
+        path = "{path}/{x.field}"
+        return root
+    } elif (x.e == "index" && x.base != null && x.i != null) {
+        let arr = is_ptr(r, x.base.t) ? x.base : x.i
+        let i = is_ptr(r, x.base.t) ? x.i : x.base
+        var n = 0l
+        return null if (arr.e != "cast" || arr.cast_kind != "ArrayToPointerDecay" || !c_fold(r, i, n) || n < 0l || n >= int64(r.pool[unq(r, arr.a.t)].count))
+        let root = literal_path(r, arr.a, path, members)
+        path = "{path}/{n}"
+        return root
+    }
+    return null
+}
+
 //! Whether `x` reads a `const` object whose value clang's evaluator folds (`c_fold_float`).
 def c_reads_folded_const(r : CIr; x : CirExpr?) : bool {
     return false if (x == null)
@@ -897,6 +1035,8 @@ def c_fold_float(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
         let floating = is_float(r, x.c.t)
         return false if (!(floating ? c_fold_float(r, x.c, cf) : c_fold(r, x.c, c)))
         return c_fold_float(r, (floating ? c_float_nonzero(cf) : c != 0l) ? x.a : x.b, v)
+    } elif (x.e == "comma" && r.folds_automatic) {
+        return discarded_folds(r, x.a) && c_fold_float(r, x.b, v)
     } elif (x.e != "bin" || (x.op != "add" && x.op != "sub" && x.op != "mul" && x.op != "div")) {
         return false
     }
@@ -939,7 +1079,7 @@ def private float_cast(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
     if (ck == "NoOp") {
         return c_fold_float(r, x.a, v)
     } elif (ck == "LValueToRValue") {
-        return const_read(r, x.a, v)
+        return const_read(r, x.a, v) || c_literal_read(r, x.a, v)
     } elif (ck == "FloatingCast") {
         return c_fold_float(r, x.a, a) && settled(v, c_float_rounded(a, kind, mode))
     } elif (ck != "IntegralToFloating" || x.a == null) {
@@ -1017,14 +1157,103 @@ def private folds_floating(r : CIr; x : CirExpr?) : bool {
 //! qualifiers kept; -1 with the error set where the expression is not typed, and for a bit-field,
 //! which clang rejects.
 def c_expr_type(var r : CIr; var p : CParser; n : int) : int {
+    r.unevaluated++
     var x = c_expr(r, p, n)
-    var t = x != null ? x.t : -1
+    r.unevaluated--
+    var t = x != null ? typeof_type(r, x) : -1
     if (x != null && bitfield_width(r, x) >= 0) {
         c_reject(r, p, p.ast.nodes[n].tok, "typeof of a bit-field")
         t = -1
     }
     delete_expr(x)
     return t
+}
+
+// the type a `typeof` of expression `x` names: clang's type of it, which keeps the typedef name the
+// type is written with where an rvalue's pool type is canonical - a cast's type name, a read
+// lvalue's declared type, a written pointer's pointee under a subscript or a dereference, a call's
+// declared result, a comma's right operand, an assignment's (a compound one's too) and an increment's
+// operand, an arithmetic operator's or a conditional's common type (`common_written`), a shift's or
+// a unary `-`, `+` or `~`'s operand unless promoted, pointer arithmetic's pointer; `x.t` where none is
+[arch(at="ARCHITECTURE_TYPES.md#c-types-attributes")]
+def private typeof_type(var r : CIr; x : CirExpr?) : int {
+    var w = -1
+    if (x.e == "cast" && x.explicit_cast) {
+        w = r.cast_types?[intptr(x)] ?? -1
+    } elif (x.e == "cast" && x.cast_kind == "LValueToRValue") {
+        w = unq_written(r, typeof_type(r, x.a))
+    } elif (x.e == "index" || (x.e == "un" && x.op == "deref")) {
+        let held = typeof_type(r, x.e == "index" ? x.base : x.a)
+        w = kind_of(r, held) == "ptr" ? r.pool[held].to : -1
+    } elif (x.e == "call" && is_ptr(r, x.fn.t)) {
+        w = unq_written(r, r.pool[r.pool[x.fn.t].to].ret)
+    } elif (x.e == "comma") {
+        w = typeof_type(r, x.b)
+    } elif (x.e == "assign" || (x.e == "un" && key_exists(STEP_OPS, x.op))) {
+        w = unq_written(r, typeof_type(r, x.a))
+    } elif (x.e == "un" && (x.op == "neg" || x.op == "plus" || x.op == "bnot")) {
+        w = operand_written(r, x.a)
+    } elif (x.e == "bin" && (x.op == "shl" || x.op == "shr")) {
+        w = operand_written(r, x.a)
+    } elif (x.e == "bin" && is_ptr(r, x.t)) {
+        w = operand_written(r, is_ptr(r, x.a.t) ? x.a : x.b)
+    } elif ((x.e == "bin" && key_exists(COMMON_TYPE_OPS, x.op)) || (x.e == "cond" && is_arith(r, x.t))) {
+        w = common_written(r, x.a, x.b)
+    } elif (x.e == "cond") {
+        let a = typeof_type(r, x.a)
+        let b = typeof_type(r, x.b)
+        w = common_sugar(r, a, b)
+    }
+    return w >= 0 && c_same_type(r, w, x.t) ? w : x.t
+}
+
+// the increments and decrements, typed by their operand
+let private STEP_OPS <- {"preinc", "predec", "postinc", "postdec"}
+
+// the binary operators typed by the usual arithmetic conversions' common type
+let private COMMON_TYPE_OPS <- {"add", "sub", "mul", "div", "rem", "band", "bor", "bxor"}
+
+// the type `typeof_type` gives operand `x` of an operator, -1 where an implicit conversion made its
+// type (a promotion, the usual arithmetic conversions): clang's type then names no typedef
+def private operand_written(var r : CIr; x : CirExpr?) : int {
+    return -1 if (x.e == "cast" && !x.explicit_cast && x.cast_kind != "LValueToRValue")
+    return typeof_type(r, x)
+}
+
+// clang's common type of arithmetic operands `a` and `b`, each converted to it: the type of the one
+// no conversion reached, where both are reached by none their common sugar (`common_sugar`), -1
+// for none
+def private common_written(var r : CIr; a, b : CirExpr?) : int {
+    let wa = operand_written(r, a)
+    let wb = operand_written(r, b)
+    return wa < 0 ? wb : wb < 0 ? wa : common_sugar(r, wa, wb)
+}
+
+// clang's common sugar of pool types `a` and `b` (`getCommonSugaredType`): the first entry of
+// `b`'s chain of typedef and qualifier entries (`written`) that `a`'s chain holds, the typedef both
+// are written with or one written with the other; -1 for none
+def private common_sugar(r : CIr; a, b : int) : int {
+    return -1 if (a < 0 || b < 0)
+    var on_a : table<int>
+    var w = a
+    while (w >= 0) {
+        on_a |> insert(w)
+        w = r.written[w]
+    }
+    w = b
+    while (w >= 0 && !key_exists(on_a, w)) {
+        w = r.written[w]
+    }
+    return w
+}
+
+// pool type `t` without its own qualifiers, the typedef name it is written with kept
+def private unq_written(r : CIr; t : int) : int {
+    var w = t
+    while (r.quals[w] != 0 && r.written[w] >= 0) {
+        w = r.written[w]
+    }
+    return w
 }
 
 //! The value of parser expression node `n`, an integer constant expression, into `v` and its pool
@@ -1444,17 +1673,38 @@ def private float_literal(var r : CIr; var p : CParser; tok : int) : CirExpr? {
 
 //! The rounding direction `#pragma STDC FENV_ROUND` puts in force where the builder reads (`r.fp`):
 //! nearest for none and for `FE_DYNAMIC`, whose constants clang folds to nearest.
-def c_round_mode(r : CIr) : int {
-    let m = r.fp.round
+def c_round_mode(r : CIr) : int => round_mode_of(r.fp)
+
+// the rounding direction options `o` put in force (`c_round_mode`)
+def private round_mode_of(o : CFpOptions) : int {
+    let m = o.round
     return (m == PpFpRound.upward ? C_ROUND_UP : m == PpFpRound.downward ? C_ROUND_DOWN : m == PpFpRound.toward_zero ? C_ROUND_ZERO
         : m == PpFpRound.to_nearest_from_zero ? C_ROUND_AWAY : C_ROUND_NEAREST)
 }
 
 //! Whether clang's code generation computes the floating operations at run time where the builder
-//! reads (`r.fp`): a directed rounding, `FENV_ACCESS ON` or an exception mode other than ignore - its
-//! constrained floating point, which folds only what its evaluator folds for an initializer.
+//! reads: in a function it decides for the whole function (`r.fn_constrained`, `c_fn_constrained`),
+//! elsewhere by the options in force (`r.fp`) - its constrained floating point, which folds only
+//! what its evaluator folds for an initializer.
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
-def c_fp_constrained(r : CIr) : bool => c_round_mode(r) != C_ROUND_NEAREST || r.fp.fenv_access || c_fp_exceptions(r.fp) != PpFpExceptions.ignore
+def c_fp_constrained(r : CIr) : bool => r.fn_constrained || constrained_options(r.fp)
+
+// whether options `o` constrain floating point: a directed rounding, `FENV_ACCESS ON` or an exception
+// mode other than ignore
+def private constrained_options(o : CFpOptions) : bool => round_mode_of(o) != C_ROUND_NEAREST || o.fenv_access || c_fp_exceptions(o) != PpFpExceptions.ignore
+
+//! Whether the function whose body is compound node `body` computes in constrained floating point, as
+//! clang's -O0 build decides for a function as a whole: the options in force at its body's or any
+//! inner block's `{` (a file-scope pragma's included) constrain it (`c_fp_constrained`), an inner
+//! `FE_TONEAREST` block and the code before and after a constrained block alike.
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-nan-signs")]
+def c_fn_constrained(p : CParser; body : CNodeRec) : bool {
+    return true if (constrained_options(c_fp_at(p, body.tok)))
+    for (tok, state in keys(p.fp_at), values(p.fp_at)) {
+        return true if (tok > body.tok && tok <= body.last && constrained_options(p.fp_states[state]))
+    }
+    return false
+}
 
 //! Floating operation `x` negated where clang folds it to a NaN from operands that are none
 //! (`0/0`, `inf - inf`, `0 * inf`): clang's NaN is positive, das's run-time one on x86-64 negative;
@@ -1467,36 +1717,39 @@ def c_nan_signed(var r : CIr; var x : CirExpr?) : CirExpr? {
     return new CirExpr(e = "un", op = "neg", t = x.t, a = x)
 }
 
-//! Expression `x` with each floating literal whose value is an infinity or a NaN replaced by the
-//! expression das evaluates to that value - das has no literal for either: `1.0 / 0.0` of the
-//! literal's type for an infinity, `-(0.0 / 0.0)` for a NaN, positive as clang's.
+//! Expression `x` with each floating literal whose value is a NaN (a fold, `c_float_node`) replaced
+//! by `-(0.0 / 0.0)` of the literal's type, positive as clang's, negated for a negative one, which
+//! takes the literal's mark: a NaN fold keeps that form until a NaN result's sign is ruled (fix queue
+//! row 307).
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-special-values")]
-def c_special_values_built(var r : CIr; var x : CirExpr?) : CirExpr? {
+def c_nan_values_built(var r : CIr; var x : CirExpr?) : CirExpr? {
     return x if (x == null)
     if (x.e == "float_lit") {
-        return x if (x.v != "inf" && x.v != "nan")
+        let neg = starts_with(x.v, "-")
+        return x if ((neg ? slice(x.v, 1) : x.v) != C_NAN_TEXT)
         let u = x.t
-        let nan = x.v == "nan"
-        let kind = c_float_kind(r, u)
-        let one = c_float_text(c_float_of_int(nan ? 0l : 1l, false), kind).text
-        let zero = c_float_text(c_float_of_int(0l, false), kind).text
+        let zero = c_float_text(c_float_of_int(0l, false), c_float_kind(r, u)).text
+        var q = new CirExpr(e = "un", op = "neg", t = u, a = new CirExpr(e = "bin", op = "div", t = u, a = new CirExpr(e = "float_lit", t = u, v = zero), b = new CirExpr(e = "float_lit", t = u, v = zero)))
+        if (neg) {
+            q = new CirExpr(e = "un", op = "neg", t = u, a = q)
+            c_take_marks(q, x)
+        }
         r.float_spellings |> erase(intptr(x))
         delete_expr(x)
-        var q = new CirExpr(e = "bin", op = "div", t = u, a = new CirExpr(e = "float_lit", t = u, v = one), b = new CirExpr(e = "float_lit", t = u, v = zero))
-        return nan ? new CirExpr(e = "un", op = "neg", t = u, a = q) : q
+        return q
     }
-    x.a = c_special_values_built(r, x.a)
-    x.b = c_special_values_built(r, x.b)
-    x.c = c_special_values_built(r, x.c)
-    x.fn = c_special_values_built(r, x.fn)
-    x.base = c_special_values_built(r, x.base)
-    x.i = c_special_values_built(r, x.i)
-    x.init = c_special_values_built(r, x.init)
+    x.a = c_nan_values_built(r, x.a)
+    x.b = c_nan_values_built(r, x.b)
+    x.c = c_nan_values_built(r, x.c)
+    x.fn = c_nan_values_built(r, x.fn)
+    x.base = c_nan_values_built(r, x.base)
+    x.i = c_nan_values_built(r, x.i)
+    x.init = c_nan_values_built(r, x.init)
     for (k in range(length(x.args))) {
-        x.args[k] = c_special_values_built(r, x.args[k])
+        x.args[k] = c_nan_values_built(r, x.args[k])
     }
     for (item in x.init_items) {
-        item.v = c_special_values_built(r, item.v)
+        item.v = c_nan_values_built(r, item.v)
     }
     return x
 }
@@ -1774,14 +2027,17 @@ def private unary(var r : CIr; p : CParser; k : int; var a : CirExpr?; post : bo
         let op = k == int(CTok.INC) ? (post ? "postinc" : "preinc") : (post ? "postdec" : "predec")
         return new CirExpr(e = "un", t = unq(r, a.t), op = op, a = a)
     } elif (k == '&') {
+        c_literal_escapes(r, a)
         return new CirExpr(e = "un", t = c_pointer(r, a.t), op = "addr", a = a)
     } elif (k == '*') {
+        // the pointee as the pointer's declared type writes it, its typedef name kept (a `typeof` reads it)
+        let written = kind_of(r, a.t) == "ptr" ? a.t : -1
         a = c_rvalue(r, a)
         if (!is_ptr(r, a.t)) {
             c_refuse(r, p, tok, "a dereference of a value that is no pointer")
             return null
         }
-        var x = new CirExpr(e = "un", t = r.pool[a.t].to, op = "deref", a = a)
+        var x = new CirExpr(e = "un", t = r.pool[written >= 0 ? written : a.t].to, op = "deref", a = a)
         x.vol = is_volatile(r, x.t)
         return x
     } elif (k == '!') {
@@ -1879,6 +2135,36 @@ def private referenced_name(r : CIr; sym : int; id : CId; name : string; callee 
     return !callee && key_exists(r.library_results, sym) ? r.library_wrappers?[sym] ?? own : own
 }
 
+// a call of `sym`, named at token `tok`, that no declaration in scope binds, `undeclared` when the
+// unit declares it nowhere, or a C library function only after the call (else a libc header of its
+// name may, after an own header): where clang's
+// `-Wimplicit-function-declaration` is an error at the name, clang's error, a C library function
+// clang knows given with its type, or the own header's refusal; elsewhere a C library function
+// clang knows bound to its type for the rest of the unit, as clang's implicit declaration is, and
+// any other name refused; true when bound
+[arch(at="ARCHITECTURE_CLANG_ERRORS.md#c-exprs-implicit-call")]
+def private implicit_declaration(var r : CIr; var p : CParser; sym, tok : int; undeclared : bool) : bool {
+    let name = c_symbol_text(p.unit, sym)
+    let lib = key_exists(r.pending, sym) ? -1 : c_library_function(r, p, sym)
+    let what = lib >= 0 ? "library function '{name}' with type {c_library_type_text(r, name)}" : "function '{name}'"
+    if (undeclared && c_clang_warning_error(r, p.unit, IMPLICIT_CALL, tok, "call to undeclared {what}; ISO C99 and later do not support implicit function declarations")) {
+        return false
+    } elif (!undeclared && c_warning_state(p.unit, IMPLICIT_CALL, tok, CDiagState.error) == CDiagState.error) {
+        c_refuse(r, p, tok, "the identifier '{name}', which no own header declares,")
+        return false
+    } elif (lib >= 0) {
+        // clang's implicit declaration of a library function is the unit's, past every block: no
+        // undo; it has external linkage, so a later `static` one is refused as after a declaration
+        r.ids[sym] = CId(t = lib, is_function = true, proto = true, old_style = -1)
+        r.external_names |> insert(name)
+        return true
+    }
+    c_refuse(r, p, tok, "a call of '{name}', which clang declares implicitly as 'int ()' here,")
+    return false
+}
+
+let private IMPLICIT_CALL = "implicit-function-declaration"
+
 // a reference to identifier `sym` at token `tok`: the variable or function it names, its declared
 // type; a builtin of `BUILTIN_FUNCTIONS` or `VA_BUILTINS`, typed `<builtin fn type>`, only as a `callee`
 def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : bool = false) : CirExpr? {
@@ -1894,13 +2180,15 @@ def private reference(var r : CIr; var p : CParser; sym, tok : int; callee : boo
     }
     // an unbound name the unit declares is one a library declaration left untyped, a `__` one may be
     // a builtin clang knows, and after an own header one the libc header of its name may declare
+    // except a C library function clang knows called before the unit declares it, which clang
+    // declares implicitly at the call as for a name declared nowhere
     let unbound = !starts_with(name, "__") && !key_exists(r.file_scope_names, name)
-    let undeclared = unbound && !r.library_read || key_exists(r.pending, sym)
+    let library_call = callee && !unbound && !key_exists(r.ids, sym) && !key_exists(r.pending, sym) && c_library_function(r, p, sym) >= 0
+    let undeclared = (unbound || library_call) && !r.library_read || key_exists(r.pending, sym)
     if (!key_exists(r.ids, sym) && (r.attribute_argument || undeclared && !callee)) {
         c_clang_error(r, c_where(p.unit, tok), "use of undeclared identifier '{name}'")
         return null
-    } elif (!key_exists(r.ids, sym) && undeclared) {
-        c_clang_error(r, c_where(p.unit, tok), "call to undeclared function '{name}'; ISO C99 and later do not support implicit function declarations")
+    } elif (!key_exists(r.ids, sym) && callee && (undeclared || unbound || library_call) && !implicit_declaration(r, p, sym, tok, undeclared)) {
         return null
     } elif (!key_exists(r.ids, sym) && unbound) {
         c_refuse(r, p, tok, "the identifier '{name}', which no own header declares,")
@@ -2035,7 +2323,7 @@ def private member_access(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
     let arrow = node.op == int(CTok.ARROW)
     var rec_t = base.t
     if (arrow) {
-        base = c_rvalue(r, base)
+        base = c_rvalue(r, base, true)
         rec_t = is_ptr(r, base.t) ? r.pool[base.t].to : -1
     }
     let rec = rec_t < 0 ? -1 : unq(r, rec_t)
@@ -2078,8 +2366,8 @@ def private subscript(var r : CIr; var p : CParser; node : CNodeRec) : CirExpr? 
     var base = c_expr(r, p, node.a)
     var i = base == null ? null : c_expr(r, p, node.b)
     return null if (i == null)
-    base = c_rvalue(r, base)
-    i = c_rvalue(r, i)
+    base = c_rvalue(r, base, true)
+    i = c_rvalue(r, i, true)
     let ptr = is_ptr(r, base.t) ? base.t : i.t
     if (!is_ptr(r, ptr)) {
         c_refuse(r, p, node.tok, "a subscript of a value that is no pointer")
@@ -2116,7 +2404,9 @@ def private explicit_cast(var r : CIr; var p : CParser; node : CNodeRec) : CirEx
         c_refuse(r, p, node.tok, "this cast")
         return null
     }
-    return cast_node(a, unq(r, to), ck, true)
+    var x = cast_node(a, unq(r, to), ck, true)
+    r.cast_types[intptr(x)] = unq_written(r, to)
+    return x
 }
 
 // a cast, a `sizeof` or a compound literal: node `node` (at `n`) typed
@@ -2127,7 +2417,9 @@ def private type_name_expr(var r : CIr; var p : CParser; node : CNodeRec; n : in
         let of_t = c_type_name_type(r, p, node.a)
         return of_t < 0 ? null : sizeof_node(r, p, of_t, null, node.tok)
     } elif (node.kind == CNode.SIZEOF_EXPR) {
+        r.unevaluated++
         var a = c_expr(r, p, node.a)
+        r.unevaluated--
         return a == null ? null : sizeof_node(r, p, a.t, a, node.tok)
     }
     return invoke(r.compound_literal, r, p, n)
@@ -2406,6 +2698,14 @@ def c_expr(var r : CIr; var p : CParser; n : int) : CirExpr? {
     return x
 }
 
+// `r.constant_expr` of node `n`, an `_Alignof` of an expression typing its operand `unevaluated`
+def private constant_operator(var r : CIr; var p : CParser; n : int; unevaluated : bool) : CirExpr? {
+    r.unevaluated += unevaluated ? 1 : 0
+    var x = invoke(r.constant_expr, r, p, n)
+    r.unevaluated -= unevaluated ? 1 : 0
+    return x
+}
+
 def private expr_node(var r : CIr; var p : CParser; n : int) : CirExpr? {
     return c_cut_short(r, p, n) if (key_exists(p.open_nodes, n))
     let node = p.ast.nodes[n]
@@ -2445,7 +2745,7 @@ def private expr_node(var r : CIr; var p : CParser; n : int) : CirExpr? {
     } elif (kind == CNode.FUNC_NAME) {
         return function_name(r, p, node)
     } elif (kind == CNode.OFFSETOF || kind == CNode.TYPES_COMPATIBLE || kind == CNode.ALIGNOF_TYPE || kind == CNode.ALIGNOF_EXPR) {
-        return invoke(r.constant_expr, r, p, n)
+        return constant_operator(r, p, n, kind == CNode.ALIGNOF_EXPR)
     }
     if (kind == CNode.STMT_EXPR && !r.in_body) {
         c_clang_error(r, c_where(p.unit, node.tok), "statement expression not allowed at file scope")

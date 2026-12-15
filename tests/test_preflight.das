@@ -173,7 +173,7 @@ def test_lane_verdicts(t : T?) {
         }
     }
     t |> run("the default limits are converter/tests 4800 s and ports/tests 3300 s, the env override replacing them") @(t : T?) {
-        t |> success(fread("scripts/preflight.sh") |> contains("PREFLIGHT_SUITE_TIMEOUTS-compare/tests=3600 converter/tests=4800 ports/tests=3300}"), "the default suite_timeouts of scripts/preflight.sh")
+        t |> success(fread("scripts/preflight.sh") |> contains("PREFLIGHT_SUITE_TIMEOUTS-compare/tests=3600 converter/tests=4800 ports/tests=3300 c_import/tests=1800}"), "the default suite_timeouts of scripts/preflight.sh")
     }
     rmdir_rec(dir)
 }
@@ -329,9 +329,29 @@ def test_per_file_lane(t : T?) {
     rmdir_rec(dir)
 }
 
-// `scripts/preflight.sh --only lint` over the `.das` files of `dir` alone, at env.sh's log level
+// the words of the line of `script` that starts `prefix`, up to the `close` byte that ends the list
+def private listed_words(script, prefix, close : string) : array<string> {
+    for (line in split(script, "\n")) {
+        if (starts_with(line, prefix)) {
+            let rest = slice(line, length(prefix))
+            return <- [for (word in split(slice(rest, 0, find(rest, close)), " ")); word; where !empty(word)]
+        }
+    }
+    return <- array<string>()
+}
+
+[test(description = "c_import/tests is a default suite of the tests lane with a budget of its own, and c_import a folder the format, lint and compile gates read")]
+def test_c_import_in_lanes(t : T?) {
+    let script = fread("scripts/preflight.sh")
+    t |> success(has_value(listed_words(script, "suite_order=(", ")"), "c_import/tests"), "suite_order")
+    t |> success(has_value(listed_words(script, "test_groups=(", ")"), "c_import/tests"), "test_groups")
+    t |> success(has_value(listed_words(script, "read -ra suite_timeouts <<< \"$\{PREFLIGHT_SUITE_TIMEOUTS-", "\}"), "c_import/tests=1800"), "suite_timeouts")
+    t |> success(has_value(listed_words(script, "das_dirs=(); for d in $\{PREFLIGHT_DAS_DIRS-", "\}"), "c_import"), "das_dirs")
+}
+
+// `scripts/preflight.sh --only lint` over the `.das` files of `dir` alone, at env.sh's log level, no corpus fetched
 def private lint_gate(dir : string; var out : string&) : int {
-    let cmd = "DAS_LOG_LEVEL=info PREFLIGHT_DAS_DIRS=\"$1\" exec bash scripts/preflight.sh --only lint 2>&1"
+    let cmd = "DAS_LOG_LEVEL=info PREFLIGHT_DAS_DIRS=\"$1\" PREFLIGHT_IMPORT_FETCHES=true exec bash scripts/preflight.sh --only lint 2>&1"
     return run_and_capture(["bash", "-c", cmd, "lint", dir], out, 300.0)
 }
 
@@ -369,4 +389,134 @@ def test_lint_gate(t : T?) {
         t |> success(out |> contains("[FAIL] lint - findings above"), out)
     }
     rmdir_rec(root)
+}
+
+// `gate` alone over the `.das` files of `dir`, `fetches` (a space between commands) standing in for the
+// fetches of the corpora a `%c_import~` module imports from
+def private fetching_gate(gate, dir, fetches : string; var out : string&) : int {
+    let cmd = "PREFLIGHT_DAS_DIRS=\"$1\" PREFLIGHT_IMPORT_FETCHES=\"$2\" exec bash scripts/preflight.sh --only \"$3\" 2>&1"
+    return run_and_capture(["bash", "-c", cmd, "gate", dir, fetches, gate], out, 300.0)
+}
+
+// `path` with its `.` and `..` steps folded
+def private folded(path : string) : string {
+    var steps : array<string>
+    for (step in split(path, "/")) {
+        if (step == "..") {
+            steps |> resize(empty(steps) ? 0 : length(steps) - 1)
+        } elif (step != "." && !empty(step)) {
+            steps |> push(step)
+        }
+    }
+    return join(steps, "/")
+}
+
+// the fetch script, `<folder>/fetch.sh`, of every C file under a `<folder>/fetch/` that a `%c_import~` of a
+// committed module under the gates' folders imports
+def private imported_fetches(script : string) : array<string> {
+    let dirs <- listed_words(script, "das_dirs=(); for d in $\{PREFLIGHT_DAS_DIRS-", "\}")
+    var argv <- ["git", "ls-files", "--"]
+    argv |> reserve(length(argv) + length(dirs))
+    for (d in dirs) {
+        argv |> push("{d}/*.das")
+    }
+    var listing : string
+    run_and_capture(argv, listing, 60.0)
+    var res : array<string>
+    for (file in split(listing, "\n")) {
+        for (line in split(empty(file) ? "" : fread(file), "\n")) {
+            let at = find(line, "%c_import~ ")
+            if (at < 0) {
+                continue
+            }
+            let body = slice(line, at + 11)
+            for (word in split(slice(body, 0, find(body, "|") >= 0 ? find(body, "|") : find(body, "%%")), " ")) {
+                let c_file = folded("{dir_name(file)}/{word}")
+                let cut = find(c_file, "/fetch/")
+                if (cut >= 0 && !has_value(res, "{slice(c_file, 0, cut)}/fetch.sh")) {
+                    res |> push("{slice(c_file, 0, cut)}/fetch.sh")
+                }
+            }
+        }
+    }
+    return <- res
+}
+
+[test(description = "the gates that compile the tree's modules fetch every corpus a `%c_import~` module imports from before they compile, a failed fetch failing the gate", timeout = 600)]
+def test_import_fetches(t : T?) {
+    let script = fread("scripts/preflight.sh")
+    t |> run("every fetched C file a committed module imports has its folder's fetch script in the default list") @(t : T?) {
+        let needed <- imported_fetches(script)
+        t |> success(has_value(needed, "suites/c_testsuite/fetch.sh"), "the c_import tests import c-testsuite files: {needed}")
+        let listed <- listed_words(script, "read -ra import_fetches <<< \"$\{PREFLIGHT_IMPORT_FETCHES-", "\}")
+        for (f in needed) {
+            t |> success(has_value(listed, f), "{f} is not in import_fetches")
+        }
+    }
+    var dir_error : string
+    let dir = create_temp_directory("c2das_preflight_import_fetch", dir_error)
+    t |> equal(dir_error, "")
+    fwrite(path_join(dir, "clean.das"), "options gen2\n\n//! a stand-in module\ndef probe : int => 1\n")
+    t |> run("a failed fetch fails the lint, compile and ast-verify gates, the fetch named") @(t : T?) {
+        for (gate in ["lint", "compile", "ast-verify"]) {
+            var out : string
+            t |> equal(fetching_gate(gate, dir, "true false", out), 1, "{gate}: {out}")
+            t |> success(out |> contains("[FAIL] {gate} - false cannot fetch the corpus a %c_import~ module of the tree imports"), "{gate}: {out}")
+        }
+    }
+    t |> run("with every fetch done the gates run") @(t : T?) {
+        for (gate in ["lint", "compile"]) {
+            var out : string
+            t |> equal(fetching_gate(gate, dir, "true", out), 0, "{gate}: {out}")
+            t |> success(out |> contains("[PASS] {gate}"), "{gate}: {out}")
+        }
+    }
+    rmdir_rec(dir)
+}
+
+// `scripts/preflight.sh --only ast-verify` over `files` (a space between) as the changed files, `verifier` (when not
+// empty) standing in for the verifier command, no corpus fetched
+def private ast_verify_gate(files, verifier : string; var out : string&) : int {
+    let knob = empty(verifier) ? "" : "PREFLIGHT_AST_VERIFY=\"$2\" "
+    let cmd = "PREFLIGHT_CHANGED_DAS=\"$1\" {knob}PREFLIGHT_IMPORT_FETCHES=true exec bash scripts/preflight.sh --only ast-verify 2>&1"
+    return run_and_capture(["bash", "-c", cmd, "gate", files, verifier], out, 300.0)
+}
+
+[test(description = "the ast-verify gate fails a changed module that does not compile or that the verifier exits nonzero on, the file and the tool's first lines shown; a finding fails it as before; a clean module passes", timeout = 600)]
+def test_ast_verify_gate(t : T?) {
+    var dir_error : string
+    let dir = create_temp_directory("c2das_preflight_ast_verify", dir_error)
+    t |> equal(dir_error, "")
+    let clean = path_join(dir, "clean.das")
+    fwrite(clean, "options gen2\n\n//! a stand-in module\ndef probe : int => 1\n")
+    let broken = path_join(dir, "broken.das")
+    fwrite(broken, "options gen2\n\ndef probe : int \{\n    return 1 +\n")
+    let missing = path_join(dir, "missing.das")
+    fwrite(missing, "options gen2\n\nrequire no_such_module_of_the_gate_test\n\ndef probe : int => 1\n")
+    let finding = path_join(dir, "finding.sh")
+    fwrite(finding, "echo 'AST verify: a stand-in finding'\nexit 1\n")
+    t |> run("a clean changed module passes") @(t : T?) {
+        var out : string
+        t |> equal(ast_verify_gate(clean, "", out), 0, out)
+        t |> success(out |> contains("[PASS] ast-verify (1 changed files)"), out)
+    }
+    t |> run("a changed module that does not compile or requires a missing module fails the gate, the file and the compile error shown") @(t : T?) {
+        for (f in [broken, missing]) {
+            var out : string
+            t |> equal(ast_verify_gate("{clean} {f}", "", out), 1, "{f}: {out}")
+            t |> success(out |> contains("[FAIL] ast-verify - {f} does not compile or cannot be verified (exit "), "{f}: {out}")
+            t |> success(out |> contains("error["), "{f}: {out}")
+        }
+    }
+    t |> run("a verifier that exits nonzero without a finding fails the gate") @(t : T?) {
+        var out : string
+        t |> equal(ast_verify_gate(clean, "false", out), 1, out)
+        t |> success(out |> contains("[FAIL] ast-verify - {clean} does not compile or cannot be verified (exit 1), its first lines above"), out)
+    }
+    t |> run("a finding fails the gate, its line shown") @(t : T?) {
+        var out : string
+        t |> equal(ast_verify_gate(clean, "bash {finding}", out), 1, out)
+        t |> success(out |> contains("AST verify: a stand-in finding\n[FAIL] ast-verify - {clean}\n"), out)
+    }
+    rmdir_rec(dir)
 }

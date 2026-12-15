@@ -12,6 +12,7 @@ require ../dumper_a.das
 require ../../frontend/diff.das
 require ../../frontend/c_defines.das
 require ../../frontend/pp_expand.das
+require ../../frontend/c_ir.das
 
 //! `converter/dumper_c.das` and `--dumper` (`converter/ARCHITECTURE_DUMPER_C.md`): a scalar unit
 //! converted with Dumper C gives the C-IR Dumper A gives, byte for byte past the macro fields and
@@ -48,22 +49,74 @@ def test_inputs_refused(t : T?) {
     t |> equal(error, "Dumper C reads no forced include: the sidecar's `include_files` (cfg.h, b.h) has no preprocessor support yet")
 }
 
-[test(description = "Dumper C's child needs dasFlex: a repository without fetch/dasFlex refused by name, this one's taken")]
-def test_dasflex_missing(t : T?) {
+[test(description = "Dumper C's child needs dasFlex and dasBison: a repository without fetch/dasFlex, or with it and without fetch/dasBison, refused by name, this one's taken")]
+def test_frontend_modules_missing(t : T?) {
     let bare = path_join(test_temp_dir(), "bare")
     mkdir_rec(bare)
-    t |> equal(dasflex_missing(bare), "--dumper c needs dasFlex at {bare}/fetch/dasFlex: scripts/fetch_dasflex.sh fetches it")
-    t |> equal(dasflex_missing(getcwd()), "")
+    t |> equal(frontend_modules_missing(bare), "--dumper c needs dasFlex at {bare}/fetch/dasFlex: scripts/fetch_dasflex.sh fetches it")
+    mkdir_rec(path_join(bare, "fetch/dasFlex"))
+    t |> equal(frontend_modules_missing(bare), "--dumper c needs dasBison at {bare}/fetch/dasBison: scripts/fetch_dasbison.sh fetches it")
+    t |> equal(frontend_modules_missing(getcwd()), "")
 }
 
-[test(description = "Dumper C's child loads dasCRuntime, c_runtime and dasFlex, and dasBison only when fetch/dasBison exists: a tree without it gets the three folders alone")]
+[test(description = "Dumper C's child loads dasCRuntime, c_runtime, dasFlex and dasBison")]
 def test_dumper_c_module_args(t : T?) {
     let root = path_join(test_temp_dir(), "modules")
-    mkdir_rec(path_join(root, "fetch/dasFlex"))
-    let three = "-load_module {root}/dasCRuntime -load_module {root}/c_runtime -load_module {root}/fetch/dasFlex"
-    t |> equal(join(dumper_c_module_args(root), " "), three)
-    mkdir_rec(path_join(root, "fetch/dasBison"))
-    t |> equal(join(dumper_c_module_args(root), " "), "{three} -load_module {root}/fetch/dasBison")
+    t |> equal(join(dumper_c_module_args(root), " "), "-load_module {root}/dasCRuntime -load_module {root}/c_runtime -load_module {root}/fetch/dasFlex -load_module {root}/fetch/dasBison")
+}
+
+// the C-IR text Dumper C gives unit `text` written as `<name>` under the test folder with
+// `C2DAS_PARSER` set to `parser`, or `error: ` and the error; the variable restored after
+def private dumped_c_by(name, text, parser : string) : string {
+    let path = path_join(test_temp_dir(), name)
+    fwrite(path, text)
+    let saved = get_env_variable("C2DAS_PARSER")
+    set_env_variable("C2DAS_PARSER", parser)
+    var tu : CirTu
+    var error : string
+    dumper_c_tu(path, target_lp64_linux(), default_clang(), DumpInputs(), tu, error)
+    set_env_variable("C2DAS_PARSER", saved)
+    let listed = empty(error) ? write_cir(tu) : "error: {error}"
+    delete_tu(tu)
+    return listed
+}
+
+[test(description = "C2DAS_PARSER picks Dumper C's parser: unset, `rd` and `lr` give one C-IR for a unit past the producer, which names the LR grammar under `lr`, and one error for a unit whose builder error in the prefix before a parse error is clang's - the parse error at a declaration's end or at a block's `}`; any other value is refused by name", timeout = 600)]
+def test_parser_switch(t : T?) {
+    let units = fixed_array(
+        ("switch_plain.c", "#include <stddef.h>\ntypedef int T;\nstruct S \{ int a : 3; T b; \};\nstatic int g(int x) \{ return x * 2 + 1; \}\nint main(void) \{\n  struct S s = \{ 1, 2 \};\n  for (int i = 0; i < 3; i++) \{ if (i) s.b += g(i); else continue; \}\n  return s.a + s.b - (int)sizeof(size_t);\n\}\n"),
+        ("switch_prefix.c", "int a[-1];\nint b = ;\n"), ("switch_brace.c", "int g(void) \{\n  int a[-1];\n  switch\n\}\n"),
+        ("switch_brace_stmt.c", "int g(void) \{\n  int a[-1];\n  int x;\n  x = 1\n\}\n"))
+    for (unit in units) {
+        let rd = dumped_c_by(unit._0, unit._1, "")
+        let lr = dumped_c_by(unit._0, unit._1, "lr")
+        t |> equal(dumped_c_by(unit._0, unit._1, "rd"), rd, unit._0)
+        if (starts_with(rd, "error: ")) {
+            t |> equal(lr, rd, unit._0)
+            let place = unit._0 == "switch_prefix.c" ? "1:7" : "2:9"
+            t |> success(starts_with(lr, "error: builder: ") && find(lr, "{unit._0}:{place}: 'a' declared as an array with a negative size") >= 0, lr)
+        } else {
+            t |> equal(cir_diff(lr, rd), "", unit._0)
+            t |> success(find(rd, "\"producer\": \"c2das-dumper-c 0.1\"") >= 0, "the RD parser's producer")
+            t |> success(find(lr, "\"producer\": \"c2das-dumper-c 0.1 / lr\"") >= 0, "the LR grammar's producer")
+        }
+    }
+    t |> equal(dumped_c_by("switch_plain.c", units[0]._1, "LR"), "error: C2DAS_PARSER is 'LR': it names a parser, 'rd' (the default) or 'lr'")
+}
+
+[test(description = "c_parser_named reads C2DAS_PARSER: unset or empty and `rd` name the RD parser, `lr` the LR grammar, any other value the RD parser with an error naming the value")]
+def test_parser_named(t : T?) {
+    let saved = get_env_variable("C2DAS_PARSER")
+    let rows = fixed_array(("", CParserKind.RD, ""), ("rd", CParserKind.RD, ""), ("lr", CParserKind.LR, ""),
+        ("LR", CParserKind.RD, "C2DAS_PARSER is 'LR': it names a parser, 'rd' (the default) or 'lr'"),
+        ("ll", CParserKind.RD, "C2DAS_PARSER is 'll': it names a parser, 'rd' (the default) or 'lr'"))
+    for (row in rows) {
+        set_env_variable("C2DAS_PARSER", row._0)
+        let named = c_parser_named()
+        t |> equal(named.parser, row._1, row._0)
+        t |> equal(named.error, row._2, row._0)
+    }
+    set_env_variable("C2DAS_PARSER", saved)
 }
 
 // Dumper C's C-IR of unit `text` written as `<name>` under the test folder: its first function's
@@ -184,7 +237,7 @@ def test_dumper_c_inputs(t : T?) {
 
 // the exit code and output of `converter/dumper_c_main.das` run as the pipeline runs it, on `args`
 def private dumper_c_main(args : array<string>) : tuple<rc : int; out : string> {
-    var argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "converter/dumper_c_main.das", "--"]
+    var argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "-load_module", "fetch/dasBison", "converter/dumper_c_main.das", "--"]
     argv |> push_from(args)
     var out : string
     let rc = run_and_capture(argv, out, 300.0)
@@ -1175,8 +1228,8 @@ def test_dumper_c_attributes_refused(t : T?) {
         ("overloadable_fn.c", "#include <stdio.h>\n#include <stdlib.h>\n__attribute__((overloadable)) static int f(int x) \{ return x + 1; \}\n__attribute__((overloadable)) static int f(double x) \{ return 100; \}\nint main(void) \{ printf(\"%d %d\\n\", f(41), f(1.0)); return 0; \}\n", "3:16: the attribute 'overloadable', which acts outside the C-IR, is not typed yet"),
         // probe: aligned_var, Dumper A refuses at 3:5
         ("aligned_var.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(64))) = 5;\nint main(void) \{ printf(\"%d %d\\n\", g, (int)__alignof__(g)); return 0; \}\n", "3:5: `g`: the attribute 'aligned' on a variable an alignment operator reads is not typed yet"),
-        // probe: aligned_expr, Dumper A refuses at 3:5
-        ("aligned_expr.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(4 * 4))) = 5;\nint main(void) \{ printf(\"%d %d\\n\", g, (int)__alignof__(g)); return 0; \}\n", "3:5: `g`: the attribute 'aligned' on a variable an alignment operator reads is not typed yet"),
+        // probe: aligned_expr; a static object aligned 16 Dumper A converts under queue row 292's rule (native and A print 5 16), Dumper C's alignment operator gap is that row's hand-in
+        ("aligned_expr.c", "#include <stdio.h>\n#include <stdlib.h>\nint g __attribute__((aligned(4 * 4))) = 5;\nint main(void) \{ printf(\"%d %d\\n\", g, (int)__alignof__(g)); return 0; \}\n", "A converts; C: builder: {test_temp_dir()}/aligned_expr.c:3:5: `g`: the attribute 'aligned' on a variable an alignment operator reads is not typed yet"),
         // probe: aligned_local, Dumper A refuses at 3:22
         ("aligned_local.c", "#include <stdio.h>\n#include <stdlib.h>\nint main(void) \{ int v __attribute__((aligned(32))) = 5; printf(\"%d %d\\n\", v, (int)__alignof__(v)); return 0; \}\n", "3:22: `v`: the attribute 'aligned' on a variable an alignment operator reads is not typed yet"),
         // probe: aligned_typespec_local, Dumper A refuses at 3:51
@@ -1267,17 +1320,92 @@ def test_dumper_c_attributes_rejected(t : T?) {
     }
 }
 
-[test(description = "an object an `aligned` places past its type's alignment whose address the program takes - a global under `&`, an array, which decays, a block's array and `static` - is refused at its name, where Dumper A refuses it: the converted program would print another address (probes: j2i_p30_aligned_global_addr, j2i_q17_aligned_global_arr, j2i_p15_aligned_local_addr)", timeout = 600)]
+[test(description = "an object its `aligned`, its own or an `aligned` typedef's, places past what das places it at whose address the program takes - a global past 16 under `&`, an array, which decays, a block's array past its type's alignment and a `static` past 16, an aligned typedef's global past 16 and local past its type's - is refused at its name with the text Dumper A refuses it with, naming fix queue row 295: the converted program would print another address; an object of external linkage, whose address another unit may take, is refused by both; one of internal or no linkage whose address the program never takes converts through Dumper C where Dumper A refuses it, the named divergence (probes: audit p/mtu, p/ibloc, j2i_p30_aligned_global_addr, j2i_q17_aligned_global_arr, j2i_p15_aligned_local_addr, row292 typedef_over, no_address)", timeout = 600)]
 def test_dumper_c_aligned_objects_refused(t : T?) {
-    let tail = ": an alignment past its type's on an object whose address the unit takes is not typed yet"
+    let tail = " (fix queue row 295) is not typed yet"
+    let static_at = "a static object is placed at"
+    let automatic_at = "an automatic object of its type is placed at"
     let rows = [
-        ("j2i_p30.c", "#include <stdio.h>\n#include <stdint.h>\nchar c1 = 1;\nint big __attribute__((aligned(4096))) = 5;\nint main(void)\{ printf(\"%d %d\\n\", (int)((uintptr_t)&big % 4096), big + c1); return 0; \}\n", "4:5: `big`{tail}"),
-        ("j2i_q17.c", "#include <stdio.h>\n#include <stdint.h>\nchar c0 = 1;\nlong arr[2] __attribute__((aligned(64))) = \{1, 2\};\nchar c1 = 2;\nint main(void)\{ printf(\"%d %ld\\n\", (int)((uintptr_t)arr % 64), arr[1] + c0 + c1); return 0; \}\n", "4:6: `arr`{tail}"),
-        ("j2i_p15.c", "#include <stdio.h>\n#include <stdint.h>\nint main(void)\{ char pad = 1; char buf[3] __attribute__((aligned(64))) = \{1,2,3\}; static char sb __attribute__((aligned(256)));\n  printf(\"%d %d %d\\n\", (int)((uintptr_t)buf % 64), (int)((uintptr_t)&sb % 256), pad + buf[2]); return 0; \}\n", "3:36: `buf`{tail}")
+        ("j2i_p30.c", "#include <stdio.h>\n#include <stdint.h>\nchar c1 = 1;\nint big __attribute__((aligned(4096))) = 5;\nint main(void)\{ printf(\"%d %d\\n\", (int)((uintptr_t)&big % 4096), big + c1); return 0; \}\n", "4:5: `big`: an alignment of 4096 past the 16 {static_at}{tail}"),
+        ("j2i_q17.c", "#include <stdio.h>\n#include <stdint.h>\nchar c0 = 1;\nlong arr[2] __attribute__((aligned(64))) = \{1, 2\};\nchar c1 = 2;\nint main(void)\{ printf(\"%d %ld\\n\", (int)((uintptr_t)arr % 64), arr[1] + c0 + c1); return 0; \}\n", "4:6: `arr`: an alignment of 64 past the 16 {static_at}{tail}"),
+        ("j2i_p15.c", "#include <stdio.h>\n#include <stdint.h>\nint main(void)\{ char pad = 1; char buf[3] __attribute__((aligned(64))) = \{1,2,3\}; static char sb __attribute__((aligned(256)));\n  printf(\"%d %d %d\\n\", (int)((uintptr_t)buf % 64), (int)((uintptr_t)&sb % 256), pad + buf[2]); return 0; \}\n", "3:36: `buf`: an alignment of 64 past the 1 {automatic_at}{tail}"),
+        ("r292_t64.c", "#include <stdio.h>\n#include <stdint.h>\ntypedef struct \{ char c[64]; \} T64 __attribute__((aligned(64)));\nchar c0 = 1;\nT64 v;\nint main(void)\{ printf(\"%d\\n\", (int)((uintptr_t)&v % 64) + c0); return 0; \}\n", "5:5: `v`: an alignment of 64 past the 16 {static_at}{tail}"),
+        ("r292_t8_local.c", "#include <stdio.h>\n#include <stdint.h>\ntypedef struct \{ char c[8]; \} T8 __attribute__((aligned(8)));\nint main(void)\{ char pad = 1; T8 v; printf(\"%d\\n\", (int)((uintptr_t)&v % 8) + pad); return 0; \}\n", "4:34: `v`: an alignment of 8 past the 1 {automatic_at}{tail}"),
+        // audit probes p/mtu and p/ibloc: an object of external linkage another unit may take the address of; a local of a bare `aligned` typedef
+        ("r292_external.c", "int big __attribute__((aligned(64))) = 5;\nint main(void)\{ return big - 5; \}\n", "1:5: `big`: an alignment of 64 past the 16 {static_at}{tail}"),
+        ("r292_bare_local.c", "#include <stdint.h>\ntypedef short IB __attribute__((aligned));\nint main(void)\{ IB l = 7; return (int)((uintptr_t)&l % 16) + l - 7; \}\n", "3:20: `l`: an alignment of 16 past the 2 {automatic_at}{tail}"),
+        // the named divergence: Dumper A refuses at the declaration, Dumper C converts an object of internal or no linkage whose address nothing takes
+        ("r292_no_address.c", "static int big __attribute__((aligned(64))) = 5;\ntypedef int I64 __attribute__((aligned(64)));\nint main(void)\{ I64 x = 2; return big + x - 7; \}\n", "")
     ]
     for (row in rows) {
         t |> equal(both_refuse(row._0, row._1), row._2)
+        let a_error = dumper_a_error(row._0)
+        t |> equal(a_error, empty(row._2) ? "1:12: `big`: an alignment of 64 past the 16 {static_at} (fix queue row 295) is not lowered yet" : replace(row._2, " is not typed yet", " is not lowered yet"), row._0)
     }
+}
+
+[test(description = "a compound literal its `aligned` typedef places past what das places it at - outside a function past 16, in a block past its type's alignment, as `&`, an array's decay, a member's address or decay or an element's address (a literal read only as a value, an element or member read through it, or in an unevaluated operand, converts: test_aligned_objects) - a parameter of a definition so placed by its own `aligned` (refused at the attribute) or an `aligned` typedef's, and an object whose type a `typeof` of an `aligned` typedef names - of the typedef's name, of a dereference of a pointer to it, through a typedef of the `typeof`, or of an expression whose type clang writes with it (a cast, a call, a comma, a conditional, a subscript, an assignment, a cast to a pointer to a `typeof`, unary `+` and `-`, an increment, a sum, a shift, a compound assignment, a long's sum with an int, pointer arithmetic, a sum or a conditional of a typedef and a typedef of it, or of two typedefs of one, a block's cast) - are refused by both dumpers at one place with one text naming fix queue row 295; an unnamed one neither refuses; a raised parameter whose address the body never takes converts through Dumper C where Dumper A refuses it, the named divergence (probes: row302-312 over_lit, over_par, over_typeof; row316 ov32_*; row292 r5_literals, r5_params; audit p/typeof8)", timeout = 600)]
+def test_dumper_c_aligned_literals_params_typeof_refused(t : T?) {
+    let static_at = "a static object is placed at (fix queue row 295) is not typed yet"
+    let automatic_at = "an automatic object of its type is placed at (fix queue row 295) is not typed yet"
+    let head = "#include <stdint.h>\ntypedef int I16 __attribute__((aligned(16)));\ntypedef int I32 __attribute__((aligned(32)));\ntypedef struct \{ char c[8]; \} T8 __attribute__((aligned(8)));\n"
+    let main32 = "int main(void)\{ return (int)((uintptr_t)&v % 32); \}\n"
+    let rows = [
+        ("r302_file_literal.c", "{head}typedef int I64 __attribute__((aligned(64)));\nint *g = &(I64)\{1\};\nint main(void)\{ return (int)((uintptr_t)g % 64); \}\n", "6:11: a compound literal: an alignment of 64 past the 16 {static_at}", ""),
+        ("r302_block_literal.c", "{head}int main(void)\{ int *p = &(I16)\{1\}; return (int)((uintptr_t)p % 16); \}\n", "5:27: a compound literal: an alignment of 16 past the 4 {automatic_at}", ""),
+        ("r302_block_array.c", "{head}int main(void)\{ T8 *p = (T8[2])\{\{\{1\}\}\}; return (int)((uintptr_t)p % 8); \}\n", "5:25: a compound literal: an alignment of 8 past the 1 {automatic_at}", ""),
+        ("r302_block_member_decay.c", "{head}typedef struct \{ char c[16]; \} T16 __attribute__((aligned(16)));\nint main(void)\{ char *p = (T16)\{\{1\}\}.c; return (int)((uintptr_t)p % 16); \}\n", "6:27: a compound literal: an alignment of 16 past the 1 {automatic_at}", ""),
+        ("r302_block_member_addr.c", "{head}typedef struct \{ char c[16]; \} T16 __attribute__((aligned(16)));\nint main(void)\{ char *p = &(T16)\{\{1\}\}.c[0]; return (int)((uintptr_t)p % 16); \}\n", "6:28: a compound literal: an alignment of 16 past the 1 {automatic_at}", ""),
+        ("r302_param_typedef.c", "{head}static int f(I16 v)\{ return (int)((uintptr_t)&v % 16); \}\nint main(void)\{ return f(1); \}\n", "5:18: `v`: an alignment of 16 past the 4 {automatic_at}", ""),
+        ("r302_param_own.c", "{head}static int f(int v __attribute__((aligned(16))))\{ return (int)((uintptr_t)&v % 16); \}\nint main(void)\{ return f(1); \}\n", "5:35: `v`: an alignment of 16 past the 4 {automatic_at}", ""),
+        ("r312_typeof_type.c", "{head}__typeof__(I32) v;\nint main(void)\{ return (int)((uintptr_t)&v % 32); \}\n", "5:17: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r312_typeof_deref.c", "{head}typedef struct \{ char c[32]; \} T32 __attribute__((aligned(32)));\nT32 *q;\nstatic __typeof__(*q) w;\nint main(void)\{ return (int)((uintptr_t)&w % 32); \}\n", "7:23: `w`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r312_typeof_typedef.c", "{head}typedef __typeof__(I32) TY;\nstatic TY v;\nint main(void)\{ return (int)((uintptr_t)&v % 32); \}\n", "6:11: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r312_typeof_local.c", "{head}int main(void)\{ __typeof__(I16) l = 1; return (int)((uintptr_t)&l % 16); \}\n", "5:33: `l`: an alignment of 16 past the 4 {automatic_at}", ""),
+        // a `typeof` of an expression names the typedef its type is written with, as clang's type of it does
+        ("r316_typeof_cast.c", "{head}static __typeof__((I32)0) v;\n{main32}", "5:27: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_call.c", "{head}I32 f(void);\nstatic __typeof__(f()) v;\n{main32}", "6:24: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_comma.c", "{head}I32 *q;\nstatic __typeof__((0, *q)) v;\n{main32}", "6:28: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_cond.c", "{head}I32 *q; int c;\nstatic __typeof__(c ? *q : *q) v;\n{main32}", "6:32: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_index.c", "{head}I32 *q;\nstatic __typeof__(q[0]) v;\n{main32}", "6:25: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_assign.c", "{head}I32 *q;\nstatic __typeof__((*q = 0)) v;\n{main32}", "6:29: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_typeof_cast.c", "{head}I32 *q;\nstatic __typeof__(*(__typeof__(*q) *)0) v;\n{main32}", "6:41: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_plus.c", "{head}I32 *q;\nstatic __typeof__(+*q) v;\n{main32}", "6:24: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_neg.c", "{head}I32 *q;\nstatic __typeof__(-*q) v;\n{main32}", "6:24: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_postinc.c", "{head}I32 *q;\nstatic __typeof__((*q)++) v;\n{main32}", "6:27: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_sum.c", "{head}I32 *q;\nstatic __typeof__(*q + *q) v;\n{main32}", "6:28: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_shift.c", "{head}I32 *q;\nstatic __typeof__(*q << 1) v;\n{main32}", "6:28: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_compound_assign.c", "{head}I32 *q;\nstatic __typeof__(*q += 1) v;\n{main32}", "6:28: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_long_sum.c", "{head}typedef long LN __attribute__((aligned(32)));\nLN *pl;\nstatic __typeof__(*pl + 1) v;\n{main32}", "7:28: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_pointer_sum.c", "{head}typedef char *PN __attribute__((aligned(32)));\nPN *pp;\nstatic __typeof__(*pp + 1) v;\n{main32}", "7:28: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_chain_sum12.c", "{head}typedef I32 A2;\ntypedef I32 A3;\nI32 *p1; A2 *p2; A3 *p3; int c;\nstatic __typeof__(*p1 + *p2) v;\n{main32}", "8:30: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_chain_cond12.c", "{head}typedef I32 A2;\ntypedef I32 A3;\nI32 *p1; A2 *p2; A3 *p3; int c;\nstatic __typeof__(c ? *p1 : *p2) v;\n{main32}", "8:34: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_chain_sum23.c", "{head}typedef I32 A2;\ntypedef I32 A3;\nI32 *p1; A2 *p2; A3 *p3; int c;\nstatic __typeof__(*p2 + *p3) v;\n{main32}", "8:30: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_typeof_chain_cond23.c", "{head}typedef I32 A2;\ntypedef I32 A3;\nI32 *p1; A2 *p2; A3 *p3; int c;\nstatic __typeof__(c ? *p2 : *p3) v;\n{main32}", "8:34: `v`: an alignment of 32 past the 16 {static_at}", ""),
+        ("r316_block_element_addr.c", "{head}int main(void)\{ T8 *p = &(T8[2])\{\{\{1\}\},\{\{2\}\}\}[1]; return (int)((uintptr_t)p % 8); \}\n", "5:26: a compound literal: an alignment of 8 past the 1 {automatic_at}", ""),
+        ("r316_typeof_cast_local.c", "{head}int main(void)\{ __typeof__((I16)0) l = 1; return (int)((uintptr_t)&l % 16); \}\n", "5:36: `l`: an alignment of 16 past the 4 {automatic_at}", ""),
+        // the named divergence: Dumper A has no address analysis and refuses the parameter at its declaration
+        ("r302_param_no_address.c", "{head}static int f(I16 v)\{ return v - 1; \}\nint main(void)\{ return f(1); \}\n", "", "5:18: `v`: an alignment of 16 past the 4 an automatic object of its type is placed at (fix queue row 295) is not lowered yet")
+    ]
+    for (row in rows) {
+        t |> equal(both_refuse(row._0, row._1), row._2, row._0)
+        t |> equal(dumper_a_error(row._0), empty(row._2) ? row._3 : replace(row._2, " is not typed yet", " is not lowered yet"), row._0)
+    }
+    // an unnamed parameter is no object anything addresses: neither dumper refuses it
+    t |> equal(both_refuse("r302_param_unnamed.c", "{head}static int f(I16, int k)\{ return k; \}\nint main(void)\{ return f(1, 2); \}\n"), "A converts; C: ")
+}
+
+// the error Dumper A gives the unit `name` under the test folder, its path left out
+def private dumper_a_error(name : string) : string {
+    let path = path_join(test_temp_dir(), name)
+    var d = new Dumper
+    dump_tu(*d, path, target_lp64_linux(), default_clang(), DumpInputs())
+    let error = replace(d.error, "{path}:", "")
+    delete_tu(d.tu)
+    unsafe {
+        delete d
+    }
+    return error
 }
 
 [test(description = "attributes clang ignores at their site or that change nothing for a run - constructor, cleanup, naked and ms_struct on a variable, transparent_union on a struct, annotate, enum_extensibility, flag_enum, format_arg, gcc_struct, no_sanitize, noescape, overloadable, returns_twice, tls_model, unavailable, cold, noinline, always_inline, weak on a definition, section; the neighbours clang accepts of the attributes it rejects - aligned(1), a concatenated section, section, no_sanitize and tls_model on a block's static, weak and cleanup on a parameter, a weak typedef, format and nonnull indexes in bounds, fallthrough before a label, a `weakref` or `alias` the unit never names outside a `sizeof` operand, a shadowing block object or a redeclaration, an object in a section named by a C identifier, an object an `aligned` places past its type's alignment whose address the program never takes - pass through Dumper C, which prints what the native build prints", timeout = 600)]

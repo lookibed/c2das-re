@@ -71,7 +71,7 @@ which clang declares there before the unit, is `unsigned long long`.
 A struct, union or enum specifier gives the type `c_records.das` builds for its tag
 (`ARCHITECTURE_RECORDS.md`), keyed by its identity. The builder refuses, with the place of the
 construct, `file:line:col: <construct> is not typed yet`:
-`_Complex`, `_Atomic`, `_Alignas`, an attribute naming `mode` on a tag (others as section 129 of
+`_Complex`, `_Atomic` (the qualifier and `_Atomic ( type-name )`), `_Alignas`, an attribute naming `mode` on a tag (others as section 129 of
 `ARCHITECTURE_SUBSET.md` types them), `vector_size` or `ext_vector_type` in either spelling (in the specifiers, on a pointer, around a
 parenthesised declarator, after a declarator, a parameter, an old-style parameter's declaration
 or an own header's typedef), `_Atomic` on a pointer or in an array parameter's brackets, and a
@@ -81,11 +81,11 @@ header's typedef it does not type, whose own refusal follows the message.
 
 ## 26. Declarators {#c-types-declarators}
 
-A declarator is read inside-out over its tree (`ARCHITECTURE_PARSER.md` section 17): a pointer
-points at what is built so far, an array holds it, a function returns it with its parameters' types.
-A parameter's type is adjusted (C11 6.7.6.3p7-8) as clang's parameter types are: an array, an array
-of unknown size and a function at the end of its declarator, or a typedef of an array or function
-type used with no declarator of its own, are pointers to the element and to the function.
+A declarator is read inside-out over its tree (`ARCHITECTURE_PARSER.md` section 17): a pointer points at what
+is built so far, an array holds it, a function returns it with its parameters' types; a returned function or
+array is clang's error at the list's `(` (`returns_value`, `'T' (aka '...')` through a typedef name). A
+parameter's type is adjusted (C11 6.7.6.3p7-8) as clang's are: an array, one of unknown size, a function at
+its declarator's end, or such a typedef with no declarator of its own, are pointers to the element and function.
 
 An array's size is an integer constant expression (C11 6.6) from 0 to 2^31 - 1, folded by the one
 evaluator `CTypes.fold` (`c_fold_node`, section 41). A constant below 0 is clang's error, a parameter's
@@ -202,10 +202,10 @@ clang warns and attaches nothing: dropped, as Dumper A drops it.
 
 `packed`, `aligned`, `ms_struct`, `mode`, `vector_size` and `ext_vector_type` are read by the layout
 readers (`ARCHITECTURE_RECORDS.md` section 64) and the type refusal (section 25). The C-IR holds no
-object's alignment: an object an `aligned` (its own largest, or its typedef's) places past its
-type's is refused once a reference takes its address (`raised_alignment`, `first_reference`) - under
-`&`, as the base of a member or element whose address is taken, an array's decay - at its name, a
-parameter's (old-style too) at the attribute. A `section` the target's C runtime calls at startup or
+object's alignment: an object its `aligned` (its own largest, or its typedef's) places past what das
+places it at (`object_alignment_refusal`, `converter/ARCHITECTURE_OBJECT_ALIGNMENT.md`) is refused
+when it has external linkage or a reference takes its address (`raised_alignment`, `first_reference`) - under `&`,
+as the base of a member or element whose address is taken, an array's decay - at its name, a parameter's at its own attribute; a `typeof` names its operand's typedef as clang's type of it writes it (`typeof_type`, `c_written_alignment`); a compound literal is refused at its `(` where `&` or an array's decay lets its address escape (`placed_compound_literal`, `c_literal_escapes`). A `section` the target's C runtime calls at startup or
 exit (`c_startup_section_name`: `.init_array`, `.fini_array`, `.preinit_array`, `.ctors`, `.dtors`,
 `.init`, `.fini`, alone or `.`-suffixed, on linux; `.CRT$X` ones on msvc) on a function or a
 static-storage variable is refused at its name; Dumper A drops it. A `#pragma clang section` places

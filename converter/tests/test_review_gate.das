@@ -10,9 +10,9 @@ require ../int_lit_gate.das
 //! `converter/REVIEW.das`, the import's closure gate: a stand-in closure that requires the clang
 //! binding or Dumper A, by name or path, or names a process-starting function, is reported with
 //! the file and the entry it was reached from; a name in a comment or a string is not; the real
-//! closure from `dumper_c.das` is clean. The `int_lit` writers' check of `converter/REVIEW.das` and
-//! `frontend/REVIEW.das`: a line building an `int_lit` whose value interpolates a `uint64` is
-//! reported; both folders are clean.
+//! closures from every entry are clean, and the engine c_import's macro names is an entry. The
+//! `int_lit` writers' check of `converter/REVIEW.das` and `frontend/REVIEW.das`: a line building an
+//! `int_lit` whose value interpolates a `uint64` is reported; both folders are clean.
 
 // the gate's findings over the stand-in files `files` (name, text) written under a fresh folder,
 // from `entry`, each with the folder cut off
@@ -45,7 +45,7 @@ def test_spawners(t : T?) {
     t |> equal(found, "spawn.das:2: names `run_and_capture`: nothing the import runs starts a process")
 }
 
-[test(description = "the real closure from converter/dumper_c.das is clean")]
+[test(description = "the real closures from converter/dumper_c.das, c_import/c_import.das and c_import/c_import_engine.das are clean")]
 def test_real_closure(t : T?) {
     for (entry in IMPORT_ENTRIES) {
         gate_reset()
@@ -56,6 +56,26 @@ def test_real_closure(t : T?) {
         t |> equal(join(found, "\n"), "", entry)
         t |> success(length(checked) > 10, "{entry}: {length(checked)} files read")
     }
+}
+
+[test(description = "the engine the macro module names is an entry of the closure; a macro naming another engine, or none, is reported")]
+def test_engine_entry(t : T?) {
+    gate_reset()
+    check_engine_entry(IMPORT_MACRO, IMPORT_ENTRIES)
+    t |> equal(join(gate_findings(), "\n"), "")
+    let folder = path_join(test_temp_dir(), "engine_entry")
+    mkdir_rec(folder)
+    let other = path_join(folder, "other.das")
+    fwrite(other, "let public C_IMPORT_ENGINE = \"elsewhere.das\"\n")
+    let none = path_join(folder, "none.das")
+    fwrite(none, "let public ENGINE = \"c_import_engine.das\"\n")
+    gate_reset()
+    check_engine_entry(other, IMPORT_ENTRIES)
+    check_engine_entry(none, IMPORT_ENTRIES)
+    let found = join(gate_findings(), "\n")
+    gate_reset()
+    t |> success(find(found, "other.das:1: names the engine `{folder}/elsewhere.das`, which is no entry of the import's closure") >= 0, found)
+    t |> success(find(found, "none.das: names no engine with `C_IMPORT_ENGINE = \"<file>\"`") >= 0, found)
 }
 
 [test(description = "a require of a module under cbind's folder (cbind/cbind_boost) and a tab after require are reported")]

@@ -1,11 +1,40 @@
 # frontend Architecture - records, unions and enums
 
 Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across the family. It
-describes `c_records.das`, which builds a unit's struct, union and enum types, and what
+describes how the parser reads a struct, union or enum specifier and its body (section 21, `c_parser.das`; its other
+sections are `ARCHITECTURE_PARSER.md`'s), and `c_records.das`, which builds a unit's struct, union and enum types, and what
 `c_types.das`, `c_exprs.das` and `c_ir.das` do with them, so that the C-IR equals Dumper A's
 (`converter/ARCHITECTURE_DUMPER.md` section 3, `docs/c-ir-spec.md` section 3). The layout of a
 record is `ARCHITECTURE_LAYOUT.md`'s. `tests/test_c_records.das` holds each construct under both
 dialects and every refusal with its place.
+
+## 21. Records and enums {#c-records}
+
+A `struct`, `union` or `enum` specifier is the keyword, attributes, a tag, then a body in braces
+and the attributes after it; it has a tag or a body at least, and its node keeps whether it has a
+body, so `struct S {}`, which clang takes, differs from `struct S`. Attributes between the tag and
+the `{` are an error, as in clang. A body opens a nesting level (`ARCHITECTURE_PARSER.md` section 19).
+
+A record body holds member declarations: `__extension__`s, specifiers and qualifiers with no
+storage class, then member declarators, each a declarator, a bit-field width or both, with the
+attributes written before a later one and after each. A member declaration with no declarator is
+an anonymous member, `struct { int a; };` or the `int;` clang warns on alike; a member declaration
+of attributes alone, `__attribute__((packed));`, is one too, as clang takes it. A member declarator
+holds no old-style identifier list; the last one's `;` may be missing before `}`. A `;` alone and
+`_Static_assert` stand among the members. A flexible array member is an array declarator with no
+size, and a member's array takes no qualifier, `static` or `[*]` (`ARCHITECTURE_PARSER.md` section 17); the parser checks no rule on members beyond the grammar (C11 6.7.2.1: a flexible array
+last, a width's value, a bit-field's type), which the checker owns.
+
+An enum body holds enumerators: a name, its attributes, then an optional `=` and constant
+expression; a trailing comma stays, an empty body is an error. An enumerator is an ordinary
+identifier from the end of its own definition on (C11 6.2.1p7), so it shadows a typedef name, and
+in `enum { T = sizeof(T) }` the operand still names the type.
+
+Neither a tag nor a member enters the typedef table: tags and members have name spaces of their
+own, which no ambiguity of the grammar reads. So a tag spelled like a typedef name leaves it a
+type, and a member may share a typedef's name. A record body opens no scope, so an enumerator
+declared in a member's enum binds in the scope around the record, and one declared in a parameter
+list ends with the prototype's scope. Which declaration a tag names is the checker's question.
 
 ## 61. Tags and definitions {#c-records-definitions}
 
