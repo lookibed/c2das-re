@@ -54,7 +54,9 @@ and `unshadow_locals`) runs on the program `prepare_program` reads, so one file 
 program of several are renamed alike; a name that meets no emitted name keeps its spelling. A
 field, an enumerator and a label keep theirs: das spells them qualified or numbered; so does a
 typedef, which das reads beside a module's type of its name. The emitted
-names themselves are then free by construction; the temporaries (`_t<n>`, `_cl<n>`) and the kept
+names themselves are then free by construction: a `#define` constant of such a name keeps its value
+at every use (`#constant-names`), and a function-like macro's def of one takes `<name>_m`, as for any
+taken name; the temporaries (`_t<n>`, `_cl<n>`) and the kept
 floating constants take a name the function or module leaves free.
 
 ### Constant names {#constant-names}
@@ -65,7 +67,7 @@ and numeric conversions) is spelled by the macro's name, through the `_c_` rule 
 keyword (`match` is `_c_match`); a name a builtin module holds a global of (`math`'s `PI`,
 found through `program_for_each_registered_module`) keeps its value, and so does a name the unit
 also declares anywhere (`declared_names`: a file-scope name, an enumerator, any function's parameter
-or block-scope declaration): C macros have no scope, so `#define n 5` inside a function whose
+or block-scope declaration), and so does an emitted name (`is_emitted_name`, `#emitted-names`): C macros have no scope, so `#define n 5` inside a function whose
 parameter is `n` names a value the parameter would shadow in das, and a module `let` of a
 global's name collides with it. The module holds `let private NAME = <value>` for each name
 in first-use order, after its globals (in a cluster's own module, before its `include`s): the

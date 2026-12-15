@@ -52,6 +52,9 @@ def private kind_program(kind : string; names : array<string>) : string {
         } elif (kind == "tag") {
             tops |> push("struct {n} \{ int v; \};\nstruct {n} tg{i} = \{{v}\};\n")
             terms |> push("tg{i}.v")
+        } elif (kind == "define") {
+            tops |> push("#define {n} {v}\n")
+            terms |> push(n)
         } elif (kind == "typedef") {
             tops |> push("typedef int {n};\n{n} td{i} = {v};\n")
             terms |> push("td{i}")
@@ -64,7 +67,7 @@ def private kind_program(kind : string; names : array<string>) : string {
 // redefinition of the library function, so those kinds leave them out
 let LIBRARY_FUNCTIONS <- ["fprintf", "fscanf", "memcpy", "printf", "scanf", "snprintf", "sprintf", "sscanf"]
 
-let KINDS = fixed_array("global", "func", "func0", "param", "local", "tag", "typedef")
+let KINDS = fixed_array("global", "func", "func0", "param", "local", "tag", "typedef", "define")
 
 // `c_text` written as `<dir>/a.c`, with `b.c` beside it for the multi-file path; the C file's path
 def private write_unit(dir, c_text : string) : string {
@@ -95,7 +98,7 @@ def private runs_native(t : T?; c_path, path : string; tiers : array<string>) {
     }
 }
 
-[test(description = "every emitted name, read from EMITTED_NAMES and C_RUNTIME_EXPORTS, as a program's global, function with and without a parameter, parameter, local, record tag and typedef converts on the single-file path through Dumper A and Dumper C and on the multi-file path and prints what the native build prints on interp", timeout = 1200)]
+[test(description = "every emitted name, read from EMITTED_NAMES and C_RUNTIME_EXPORTS, as a program's global, function with and without a parameter, parameter, local, record tag, typedef and object-like macro converts on the single-file path through Dumper A and Dumper C and on the multi-file path and prints what the native build prints on interp", timeout = 1200)]
 def test_every_emitted_name(t : T?) {
     var names <- [for (name in EMITTED_NAMES); name; where name != "main"]
     for (name in C_RUNTIME_EXPORTS) {
@@ -118,8 +121,8 @@ def test_every_emitted_name(t : T?) {
 
 [test(description = "one emitted name per identifier kind in one program prints what the native build prints on the four tiers through both dumpers", timeout = 1200)]
 def test_kinds_four_tiers(t : T?) {
-    let top = "int c2das_empty = 3;\nint c_volatile_load(int x) \{ return x + 1; \}\nint c2das_layout_check(void) \{ return 2; \}\nstatic int pf(int va_i) \{ return va_i + 1; \}\nstruct CVaList \{ int v; \};\nstruct CVaList tg = \{4\};\ntypedef int CStorage;\nCStorage td = 5;\n"
-    let c_path = write_unit(path_join(test_temp_dir(), "four_tiers"), program(top, "int c_argc = 6;\n", "c2das_empty + c_volatile_load(1) + c2das_layout_check() + pf(1) + tg.v + td + c_argc"))
+    let top = "int c2das_empty = 3;\nint c_volatile_load(int x) \{ return x + 1; \}\nint c2das_layout_check(void) \{ return 2; \}\nstatic int pf(int va_i) \{ return va_i + 1; \}\nstruct CVaList \{ int v; \};\nstruct CVaList tg = \{4\};\ntypedef int CStorage;\nCStorage td = 5;\n#define c_long_bits 7\n"
+    let c_path = write_unit(path_join(test_temp_dir(), "four_tiers"), program(top, "int c_argc = 6;\n", "c2das_empty + c_volatile_load(1) + c2das_layout_check() + pf(1) + tg.v + td + c_argc + c_long_bits"))
     for (path in fixed_array("a", "c")) {
         t |> run(path) @(t : T?) {
             runs_native(t, c_path, path, ["interp", "jit", "exe", "aot"])
@@ -148,4 +151,26 @@ def test_library_call_beside_own_function(t : T?) {
             runs_native(t, c_path, path, ["interp", "jit", "exe", "aot"])
         }
     }
+}
+
+[test(description = "a function-like macro named like a c_runtime export beside the C call the emitter maps to that export: the macro's uses take its body and C's qsort the library sort, as natively on the four tiers through both dumpers", timeout = 1200)]
+def test_function_macro_beside_library_call(t : T?) {
+    let c_text = "#include <stdio.h>\n#include <stdlib.h>\n#define c_qsort(a) ((a) + 1)\nstatic int cmp(const void *a, const void *b) \{ return *(const int *)a - *(const int *)b; \}\nint main(void) \{ int a[3] = \{3, 1, 2\}; qsort(a, 3, sizeof(int), cmp); printf(\"%d %d %d %d\\n\", a[0], a[1], a[2], c_qsort(a[2])); return 0; \}\n"
+    let c_path = write_unit(path_join(test_temp_dir(), "macro_c_qsort"), c_text)
+    for (path in fixed_array("a", "c")) {
+        t |> run(path) @(t : T?) {
+            runs_native(t, c_path, path, ["interp", "jit", "exe", "aot"])
+        }
+    }
+}
+
+[test(description = "a #define constant named like an emitted name keeps its value at every use and the module declares no let of it; a constant of a free name is its let", timeout = 1200)]
+def test_define_text(t : T?) {
+    let c_path = write_unit(path_join(test_temp_dir(), "define_text"), program("#define c2das_empty 8\n#define PLAIN 9\n", "", "c2das_empty * 2 + PLAIN"))
+    let res <- convert(c_path, path_join(dir_name(c_path), "a"), "linux", "", "")
+    t |> equal(res.error, "")
+    let text = fexist(res.das_path) ? fread(res.das_path) : ""
+    t |> success(find(text, "let private c2das_empty") < 0, text)
+    t |> success(find(text, "let private PLAIN = 9") >= 0, text)
+    t |> success(find(text, "8 * 2 + PLAIN") >= 0, text)
 }

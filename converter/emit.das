@@ -436,6 +436,10 @@ def emitted_names : table<string> {
     return <- names
 }
 
+//! Whether `name` is one of `emitted_names`, which a `#define` constant's `let` would redeclare or make
+//! ambiguous: such a constant keeps its value at every use (`named_constant`).
+def is_emitted_name(name : string) : bool => name != "main" && (has_value(EMITTED_NAMES, name) || has_value(C_RUNTIME_EXPORTS, name))
+
 let PREC_PRIMARY = 14
 let PREC_UNARY = 13
 let PREC_MUL = 12
@@ -4327,11 +4331,12 @@ let private CONSTANT_OPS <- {"add", "sub", "mul", "div", "rem", "shl", "shr", "b
 
 // the `#define` constant `macro` in place of its value `e`: the module's `let` of that name holds
 // the value spelled at the first use; a use spelling another value (the macro redefined, or its
-// type another), or of a name the unit also declares, keeps the value
+// type another), or of a name the unit also declares or an emitted name (`is_emitted_name`), keeps
+// the value
 [arch(at="ARCHITECTURE_EMITTER_TEXT.md#constant-names")]
 def private named_constant(var em : Emitter; macro : string; e : Em) : Em {
     let name = reserved_rename(macro)
-    if (builtin_global(em, name) || key_exists(em.prog.declared_names, macro)) {
+    if (builtin_global(em, name) || key_exists(em.prog.declared_names, macro) || is_emitted_name(name)) {
         return e
     }
     let have = em.constants?[name] ?? ""
