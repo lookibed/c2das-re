@@ -238,7 +238,7 @@ def private folded_read(r : CIr; x : CirExpr?) : CirExpr? {
         return c_float_node(r, r.const_folds[at], u)
     }
     let v = r.read_folds?[at] ?? 0l
-    return new CirExpr(e = "int_lit", t = u, v = r.pool[unq(r, u)].is_signed ? "{v}" : "{uint64(v)}")
+    return new CirExpr(e = "int_lit", t = u, v = int_lit_text(v, int(c_size_of(r, u)) * 8, r.pool[unq(r, u)].is_signed))
 }
 
 //! Folded value `f` clamped to the range of integer pool type `t` into `v`, as clang clamps a
