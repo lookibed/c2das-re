@@ -1063,69 +1063,188 @@ def private elided_comma(ex : PpExpander; pp : Preprocessor; m, d, i, hi : int) 
     return pp.macro_body[i + 1].kind == int(PpTok.HASHHASH) && param_of(pp, m, pp.macro_body[i + 2]) == length(pp.macros[m].params) - 1
 }
 
+//! The paste state of one replacement, clang's stream rule over its tokens (`TokenLexer`): a `##`
+//! of the body is an operator when a token is before it that is no operator's right-hand side, and
+//! the operator's right-hand side is the next token, a `##` included; `op` the body index of the
+//! operator waiting for its right-hand side, `held` that of a `##` taken as a token and held until
+//! the next element shows clang's substitution does not drop it, `held_op` the operator it is the
+//! right-hand side of (-1 for none), `start` the length of `out` when the replacement began.
+struct private HashRun {
+    start : int
+    op : int = -1
+    held : int = -1
+    held_op : int = -1
+}
+
+//! the held `##` appended to `out`: pasted onto the last token as its operator's right-hand side,
+//! which keeps both on a failed paste, or as a token when it has no operator
+[arch(at="ARCHITECTURE_EXPAND.md#pp-paste")]
+def private commit_held(var ex : PpExpander; var pp : Preprocessor; call : int; var out : array<PpOutToken>; var run : HashRun) {
+    return if (run.held < 0)
+    let t = body_token(pp.macro_body[run.held])
+    if (run.held_op >= 0) {
+        paste(ex, pp, call, run.held_op, out, t)
+    } else {
+        out |> push(t)
+    }
+    run.held = -1
+}
+
+//! the `##` last in the stream dropped, as clang drops it for an empty operand after it: the held
+//! one, its operator waiting again, or else the waiting operator; true when that operator went
+[arch(at="ARCHITECTURE_EXPAND.md#pp-paste")]
+def private drop_hashhash(var run : HashRun) : bool {
+    if (run.held >= 0) {
+        run.held = -1
+        run.op = run.held_op
+        return false
+    }
+    let dropped = run.op >= 0
+    run.op = -1
+    return dropped
+}
+
+//! the `##` at body index `i` met in the stream: the waiting operator's right-hand side, held; after
+//! a placemarker's operator, which clang's substitution eats, read afresh; an operator when a token
+//! is before it, else a token, held
+[arch(at="ARCHITECTURE_EXPAND.md#pp-paste")]
+def private hashhash_met(var ex : PpExpander; var pp : Preprocessor; call, i : int; var out : array<PpOutToken>; var run : HashRun) {
+    if (run.op >= 0 && run.held < 0) {
+        if (out[length(out) - 1].tok.kind != PLACEMARKER) {
+            run.held = i
+            run.held_op = run.op
+            run.op = -1
+            return
+        }
+        out |> pop()
+        run.op = -1
+    }
+    commit_held(ex, pp, call, out, run)
+    if (length(out) > run.start) {
+        run.op = i
+    } else {
+        run.held = i
+        run.held_op = -1
+    }
+}
+
 //! `__VA_OPT__ ( ... )` at body index `i` of `m` appended to `out` as an operand, its contents
-//! replaced when the variadic argument expands to a token (`va_opt_content`); the body index past its
-//! `)` and the space of the token after it (`va_opt_tail_space`)
+//! replaced when the variadic argument expands to a token (`va_opt_content`); empty, it eats the
+//! `##` after it when a `##` before it is pending, and drops the `##` before it when none is after
+//! it; the body index past what it took and the space of the token after it (`va_opt_tail_space`)
 [arch(at="ARCHITECTURE_EXPAND.md#pp-substitute")]
-def private append_va_opt(var ex : PpExpander; var pp : Preprocessor; m, d, call, op, i, hi : int; paste_before, space : bool;
-                          var out : array<PpOutToken>) : tuple<next : int; space : bool> {
+def private append_va_opt(var ex : PpExpander; var pp : Preprocessor; m, d, call, i, hi : int; beside, space : bool;
+                          var out : array<PpOutToken>; var run : HashRun) : tuple<next : int; space : bool> {
     let close = closing_paren(pp, i + 1, hi)
     var content <- va_opt_content(ex, pp, m, d, call, i + 2, close)
     let tail = va_opt_tail_space(pp, content, i + 2, close)
     let paste_after = close + 1 < hi && pp.macro_body[close + 1].kind == int(PpTok.HASHHASH)
-    append_operand(ex, pp, call, op, out, content, 0, length(content), paste_before, paste_after, (space || (tail && empty(content))) && !paste_before)
-    if (paste_after && !empty(content) && out[length(out) - 1].tok.kind == PLACEMARKER) {
-        out[length(out) - 1].tok.has_space = out[length(out) - 1].tok.has_space || tail
+    var next = close + 1
+    if (empty(content) && paste_after && (run.op >= 0 || run.held >= 0)) {
+        next++
+    } elif (empty(content) && beside && !paste_after) {
+        drop_hashhash(run)
+    } else {
+        let pastes = run.op >= 0 && run.held < 0
+        let op = run.op
+        commit_held(ex, pp, call, out, run)
+        append_operand(ex, pp, call, op, out, content, 0, length(content), pastes, paste_after, (space || (tail && empty(content))) && !beside)
+        run.op = -1
+        if (paste_after && !empty(content) && out[length(out) - 1].tok.kind == PLACEMARKER) {
+            out[length(out) - 1].tok.has_space = out[length(out) - 1].tok.has_space || tail
+        }
     }
     let next_space = (space && only_placemarkers(content)) || tail
     recycle(ex, content)
-    return (next = close + 1, space = next_space)
+    return (next = next, space = next_space)
+}
+
+//! empty parameter `p` of `m` beside `##` in slot `d`, as clang's substitution reads it by kind: with
+//! a `##` after it while a `##` before it is pending, it eats the one after (1); with none after, it
+//! drops the `##` last in the stream (`drop_hashhash`), and the GNU comma before it when it was the
+//! waiting operator's left-hand side and the call wrote no variadic argument (0); else -1, a placemarker
+[arch(at="ARCHITECTURE_EXPAND.md#pp-paste")]
+def private empty_operand(ex : PpExpander; pp : Preprocessor; m, d, p : int; beside, paste_after : bool; var out : array<PpOutToken>; var run : HashRun) : int {
+    return 1 if (paste_after && (run.op >= 0 || run.held >= 0))
+    return -1 if (!beside || paste_after)
+    let last_param = pp.macros[m].variadic && p == length(pp.macros[m].params) - 1
+    if (drop_hashhash(run) && last_param && ex.inv[d].elided && !empty(out) && out[length(out) - 1].tok.kind == int(PpTok.COMMA)) {
+        out |> pop()
+    }
+    return 0
+}
+
+//! `#` at body index `i` of `m` before a parameter or `__VA_OPT__ ( ... )` appended to `out`: the
+//! string literal of the argument or content as written (`stringified`), with the space of the `#`
+//! or the pending one, the right-hand side of a waiting operator; the body index past it, -1 with
+//! nothing appended when no operand follows
+[arch(at="ARCHITECTURE_EXPAND.md#pp-substitute")]
+def private append_stringified(var ex : PpExpander; var pp : Preprocessor; m, d, call, i, hi : int; space : bool;
+                               var out : array<PpOutToken>; var run : HashRun) : int {
+    let b = pp.macro_body[i]
+    var s : PpOutToken
+    var next = i + 2
+    let p = param_of(pp, m, pp.macro_body[i + 1])
+    if (p >= 0) {
+        s = stringified(ex, pp, ex.inv[d].raw, ex.inv[d].raw_at[p], ex.inv[d].raw_at[p + 1], body_token(b))
+    } elif (va_opt_at(pp, m, i + 1, hi)) {
+        let close = closing_paren(pp, i + 2, hi)
+        var content <- va_opt_content(ex, pp, m, d, call, i + 3, close)
+        s = stringified(ex, pp, content, 0, length(content), body_token(b))
+        recycle(ex, content)
+        next = close + 1
+    } else {
+        return -1
+    }
+    s.tok.has_space = b.has_space || space
+    let pastes = run.op >= 0 && run.held < 0
+    let op = run.op
+    commit_held(ex, pp, call, out, run)
+    append_token(ex, pp, call, op, out, s, pastes)
+    run.op = -1
+    return next
 }
 
 //! the replacement of body indices `lo .. hi` of `m` into `out` (C11 6.10.3.1-3): `#` stringifies
-//! an argument as written, an operand of `##` is its argument as written, any other parameter its
-//! argument expanded, and `__VA_OPT__ ( ... )` its content when the variadic argument expands to
-//! a token; clang's leading-space rule throughout
+//! an argument as written, a parameter beside `##` is its argument as written, any other parameter
+//! its argument expanded, and `__VA_OPT__ ( ... )` its content when the variadic argument expands to
+//! a token; a token pastes when it is an operator's right-hand side by the stream rule (`HashRun`),
+//! and an empty operand takes a `##` by kind (`empty_operand`); an operator left waiting at the end
+//! (`N(a,b) a ## ## b` of `N(1,)`) is dropped with no diagnostic, as C17 6.10.3.3p3 leaves it
+//! undefined and clang reads past the replacement there; clang's leading-space rule throughout
 [arch(at="ARCHITECTURE_EXPAND.md#pp-substitute")]
 def private substitute(var ex : PpExpander; var pp : Preprocessor; m, d, call, lo, hi : int; var out : array<PpOutToken>) {
     var space = false
+    var run = HashRun(start = length(out))
     var i = lo
     while (i < hi) {
         let b = pp.macro_body[i]
-        let paste_before = i > lo && pp.macro_body[i - 1].kind == int(PpTok.HASHHASH)
-        if (b.kind == int(PpTok.HASHHASH) || (paste_before && elided_comma(ex, pp, m, d, i, hi))) {
+        let beside = i > lo && pp.macro_body[i - 1].kind == int(PpTok.HASHHASH)
+        let pastes = run.op >= 0 && run.held < 0
+        let op = run.op
+        if (beside && elided_comma(ex, pp, m, d, i, hi)) {
+            drop_hashhash(run)
+            i += 3
+            continue
+        }
+        if (b.kind == int(PpTok.HASHHASH)) {
+            hashhash_met(ex, pp, call, i, out, run)
             i++
             continue
         }
-        let op = i - 1
-        if ((i > lo || ex.va_opt > 0) && !paste_before && b.has_space) {
+        if ((i > lo || ex.va_opt > 0) && !beside && b.has_space) {
             space = true
         }
         if (b.kind == int(PpTok.HASH) && pp.macros[m].function_like && i + 1 < hi) {
-            var s : PpOutToken
-            var next = i + 2
-            let p = param_of(pp, m, pp.macro_body[i + 1])
-            if (p >= 0) {
-                s = stringified(ex, pp, ex.inv[d].raw, ex.inv[d].raw_at[p], ex.inv[d].raw_at[p + 1], body_token(b))
-            } elif (va_opt_at(pp, m, i + 1, hi)) {
-                let close = closing_paren(pp, i + 2, hi)
-                var content <- va_opt_content(ex, pp, m, d, call, i + 3, close)
-                s = stringified(ex, pp, content, 0, length(content), body_token(b))
-                recycle(ex, content)
-                next = close + 1
-            } else {
-                next = -1
-            }
+            let next = append_stringified(ex, pp, m, d, call, i, hi, space, out, run)
             if (next >= 0) {
-                s.tok.has_space = b.has_space || space
                 space = false
-                append_token(ex, pp, call, op, out, s, paste_before)
                 i = next
                 continue
             }
         }
         if (va_opt_at(pp, m, i, hi)) {
-            let done = append_va_opt(ex, pp, m, d, call, op, i, hi, paste_before, space, out)
+            let done = append_va_opt(ex, pp, m, d, call, i, hi, beside, space, out, run)
             i = done.next
             space = done.space
             continue
@@ -1135,7 +1254,11 @@ def private substitute(var ex : PpExpander; var pp : Preprocessor; m, d, call, l
             var t = body_token(b)
             t.tok.has_space = t.tok.has_space || space
             space = false
-            append_token(ex, pp, call, op, out, t, paste_before)
+            if (run.held >= 0) {
+                commit_held(ex, pp, call, out, run)
+            }
+            append_token(ex, pp, call, op, out, t, pastes)
+            run.op = -1
             i++
             continue
         }
@@ -1143,15 +1266,20 @@ def private substitute(var ex : PpExpander; var pp : Preprocessor; m, d, call, l
         i++
         let lo_raw = ex.inv[d].raw_at[p]
         let hi_raw = ex.inv[d].raw_at[p + 1]
-        let gnu_comma = (paste_before && pp.macros[m].variadic && p == length(pp.macros[m].params) - 1 && !empty(out)
-            && out[length(out) - 1].tok.kind == int(PpTok.COMMA) && !(hi_raw == lo_raw && paste_after))
+        let taken = hi_raw == lo_raw ? empty_operand(ex, pp, m, d, p, beside, paste_after, out, run) : -1
+        if (taken >= 0) {
+            i += taken
+            continue
+        }
+        if (run.held >= 0) {
+            commit_held(ex, pp, call, out, run)
+        }
+        let gnu_comma = pastes && pp.macros[m].variadic && p == length(pp.macros[m].params) - 1 && out[length(out) - 1].tok.kind == int(PpTok.COMMA)
         let copied = length(out)
-        if (gnu_comma && ex.inv[d].elided) {
-            out |> pop()
-        } elif (gnu_comma) {
+        if (gnu_comma) {
             append_operand(ex, pp, call, op, out, ex.inv[d].raw, lo_raw, hi_raw, false, paste_after, false)
-        } elif (paste_before || paste_after) {
-            append_operand(ex, pp, call, op, out, ex.inv[d].raw, lo_raw, hi_raw, paste_before, paste_after, space && !paste_before)
+        } elif (beside || paste_after) {
+            append_operand(ex, pp, call, op, out, ex.inv[d].raw, lo_raw, hi_raw, pastes, paste_after, space && !beside)
         } else {
             let r = expanded_arg(ex, pp, d, p, call)
             append_operand(ex, pp, call, op, out, ex.inv[d].exp, r.x, r.y, false, false, space)
@@ -1159,9 +1287,11 @@ def private substitute(var ex : PpExpander; var pp : Preprocessor; m, d, call, l
                 out[length(out) - (r.y - r.x)].tok.has_space = space
             }
         }
+        run.op = -1
         mark_copies(ex, out, copied, call, p)
         space = space && hi_raw == lo_raw
     }
+    commit_held(ex, pp, call, out, run)
 }
 
 //! the tokens of `out` from `from` on, an argument's tokens substituted for parameter `k` of
