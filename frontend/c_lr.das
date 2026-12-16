@@ -335,7 +335,7 @@ def private type_start(cp : CParser; t : int) : bool {
         || (k == int(CTok.IDENTIFIER) && c_is_typedef(cp, tok.sym)))
 }
 
-//! token `t`, right after a `(`, starts a parenthesised type name, as the RD parser's `paren_type_at` decides it
+//! token `t`, right after a `(`, starts a parenthesised type name, as the RD parser decides it: `_Alignas` starts none
 def private paren_type_start(cp : CParser; t : int) : bool => cp.unit.toks[min(t, cp.last)].kind != int(CTok.ALIGNAS) && type_start(cp, t)
 
 //! The class bits of a token kind the adapter reads in `SCAN_CLASS` (`#c-lr-lexer`): it starts a
@@ -1292,7 +1292,7 @@ def private attributed_name(lx : CLrLexer; last, t : int) : bool {
     let b = lx.nest[last]
     let sym = lx.cp.unit.toks[t].sym
     return (b.kind == CLrNest.DECL && !b.file && !b.member && !b.old_style && !b.for_init && kind_at(lx, b.at) == int(CTok.ATTRIBUTE)
-        && sym >= 0 && sym < length(lx.cp.scopes.binding) && lx.cp.scopes.binding[sym] == CBinding.ORDINARY)
+        && c_binding(lx.cp, sym) == CBinding.ORDINARY)
 }
 
 //! the specifiers of the top bracket ended at token `t` of kind `k`: -3 with its declarator part begun, or -1
@@ -1695,7 +1695,7 @@ def private keep_scope_bindings(var cp : CParser) {
     let mark = cp.scopes.marks[length(cp.scopes.marks) - 1]
     for (at in range(mark, length(cp.scopes.undo))) {
         let sym = cp.scopes.undo[at].sym
-        cp.prototype_bindings |> push(int2(sym, cp.scopes.enumerator[sym] ? C_PROTOTYPE_ENUMERATOR : int(cp.scopes.binding[sym]))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
+        cp.prototype_bindings |> push(int2(sym, c_prototype_binding(cp.scopes.word[sym]))) // nolint:PERF006 - one array for every prototype's run, grown by doubling
     }
 }
 
