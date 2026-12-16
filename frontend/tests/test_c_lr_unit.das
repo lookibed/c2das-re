@@ -324,7 +324,8 @@ def private text_unit(text : string; lr : bool) : string {
 // label's missing `:` (S29-l), a missing `)` (S29-p), `]` (S29-b) or builtin's `,` (S29-k), a missing expression (S29-e, S29-x), the tokens after a tag's body (S29-g, S29-h), an error at the end of
 // input past trailing blanks, comments, empty lines and splices (S29-z), an old-style definition's undeclared
 // parameter, the last first, before its declarator's redefinition (S29-r), a missing `(` (S29-q), `do`'s `while` (S29-v), conditional's `:` (S29-c) or `}` (S29-y), an enumerator's value ending in a string literal before a bad byte (RF32-e) and a storage class or function specifier after a type name's
-// specifiers (S29-n); the third
+// specifiers (S29-n), and an old-style declaration list's enumerators, which its later declarations see and its body
+// does not, a typedef name they shadow a type again there (KNRA, clang 22.1.8 -std=gnu17 linux); the third
 // field both parsers' error, "" for a unit both take with equal trees: a missing `;`, label `:`, `)`, `]`, builtin's `,` or expression in clang's text
 // at clang's place, other missing tokens in the repo's `expected <what>, got <token>` convention
 let private CLANG_UNIT_ROWS = fixed_array(
@@ -838,6 +839,19 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("int f(a, b) enum \{ a \} b, a; \{ return 0; \}\n", "RDFIX2-a7 1:27: redefinition of parameter 'a'", "error: t.c:1:27: expected a parameter declared once, got 'a'"),
     ("int f(a) enum \{ b \} a; int b; \{ return 0; \}\n", "RDFIX2-a9 1:28: redefinition of parameter 'b'", "error: t.c:1:28: expected a parameter declared once, got 'b'"),
     ("int f(a, b) enum \{ a \} b; int a[2]; \{ return 0; \}\n", "RDFIX2-a12 1:31: redefinition of parameter 'a'", "error: t.c:1:31: expected a parameter declared once, got 'a'"),
+    ("int g(a) enum \{ E \} a; \{ int E = 1; return E; \}\n", "KNRA-dm06 accepted", ""),
+    ("typedef int T; int g(a) enum \{ T \} a; \{ T x = 0; return x; \}\n", "KNRA-dm09 accepted", ""),
+    ("int g(a) enum \{ E \} a; \{ typedef int E; E x = 0; return x; \}\n", "KNRA-dm15 accepted", ""),
+    ("int g(a) enum \{ E \} a; \{ enum \{ E \}; return E; \}\n", "KNRA-dm18 accepted", ""),
+    ("int g(a) struct S \{ enum \{ E \} m; \} a; \{ int E = 1; return E; \}\n", "KNRA-fx04 accepted", ""),
+    ("int g(a) enum \{ E \} a; \{ return (int)sizeof(enum \{ E \}); \}\n", "KNRA-fx05 accepted", ""),
+    ("typedef int T; int g(a, b) enum \{ T \} a; int b[T + 1]; \{ T x = b[0]; return x; \}\n", "KNRA-fx06 accepted", ""),
+    ("typedef int T; int g(a) enum \{ T \} a; \{ return (T)a; \}\n", "KNRA-h10 accepted", ""),
+    ("typedef int T; int g(a) enum \{ T \} a; \{ T: return a; \}\n", "KNRA-h14 accepted", ""),
+    ("typedef int T; int g(a, b) T a; enum \{ T \} b; \{ T c = a; return c + b; \}\n", "KNRA-h20 accepted", ""),
+    ("int g(a, b) enum \{ E \} a; int b; \{ int E = b; return E + a; \}\n", "KNRA-h31 accepted", ""),
+    ("int g(a) enum \{ E \} a; \{ __attribute__((unused)) E = 1; return 0; \}\n", "KNRA-fx01 1:50: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int",
+     "error: t.c:1:50: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
     ("int x; void f(void)\{ __attribute__((unused)) x = 1; \}\n", "S30-a1 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
     ("void f(void)\{ int x; __attribute__((unused)) x y; \}\n", "S30-a2 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
     ("int x; void f(void)\{ __attribute__((unused)) x; \}\n", "S30-a3 1:46: expected identifier or '('", "error: t.c:1:46: expected identifier or '('"),
@@ -947,7 +961,7 @@ def private bare_unit(text : string; lr : bool) : string {
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, a block item of attributes alone before an ordinary name and its look-alikes elsewhere, a parameter list whose first name no `,` or `)` follows (an unknown type name, not an identifier list), a `typeof` with no `(`, a tag's body the end of input ends, names redeclared after an inner scope closed, enumerator redefinitions, `_Atomic(` types, parameters' refused words, untyped parameters and block items, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)`, `]`, builtin's `,` or expression, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, an old-style declaration list's enumerators its body does not see, a block item of attributes alone before an ordinary name and its look-alikes elsewhere, a parameter list whose first name no `,` or `)` follows (an unknown type name, not an identifier list), a `typeof` with no `(`, a tag's body the end of input ends, names redeclared after an inner scope closed, enumerator redefinitions, `_Atomic(` types, parameters' refused words, untyped parameters and block items, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)`, `]`, builtin's `,` or expression, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
