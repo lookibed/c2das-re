@@ -7174,26 +7174,28 @@ def private literal_kept(var d : Dumper; x : CirExpr?) : bool {
 }
 
 // a union's initializer: clang names the member it initializes under `field` and gives at
-// most one child, none for `{}`, which leaves the union zero
+// most one child, none for `{}`, which leaves the union zero; a `field` named `""` is an
+// anonymous member (C11 6.7.2.1p13), the one of the child's record type
 def private dump_union_init(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : CirExpr? {
     var x = new CirExpr(e = "init_list", t = t)
     if (child_count(js) == 0) {
         return x
     }
     let name = js?["field"]?["name"] ?? ""
-    if (empty(name)) {
-        fail(d, "an initializer of an anonymous member of a union is not dumped yet", at)
-        delete_expr(x)
-        return null
-    }
-    let pos = member_index(d, t, name, -1)
-    if (pos < 0 || child_count(js) != 1) {
+    if (child_count(js) != 1) {
         fail(d, "a union initializer of {child_count(js)} values for member `{name}` is not dumped yet", at)
         delete_expr(x)
         return null
     }
     var v = child_expr(d, js?["inner"], 0)
     if (v == null) {
+        delete_expr(x)
+        return null
+    }
+    let pos = member_index(d, t, name, v.t)
+    if (pos < 0) {
+        fail(d, "a union initializer for member `{name}`, which the union does not hold, is not dumped yet", at)
+        delete_expr(v)
         delete_expr(x)
         return null
     }

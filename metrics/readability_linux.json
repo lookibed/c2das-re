@@ -2,7 +2,7 @@
   "inputs": {
     "c_testsuite": 211,
     "csmith": 182,
-    "gcc_torture": 1254,
+    "gcc_torture": 1255,
     "lua": 24,
     "perf": 221
   },
@@ -1523,6 +1523,7 @@
     "gcc_torture/pr86659-2": {"c_function": 0, "goto": 0, "label": 0, "literal_named": 0, "pointer_arith": 0, "pointer_index": 0, "reinterpret": 0, "unsafe_block": 0, "unsafe_expr": 0, "while_rangeable": 0},
     "gcc_torture/pr86714": {"c_function": 1, "goto": 0, "label": 0, "literal_named": 0, "pointer_arith": 1, "pointer_index": 0, "reinterpret": 5, "unsafe_block": 0, "unsafe_expr": 2, "while_rangeable": 0},
     "gcc_torture/pr86844": {"c_function": 2, "goto": 0, "label": 0, "literal_named": 0, "pointer_arith": 0, "pointer_index": 9, "reinterpret": 9, "unsafe_block": 0, "unsafe_expr": 0, "while_rangeable": 0},
+    "gcc_torture/pr87053": {"c_function": 1, "goto": 0, "label": 0, "literal_named": 0, "pointer_arith": 0, "pointer_index": 0, "reinterpret": 0, "unsafe_block": 0, "unsafe_expr": 0, "while_rangeable": 0},
     "gcc_torture/pr87290": {"c_function": 0, "goto": 0, "label": 0, "literal_named": 0, "pointer_arith": 0, "pointer_index": 0, "reinterpret": 0, "unsafe_block": 0, "unsafe_expr": 0, "while_rangeable": 0},
     "gcc_torture/pr87623": {"c_function": 1, "goto": 0, "label": 0, "literal_named": 0, "pointer_arith": 0, "pointer_index": 0, "reinterpret": 0, "unsafe_block": 0, "unsafe_expr": 0, "while_rangeable": 0},
     "gcc_torture/pr88693": {"c_function": 5, "goto": 0, "label": 0, "literal_named": 0, "pointer_arith": 0, "pointer_index": 1, "reinterpret": 5, "unsafe_block": 0, "unsafe_expr": 0, "while_rangeable": 0},
@@ -1901,7 +1902,7 @@
     "perf/va_forward@while": {"c_function": 2, "goto": 0, "label": 0, "literal_named": 0, "pointer_arith": 0, "pointer_index": 0, "reinterpret": 0, "unsafe_block": 0, "unsafe_expr": 0, "while_rangeable": 2}
   },
   "totals": {
-    "c_function": 17291,
+    "c_function": 17292,
     "goto": 1986,
     "label": 1983,
     "literal_named": 32911,
