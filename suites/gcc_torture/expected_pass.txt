@@ -4,6 +4,7 @@
 20000121-1
 20000205-1
 20000217-1
+20000223-1
 20000224-1
 20000225-1
 20000227-1
@@ -244,6 +245,7 @@
 20040705-2
 20040706-1
 20040707-1
+20040709-1
 20040805-1
 20040820-1
 20040823-1
@@ -582,6 +584,7 @@ alias-1
 alias-access-path-1
 alias-access-path-2
 align-1
+align-2
 align-3
 anon-1
 arith-1
@@ -679,6 +682,10 @@ mayalias-2
 mayalias-3
 memchr-1
 memcpy-1
+memcpy-2
+memset-1
+memset-2
+memset-3
 memset-4
 minmaxcmp-1
 mode-dependent-address
@@ -1198,17 +1205,21 @@ shiftopt-1
 signed1bitfield-1
 ssad-run
 stdarg-4
+strcmp-1
+strcpy-1
 strcpy-2
 strct-stdarg-1
 strct-varg-1
 string-opt-17
 string-opt-5
+strlen-1
 strlen-2
 strlen-3
 strlen-4
 strlen-5
 strlen-6
 strlen-7
+strncmp-1
 struct-aliasing-1
 struct-ini-1
 struct-ini-2

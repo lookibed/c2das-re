@@ -104,5 +104,8 @@ def test_float_folds_c(t : T?) {
     t |> run("a const integer local whose initializer clang folds in a FENV_ROUND direction - a conversion of a floating `?:` to unsigned among them - reads as the fold beside its double twin, an inexact one under FENV_ACCESS ON computed at run time, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_int_reads")
     }
+    t |> run("an integer constant expression with a long double operand - an enumerator, an array bound, a case label - the layout of the type as an array bound and in an expression, and a long double literal under each FENV_ROUND direction, FENV_ACCESS ON or not, are the -mlong-double-64 native build's on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_ld64")
+    }
     rmdir_rec(work_root)
 }

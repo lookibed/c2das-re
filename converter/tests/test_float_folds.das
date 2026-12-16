@@ -84,11 +84,6 @@ def private nan_sign_free(ln : string) : string {
 // TEMPORARY: fix queue rows 294 and 307
 let NAN_SIGN_ROWS_294_307 <- ["lnan_mulm1"]
 
-// the native lines Dumper A prints otherwise on every tier, with what it prints: a comparison of a
-// `long double` sum with a `long double` literal clang's evaluator folds to nearest under FE_UPWARD
-// TEMPORARY: fix queue row 349
-let COMPARISON_ROW349 <- {"cmp_bll 0" => "cmp_bll 1"}
-
 // the name output line `ln` begins with
 def private line_name(ln : string) : string {
     let at = find(ln, " ")
@@ -97,7 +92,7 @@ def private line_name(ln : string) : string {
 
 // fixture `name` converted through `dumper` (Dumper A by default) and run on the four tiers against its native build
 // (the pinned clang, -O0, `long double` the C-IR's double): each tier prints what it prints but for the lines
-// `AOT_NAN_SIGN`, `BACKEND_ZERO_DIV`, `NAN_SIGN_ROWS_294_307` and `COMPARISON_ROW349` name
+// `AOT_NAN_SIGN`, `BACKEND_ZERO_DIV` and `NAN_SIGN_ROWS_294_307` name
 def private tiers_native(t : T?; work_root, name : string; dumper : string = "a") {
     let native = native_run(default_clang(), ["-w", "-funsigned-char", "-mlong-double-64", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0)
     t |> equal(native.built, true, native.output)
@@ -112,7 +107,7 @@ def private tiers_native(t : T?; work_root, name : string; dumper : string = "a"
         t |> equal(length(have), length(want), "{name} {dumper} {tier}: {out}")
         for (w, h in want, have) {
             let sign_free = NAN_SIGN_ROWS_294_307 |> has_value(line_name(w))
-            let line = dumper == "a" ? COMPARISON_ROW349?[w] ?? tier_line(tier, w) : tier_line(tier, w)
+            let line = tier_line(tier, w)
             t |> equal(sign_free ? nan_sign_free(h) : h, sign_free ? nan_sign_free(line) : line, "{name} {dumper} {tier}")
         }
     }
@@ -155,11 +150,14 @@ def test_float_folds(t : T?) {
     t |> run("const integer locals of conversions and shifts clang folds, a `_Bool` from a floating constant among them in a unit spelling FENV_ROUND, convert and read as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_int")
     }
-    t |> run("a function's long double const scalars and constant aggregates fold as the double they are in each FENV_ROUND direction, a sizeof of the type 8, an inexact one under FENV_ACCESS ON computed at run time as its double twin, as the -mlong-double-64 native build on the four tiers (a long double comparison under FE_UPWARD: TEMPORARY fix queue row 349)") @(t : T?) {
+    t |> run("a function's long double const scalars and constant aggregates fold as the double they are in each FENV_ROUND direction, a sizeof of the type 8, an inexact one under FENV_ACCESS ON computed at run time as its double twin, a comparison of long double literals under FE_UPWARD among them, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_long_double")
     }
     t |> run("a const integer local whose initializer clang folds in a FENV_ROUND direction - a conversion of a floating `?:` to unsigned among them - reads as the fold beside its double twin, an inexact one under FENV_ACCESS ON computed at run time, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_int_reads")
+    }
+    t |> run("an integer constant expression with a long double operand - an enumerator, an array bound, a case label - the layout of the type as an array bound and in an expression, and a long double literal under each FENV_ROUND direction, FENV_ACCESS ON or not, are the -mlong-double-64 native build's on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_ld64")
     }
     t |> run("a const enum local whose initializer clang folds in a FENV_ROUND direction reads as the fold, an inexact one under FENV_ACCESS ON computed at run time, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_enum_reads")
