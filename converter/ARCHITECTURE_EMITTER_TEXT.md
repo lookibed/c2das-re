@@ -44,7 +44,10 @@ and with every public name of the c_runtime modules it requires (`C_RUNTIME_EXPO
 they are `emitted_names`, C `main` aside (the wrapper's `c_main`). A function or object the
 program defines, or a record or enum, named like one takes the first numbered name no
 identifier of the program spells (`c2das_empty1`), and so does every declaration and reference
-of that name, a parameter's or local's of it included, so C's scopes stay as they were; a function
+of that name in its own C name space: a record's tag and the typedefs of its name, apart from an
+object's or function's declarations and references, a parameter's or local's of it included (C's
+`struct printf` beside a call of `printf`), so C's scopes stay as they were. A record the `_c_` rule
+takes (`struct printf` is `_c_printf`, `ARCHITECTURE_EMITTER.md`) is renamed by that rule alone; a function
 of parameters is no exception, since das would bind the emitter's call of the c_runtime name to it
 (a program's `c_qsort` took C's `qsort` call; a call macro's name, `cstr`, too); a
 parameter or local alone of such a name takes the first numbered name its function leaves free.

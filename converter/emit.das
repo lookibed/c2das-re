@@ -8991,17 +8991,19 @@ def private unshadow_stmt(var w : ScopeWalk; var st : CirStmt?) {
 
 // a record or enum of the program, or a function or object it defines, named like an emitted name
 // (`emitted_names`) takes the first numbered name no identifier of the program spells
-// (`c2das_empty1`), and so does every declaration and reference of that name, a parameter's and a
-// local's included, so C's scopes stay as they were; a static keeps its name, since its unit's
-// stem prefixes it, a typedef keeps its name (das reads it beside the module's type of that name),
-// and a parameter or local alone of such a name takes a free name of its function
-// (`unshadow_locals`)
+// (`c2das_empty1`), and so does every declaration and reference of that name in its own C name
+// space: a record's tag and the typedefs of its name, or an object's or function's declarations
+// and references, a parameter's and a local's of the name included, so C's scopes stay as they
+// were; a record the `_c_` rule takes (`tag_reserved`) keeps its C name for that rule, a static
+// keeps its name, since its unit's stem prefixes it, a typedef alone keeps its name (das reads it
+// beside the module's type of that name), and a parameter or local alone of such a name takes a
+// free name of its function (`unshadow_locals`)
 def private is_tagged(t : CirType) : bool => t.k == "struct" || t.k == "union" || t.k == "enum"
 
 [arch(at="ARCHITECTURE_EMITTER_TEXT.md#emitted-names")]
-def private rename_emitted_names(var tu : CirTu) {
+def private rename_emitted_names(em : Emitter; var tu : CirTu) {
     let emitted <- emitted_names()
-    var taken, clashing : table<string>
+    var taken, objects, tags : table<string>
     for (d in tu.decls) {
         taken |> insert(d.name)
         for (p in d.params) {
@@ -9010,31 +9012,32 @@ def private rename_emitted_names(var tu : CirTu) {
         collect_spelled_names(d.body, taken)
         let defined = (d.k == "func" && d.body != null) || (d.k == "global" && !d.is_extern)
         if (defined && !d.is_static && key_exists(emitted, d.name)) {
-            clashing |> insert(d.name)
+            objects |> insert(d.name)
         }
     }
     for (t in tu.types) {
         taken |> insert(t.name)
-        if (is_tagged(t) && key_exists(emitted, t.name)) {
-            clashing |> insert(t.name)
+        if (is_tagged(t) && key_exists(emitted, t.name) && !tag_reserved(em, t.name)) {
+            tags |> insert(t.name)
         }
     }
-    if (empty(clashing)) {
+    if (empty(objects) && empty(tags)) {
         return
     }
     for (name in keys(emitted)) {
         taken |> insert(name)
     }
-    var names <- [for (name in keys(clashing)); name]
-    sort(names)
-    let renames <- {for (name in names); name => free_name(taken, name)}
+    let tag_renames <- fresh_names(taken, tags)
+    let renames <- fresh_names(taken, objects)
     for (t in tu.types) {
         if (is_tagged(t)) {
-            t.name = renames?[t.name] ?? t.name
+            t.name = tag_renames?[t.name] ?? t.name
         }
     }
     for (d in tu.decls) {
-        if (!d.is_static) {
+        if (d.k == "typedefdecl") {
+            d.name = tag_renames?[d.name] ?? d.name
+        } elif (!d.is_static) {
             d.name = renames?[d.name] ?? d.name
         }
         for (p in d.params) {
@@ -9056,6 +9059,13 @@ def private rename_emitted_names(var tu : CirTu) {
             }
         }
     }
+}
+
+// each of `names`, in sorted order, to its first numbered name free in `taken`, which then holds it
+def private fresh_names(var taken : table<string>; names : table<string>) : table<string; string> {
+    var sorted <- [for (name in keys(names)); name]
+    sort(sorted)
+    return <- {for (name in sorted); name => free_name(taken, name)}
 }
 
 // every function body of the unit with its hiding locals, and its parameters and locals named like an
@@ -11146,7 +11156,7 @@ def private take_hosted_needs(var em : Emitter; tu : CirTu; use : CirMacroUse; x
 // is renamed in `tu` itself first (`unshadow_locals`)
 def private prepare_program(var em : Emitter; var tu : CirTu; side : Sidecar) {
     complete_extern_arrays(em, tu)
-    rename_emitted_names(tu)
+    rename_emitted_names(em, tu)
     unshadow_locals(tu, em.prog.carried, em.prog.bound_objects, side.switch_dispatch)
     check_reserved_renames(em, tu)
     for (d in tu.decls) {

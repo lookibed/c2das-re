@@ -69,10 +69,10 @@ let LIBRARY_FUNCTIONS <- ["fprintf", "fscanf", "memcpy", "printf", "scanf", "snp
 
 let KINDS = fixed_array("global", "func", "func0", "param", "local", "tag", "typedef", "define")
 
-// `c_text` written as `<dir>/a.c`, with `b.c` beside it for the multi-file path; the C file's path
-def private write_unit(dir, c_text : string) : string {
+// `c_text` written as `<dir>/a.c`, with `b.c` (`other`) beside it for the multi-file path; the C file's path
+def private write_unit(dir, c_text : string; other : string = "int probe_other(int x) \{ return x; \}\n") : string {
     mkdir_rec(dir)
-    fwrite(path_join(dir, "b.c"), "int probe_other(int x) \{ return x; \}\n")
+    fwrite(path_join(dir, "b.c"), other)
     let c_path = path_join(dir, "a.c")
     fwrite(c_path, c_text)
     return c_path
@@ -173,4 +173,29 @@ def test_define_text(t : T?) {
     t |> success(find(text, "let private c2das_empty") < 0, text)
     t |> success(find(text, "let private PLAIN = 9") >= 0, text)
     t |> success(find(text, "8 * 2 + PLAIN") >= 0, text)
+}
+
+// the programs where an emitted name meets another renaming rule of the converter: the record `_c_`
+// rule (`printf`, `cstr` are names the AOT context spells), a static of one with a record of it, the
+// `main` wrapper's and the mapped libc functions' free-name rule (`c_argc`, `memcpy`), and the link's
+// renaming of a static beside an external of one name (b.c)
+let COMPOSED <- [
+    ("tag_reserved", "#include <stdio.h>\nstruct printf \{ int width; \};\nstruct cstr \{ int v; \};\nint main(void) \{ struct printf w = \{7\}; struct cstr c = \{8\}; printf(\"%d %d %s\\n\", w.width, c.v, \"x\"); return 0; \}\n", ""),
+    ("static_and_tag", "#include <stdio.h>\n#include <stdlib.h>\nstruct c_qsort \{ int v; \};\nstatic int cmp(const void *a, const void *b) \{ return *(const int *)a - *(const int *)b; \}\nstatic void c_qsort(int *a) \{ printf(\"mine %d\\n\", a[0]); \}\nint main(void) \{ int a[3] = \{3, 1, 2\}; struct c_qsort s = \{5\}; qsort(a, 3, sizeof(int), cmp); c_qsort(a); printf(\"%d %d\\n\", a[2], s.v); return 0; \}\n", ""),
+    ("wrapper_and_libc", "#include <stdio.h>\nint c_argc(void) \{ return 7; \}\nvoid *memcpy(void *d, const void *s, unsigned long n) \{ char *dd = d; const char *ss = s; while (n--) *dd++ = *ss++; return d; \}\nint main(int argc, char **argv) \{ int x = 0, y = 5; memcpy(&x, &y, sizeof x); printf(\"%d %d %d\\n\", c_argc(), x, argc); return 0; \}\n", ""),
+    ("link_static", "#include <stdio.h>\nstatic int cstr(int x) \{ return x + 1; \}\nint other(int x);\nint main(void) \{ printf(\"%d %d %s\\n\", cstr(1), other(2), \"y\"); return 0; \}\n", "int cstr(int x) \{ return x * 10; \}\nint other(int x) \{ return cstr(x); \}\n")
+]
+
+[test(description = "an emitted name another renaming rule also takes - the record `_c_` rule, a static beside a record of its name, the wrapper's and the mapped libc functions' free names, the link's static beside an external - is renamed by one rule, in its own C name space, and the program prints what the native build prints through Dumper A, Dumper C and the multi-file path", timeout = 1200)]
+def test_composed_rules(t : T?) {
+    for (case in COMPOSED) {
+        let c_path = empty(case._2) ? write_unit(path_join(test_temp_dir(), "composed_{case._0}"), case._1) : write_unit(path_join(test_temp_dir(), "composed_{case._0}"), case._1, case._2)
+        // the link's case is a program of two files: the multi-file path alone
+        var inscope paths <- empty(case._2) ? ["a", "c", "multi"] : ["multi"]
+        for (path in paths) {
+            t |> run("{case._0} {path}") @(t : T?) {
+                runs_native(t, c_path, path, ["interp"])
+            }
+        }
+    }
 }
