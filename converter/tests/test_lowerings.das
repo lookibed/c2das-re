@@ -4114,14 +4114,14 @@ def p9_ptr_step_fixtures(t : T?) {
 
 // P9.7: a string literal is `cstr("...")`, which expands in place to the literal's reinterpret
 def p9_cstr_fixtures(t : T?) {
-    t |> run("a string literal is cstr(\"...\") in a function and a global initializer, no unsafe around it; a C function named cstr keeps its calls") @(t : T?) {
+    t |> run("a string literal is cstr(\"...\") in a function and a global initializer, no unsafe around it; a C function named cstr is cstr1, its calls with it") @(t : T?) {
         var text : string
         check_fixture(t, "p9_cstr", text)
         has_text(t, text, "require c_runtime/cstr\n")
         has_text(t, text, "fixed_array<uint8?>(cstr(\"zero\"), cstr(\"one\"), unsafe(addr(c2das_empty[0])))\n")
         has_text(t, text, "    var p : uint8? = cstr(\"lit\\tab\")\n")
-        // the program's own `cstr` takes the literal: the macro leaves a call of no literal alone
-        has_text(t, text, "printf(cstr(\"%s %s %s [%s] %d\\n\"), p, cstr(cstr(\"xyz\")), ")
+        // the program's own `cstr` takes the first free name and the literal (`ARCHITECTURE_EMITTER_TEXT.md#emitted-names`)
+        has_text(t, text, "printf(cstr(\"%s %s %s [%s] %d\\n\"), p, cstr1(cstr(\"xyz\")), ")
         has_text(t, text, "int(cstr(\"abc\")[1])")
         t |> equal(text |> find("reinterpret<uint8?>(\"") < 0, true, text)
     }
