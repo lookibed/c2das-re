@@ -40,11 +40,66 @@ def private tier_line(tier, w : string) : string {
     return flipped ? replace(replace(w, "fff8000000000000", "7ff8000000000000"), " -nan", " nan") : w
 }
 
+// the operations whose NaN result has the sign C defines, as a line's name ends: `<rows>_<operation>`
+let KNOWN_NAN_SIGN <- ["neg", "copysign", "fabs"]
+
+// whether word `w` is the bits of a NaN, 16 hex digits a double's or 8 a float's: its exponent bits all
+// set, its fraction not zero
+def private nan_bits(w : string) : bool {
+    let n = length(w)
+    return false if (n != 16 && n != 8)
+    var bits = 0ul
+    var digits = true
+    peek_data(w) $(b) {
+        for (ch in b) {
+            let c = int(ch)
+            let d = is_number(c) ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1
+            digits = digits && d >= 0
+            bits = bits * 16ul + uint64(d >= 0 ? d : 0)
+        }
+    }
+    let exp = n == 16 ? 0x7ff0000000000000ul : 0x7f800000ul
+    let frac = n == 16 ? 0x000ffffffffffffful : 0x007ffffful
+    return digits && (bits & exp) == exp && (bits & frac) != 0ul
+}
+
+// word `w` of an output line with a NaN's sign cleared: its bits' and `-nan`'s
+def private nan_word(w : string) : string => w == "-nan" ? "nan" : nan_bits(w) ? "7{slice(w, 1)}" : w
+
+// output line `ln` with the sign of each NaN it prints cleared (`nan_word`): C leaves the sign of a NaN
+// result unspecified but where its operation is one of `KNOWN_NAN_SIGN`, whose line stays as is
+def private nan_sign_free(ln : string) : string {
+    var words <- split(ln, " ")
+    let name <- split(words[0], "_")
+    return ln if (KNOWN_NAN_SIGN |> has_value(name.back()))
+    for (i in range(1, length(words))) {
+        words[i] = nan_word(words[i])
+    }
+    return join(words, " ")
+}
+
+// the lines whose NaN result das and the -mlong-double-64 build sign apart, by name, compared through
+// `nan_sign_free`: the sign of a NaN result is not held, and fix queue rows 294 and 307 wait for the
+// owner's ruling (`ARCHITECTURE_EMITTER_TEXT.md#fp-constant-kept`, `frontend/ARCHITECTURE_EXPRS.md#c-exprs-nan-signs`)
+// TEMPORARY: fix queue rows 294 and 307
+let NAN_SIGN_ROWS_294_307 <- ["lnan_mulm1"]
+
+// the native lines Dumper A prints otherwise on every tier, with what it prints: a comparison of a
+// `long double` sum with a `long double` literal clang's evaluator folds to nearest under FE_UPWARD
+// TEMPORARY: fix queue row 349
+let COMPARISON_ROW349 <- {"cmp_bll 0" => "cmp_bll 1"}
+
+// the name output line `ln` begins with
+def private line_name(ln : string) : string {
+    let at = find(ln, " ")
+    return at < 0 ? ln : slice(ln, 0, at)
+}
+
 // fixture `name` converted through `dumper` (Dumper A by default) and run on the four tiers against its native build
-// (the pinned clang, -O0): each tier prints what it prints but for the lines `AOT_NAN_SIGN` and
-// `BACKEND_ZERO_DIV` name
+// (the pinned clang, -O0, `long double` the C-IR's double): each tier prints what it prints but for the lines
+// `AOT_NAN_SIGN`, `BACKEND_ZERO_DIV`, `NAN_SIGN_ROWS_294_307` and `COMPARISON_ROW349` name
 def private tiers_native(t : T?; work_root, name : string; dumper : string = "a") {
-    let native = native_run(default_clang(), ["-w", "-funsigned-char", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0)
+    let native = native_run(default_clang(), ["-w", "-funsigned-char", "-mlong-double-64", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0)
     t |> equal(native.built, true, native.output)
     let res <- convert("{FIXTURES}/{name}.c", path_join(work_root, "{name}_{dumper}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
     t |> equal(res.error, "")
@@ -56,7 +111,9 @@ def private tiers_native(t : T?; work_root, name : string; dumper : string = "a"
         var inscope have <- split(program_lines(out), "\n")
         t |> equal(length(have), length(want), "{name} {dumper} {tier}: {out}")
         for (w, h in want, have) {
-            t |> equal(h, tier_line(tier, w), "{name} {dumper} {tier}")
+            let sign_free = NAN_SIGN_ROWS_294_307 |> has_value(line_name(w))
+            let line = dumper == "a" ? COMPARISON_ROW349?[w] ?? tier_line(tier, w) : tier_line(tier, w)
+            t |> equal(sign_free ? nan_sign_free(h) : h, sign_free ? nan_sign_free(line) : line, "{name} {dumper} {tier}")
         }
     }
 }
@@ -98,7 +155,26 @@ def test_float_folds(t : T?) {
     t |> run("const integer locals of conversions and shifts clang folds, a `_Bool` from a floating constant among them in a unit spelling FENV_ROUND, convert and read as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_int")
     }
+    t |> run("a function's long double const scalars and constant aggregates fold as the double they are in each FENV_ROUND direction, a sizeof of the type 8, an inexact one under FENV_ACCESS ON computed at run time as its double twin, as the -mlong-double-64 native build on the four tiers (a long double comparison under FE_UPWARD: TEMPORARY fix queue row 349)") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_long_double")
+    }
     rmdir_rec(work_root)
+}
+
+[test]
+def test_nan_sign_free(t : T?) {
+    t |> run("a NaN prints equal to a NaN of the other sign, by its double or float bits or `-nan`") @(t : T?) {
+        t |> equal(nan_sign_free("lnan_mulm1 fff8000000000000"), nan_sign_free("lnan_mulm1 7ff8000000000000"))
+        t |> equal(nan_sign_free("f_nan ffc00001 -nan"), "f_nan 7fc00001 nan")
+    }
+    t |> run("a NaN and a number, two zeros, two infinities of other signs, two NaN payloads and a NaN of a known sign print apart") @(t : T?) {
+        t |> success(nan_sign_free("x fff8000000000000") != nan_sign_free("x 3ff0000000000000"))
+        t |> success(nan_sign_free("x 8000000000000000") != nan_sign_free("x 0000000000000000"))
+        t |> success(nan_sign_free("x fff0000000000000") != nan_sign_free("x 7ff0000000000000"))
+        t |> success(nan_sign_free("x ff800000 -inf") != nan_sign_free("x 7f800000 inf"))
+        t |> success(nan_sign_free("x 7ff8000000000001") != nan_sign_free("x 7ff8000000000000"))
+        t |> success(nan_sign_free("p_neg fff8000000000000 -nan") != nan_sign_free("p_neg 7ff8000000000000 nan"))
+    }
 }
 
 // the text occurs `n` times in `text`
@@ -125,7 +201,7 @@ def test_fp_kept_tiers(t : T?) {
     var dir_error : string
     let work_root = create_temp_directory("c2das_fp_kept", dir_error)
     t |> equal(dir_error, "")
-    t |> run("a zero operand of a float `x + 0.0f`, `0.0f + x`, `0.0f - x`, `x - -0.0f` and a volatile `v += 0.0f`, `v -= -0.0f` gives the zero result C's sign, run-time and literal operands, integer operands past INT64_MAX, at its edges and an offsetof the C-IR spells in hex, which are no zero, a block clang's full instruction selector takes among them; double, compound, long double and control rows, a program global on the variable's name, as natively on the four tiers through both dumpers") @(t : T?) {
+    t |> run("a zero operand of a float `x + 0.0f`, `0.0f + x`, `0.0f - x`, `x - -0.0f` and a volatile `v += 0.0f`, `v -= -0.0f` gives the zero result C's sign, run-time and literal operands, integer operands past INT64_MAX, at its edges and an offsetof the C-IR spells in hex, which are no zero, a block clang's full instruction selector takes among them; double, compound, long double and control rows, a program global on the variable's name, as natively on the four tiers through both dumpers, `x * -1.0L` of a NaN a NaN of either sign (TEMPORARY fix queue rows 294 and 307)") @(t : T?) {
         for (dumper in ["a", "c"]) {
             tiers_native(t, work_root, "float_folds_zero_ops", dumper)
         }
