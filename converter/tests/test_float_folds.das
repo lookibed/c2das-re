@@ -159,6 +159,10 @@ def test_float_folds(t : T?) {
     t |> run("an integer constant expression with a long double operand - an enumerator, an array bound, a case label - the layout of the type as an array bound and in an expression, and a long double literal under each FENV_ROUND direction, FENV_ACCESS ON or not, are the -mlong-double-64 native build's on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_ld64")
     }
+    t |> run("the predefined long double macros held against the type's size - a _Static_assert, __builtin_choose_expr, an enumerator, a static - read as values and tested in an `#if`, and a union chosen by them, are the -mlong-double-64 native build's on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_ld_macros")
+        tiers_native(t, work_root, "float_folds_ld_union")
+    }
     t |> run("a const enum local whose initializer clang folds in a FENV_ROUND direction reads as the fold, an inexact one under FENV_ACCESS ON computed at run time, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_enum_reads")
     }

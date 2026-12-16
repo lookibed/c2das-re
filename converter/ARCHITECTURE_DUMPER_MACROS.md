@@ -11,7 +11,8 @@ under `linux` `-mlong-double-64` (`LINUX_LONG_DOUBLE`), so that `long double` is
 (`docs/c-ir-spec.md:65`) in every value clang computes of it - a literal's reading in a `FENV_ROUND`
 direction, a fold, an integer constant expression with such an operand (an enumerator, an array
 bound, a case label), its size and layout - as in the native build under the same flag (msvc's
-`long double` is a `double` already; the type's macros are the table's); the dialect's predefined-macro table
+`long double` is a `double` already); the `long double` macros of both tables are the same flag's, so a
+program holding them against the type's layout agrees with the parse; the dialect's predefined-macro table
 (`frontend/ARCHITECTURE.md` section 3) as `-D<entry>` each, in the table's order; then `-nostdinc`
 and the own libc headers' folder, canonical, as the one `-isystem` directory (the program's files,
 `ARCHITECTURE_DUMPER.md`). The sidecar's `defines` follow, and a later `-D` of a name wins. A table

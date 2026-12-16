@@ -107,5 +107,13 @@ def test_float_folds_c(t : T?) {
     t |> run("an integer constant expression with a long double operand - an enumerator, an array bound, a case label - the layout of the type as an array bound and in an expression, and a long double literal under each FENV_ROUND direction, FENV_ACCESS ON or not, are the -mlong-double-64 native build's on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_ld64")
     }
+    t |> run("the predefined long double macros held against the type's size - a _Static_assert, __builtin_choose_expr, an enumerator, a static - read as values and tested in an `#if` are the -mlong-double-64 native build's on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_ld_macros")
+    }
+    t |> run("a union holding a long double, chosen by the predefined macros, is refused: Dumper C lays it out as the 80-bit 16/16") @(t : T?) {
+        // TEMPORARY: fix queue row 83 (Dumper C's x87 layout), then tiers_native as Dumper A's row
+        let res <- convert("{FIXTURES}/float_folds_ld_union.c", path_join(work_root, "float_folds_ld_union_c"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", "c")
+        t |> success(find(res.error, "float_folds_ld_union.c:13:5: union `anon_") >= 0 && find(res.error, "of size 16 and alignment 16 is not laid out naturally") >= 0, res.error)
+    }
     rmdir_rec(work_root)
 }
