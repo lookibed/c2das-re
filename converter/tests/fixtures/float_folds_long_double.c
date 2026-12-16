@@ -37,7 +37,46 @@ static void nearest(void) {
     const long double cdig = 0.1000000000000000055511151231257827L * 3.0L;
     b("n_c3", (double)c3); b("n_c12", (double)c12); b("n_cbig", (double)cbig); b("n_cdig", (double)cdig);
 }
+/* a comparison over a long double node: whether it folds is not the double fold's to decide */
+static void compare(void) {
+#pragma STDC FENV_ROUND FE_UPWARD
+    const _Bool bl = (0.1L + 0.2L) > 0.3;
+    const _Bool bll = (0.1L + 0.2L) > 0.3L;
+    const int il = (0.1L + 0.2L) > 0.3;
+    const int eq = (0.1L + 0.2L) == 0.3;
+    const _Bool nl = !(0.1L + 0.2L - 0.3L);
+    printf("cmp_bl %d\ncmp_bll %d\ncmp_il %d\ncmp_eq %d\ncmp_nl %d\n", (int)bl, (int)bll, il, eq, (int)nl);
+}
+/* 2^53 + 1 is inexact as a double: computed at run time under FENV_ACCESS ON, folded off it */
+#define EXACT(t) const long double ex = 9007199254740992.0L + 1.0L; const double exd = 9007199254740992.0 + 1.0; \
+    const long long ll = (long long)(9007199254740992.0L + 1.0L); const long long lld = (long long)(9007199254740992.0 + 1.0); \
+    const long double ok = 1.5L + 2.25L; \
+    b(t "_ex", (double)ex); b(t "_exd", exd); b(t "_ok", (double)ok); printf(t "_ll %lld %lld\n", ll, lld)
+static void off_up(void) {
+#pragma STDC FENV_ROUND FE_UPWARD
+    EXACT("ou");
+}
+static void off_down(void) {
+#pragma STDC FENV_ROUND FE_DOWNWARD
+    EXACT("od");
+}
+#pragma STDC FENV_ACCESS ON
+static void acc_near(void) { EXACT("an"); }
+static void acc_up(void) {
+#pragma STDC FENV_ROUND FE_UPWARD
+    EXACT("au");
+}
+static void acc_down(void) {
+#pragma STDC FENV_ROUND FE_DOWNWARD
+    EXACT("ad");
+}
+static void acc_zero(void) {
+#pragma STDC FENV_ROUND FE_TOWARDZERO
+    EXACT("az");
+}
+#pragma STDC FENV_ACCESS OFF
 int main(void) {
-    up(); down(); zero(); nearest();
+    up(); down(); zero(); nearest(); compare();
+    off_up(); off_down(); acc_near(); acc_up(); acc_down(); acc_zero();
     return 0;
 }

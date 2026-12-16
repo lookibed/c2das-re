@@ -331,6 +331,7 @@ struct Dumper {
     // the automatic `const` scalars and aggregates of the program's files, in walk order: each its
     // instance where its initializer is a constant reading `long double`, else "" (`join_local_refolds`)
     local_order : array<string>
+    local_aggregates : table<string; bool>
     local_long_double : bool
     trait_splits : table<string>
     trait_by_instance : table<string; int64>
@@ -1993,13 +1994,18 @@ def private register_local_folds(var d : Dumper; var c : CXCursor) {
     note_fenv_round(d, cursor_loc(d, c).file)
     var nodes : array<FoldNode>
     var init <- expr_kids(c)
-    let constant = local_fold_tree(d, c, nodes) && constant_initializer(nodes, aggregate) && !evaluated_effect(init.back())
-    let long_double = constant && reads_long_double(init.back())
+    let recorded = local_fold_tree(d, c, nodes) && !evaluated_effect(init.back())
+    let long_double = recorded && reads_long_double(init.back())
     if (in_program(d, clang_name(d.clang_names, presumed_file(c)))) {
         d.local_order |> push(long_double ? instance : "")
+        d.local_long_double = d.local_long_double || long_double
+        if (long_double) {
+            d.fold_trees[instance] <- nodes
+            d.local_aggregates[instance] = aggregate
+            return
+        }
     }
-    d.local_long_double = d.local_long_double || long_double
-    if (constant) {
+    if (recorded && !long_double && constant_initializer(nodes, aggregate)) {
         d.fold_trees[instance] <- nodes
         d.local_constants |> insert(instance)
     }
@@ -2056,9 +2062,8 @@ def private evaluated_effect(var c : CXCursor) : bool {
 }
 
 // the fold tree of automatic variable `c`'s initializer into `nodes`, a `long double` node tagged as
-// a `double` one: its 80-bit fold says whether clang folds it, and the parse with `long double` as
-// `double` gives its value (`join_local_refolds`); the static folds' flags stay as the unit's
-// statics set them
+// a `double` one, whose fold the parse with `long double` as `double` gives (`join_local_refolds`);
+// the static folds' flags stay as the unit's statics set them
 def private local_fold_tree(var d : Dumper; var c : CXCursor; var nodes : array<FoldNode>) : bool {
     let missed = d.static_fold_missed
     let long_double = d.static_long_double
@@ -2314,8 +2319,12 @@ def private refold_static_folds(var d : Dumper; var idx : CXIndex; clang : strin
     var text : string
     var cmd <- [clang, "-E", "-dD"]
     cmd |> push_from(args, [d.clang_names.main])
-    var trees, local_trees : array<array<FoldNode>>
-    let parsed = run_and_capture(cmd, text, 120.0) == 0 && refold_preprocessed(d, idx, access_pragmas_blanked(text), frontend, trees, local_trees)
+    var trees, local_trees, unused : array<array<FoldNode>>
+    var parsed = run_and_capture(cmd, text, 120.0) == 0
+    let blanked = parsed ? access_pragmas_blanked(text) : ""
+    parsed = parsed && refold_preprocessed(d, idx, blanked, frontend, trees, local_trees, blanked == text)
+    // an automatic variable folds as the build does under `FENV_ACCESS ON`: from the text as written
+    parsed = parsed && (blanked == text || !d.local_long_double || refold_preprocessed(d, idx, text, frontend, unused, local_trees, true))
     if (!parsed && (d.static_long_double || d.local_long_double) && empty(d.error)) {
         // the 80-bit folds of a `long double` node are not the dialect's
         d.error = "libclang: the parse with `long double` as `double` failed"
@@ -2327,8 +2336,9 @@ def private refold_static_folds(var d : Dumper; var idx : CXIndex; clang : strin
 }
 
 // the fold trees of the static-storage variables of the program's files in preprocessed text `text`
-// parsed with `long double` as `double`, in walk order, into `trees`; false where the parse fails
-def private refold_preprocessed(var d : Dumper; var idx : CXIndex; text : string; frontend : array<string>; var trees, local_trees : array<array<FoldNode>>) : bool {
+// parsed with `long double` as `double`, in walk order, into `trees`, and with `locals` those of the
+// automatic variables `join_local_refolds` reads into `local_trees`; false where the parse fails
+def private refold_preprocessed(var d : Dumper; var idx : CXIndex; text : string; frontend : array<string>; var trees, local_trees : array<array<FoldNode>>; locals : bool) : bool {
     let name = "{spelled_absolute(d.c_path)}{STATIC_FOLDS_SUFFIX}"
     var inscope unsaved <- [CXUnsavedFile(Filename = name, Contents = text, Length = uint64(long_length(text)))]
     var wide_args := frontend
@@ -2351,7 +2361,7 @@ def private refold_preprocessed(var d : Dumper; var idx : CXIndex; text : string
             if (record_initializer(d, kid, nodes)) {
                 trees |> emplace(nodes)
             }
-        } elif (!failed && d.local_long_double && clang_getCursorKind(kid) == CXCursorKind.VarDecl && local_refold_candidate(kid) && in_program(d, clang_name(d.clang_names, presumed_file(kid)))) {
+        } elif (!failed && locals && d.local_long_double && clang_getCursorKind(kid) == CXCursorKind.VarDecl && local_refold_candidate(kid) && in_program(d, clang_name(d.clang_names, presumed_file(kid)))) {
             var nodes : array<FoldNode>
             local_fold_tree(d, kid, nodes)
             local_trees |> emplace(nodes)
@@ -2379,9 +2389,10 @@ def private join_refolds(var d : Dumper; var trees : array<array<FoldNode>>) {
     }
 }
 
-// the folds of trees `trees` taken into the trees of the automatic constants reading `long double`
-// (`d.local_order`), each the value its initializer has with `long double` as `double`, whether it
-// folds staying its 80-bit fold's; walks that meet the program's automatic constants apart fail closed
+// the folds of trees `trees` taken into the trees of the automatic variables reading `long double`
+// (`d.local_order`): each is a constant where its initializer folds with `long double` as `double`, as
+// a `double` one's does, else computes at run time; walks that meet the program's automatic constants
+// apart fail closed
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
 def private join_local_refolds(var d : Dumper; var trees : array<array<FoldNode>>) {
     if (!d.local_long_double) {
@@ -2390,12 +2401,16 @@ def private join_local_refolds(var d : Dumper; var trees : array<array<FoldNode>
         d.error = "libclang: the parse with `long double` as `double` meets the automatic constants apart"
         return
     }
-    for (instance, tree in d.local_order, trees) {
-        get(d.fold_trees, instance) $(var nodes) {
-            for (node, fold in nodes, tree) {
-                node.value = node.folded && fold.folded ? fold.value : node.value
-                node.folded = node.folded && fold.folded
-            }
+    take_refolds(d, d.local_order, trees)
+    for (instance in d.local_order) {
+        var constant = false
+        get(d.fold_trees, instance) $(nodes) {
+            constant = constant_initializer(nodes, d.local_aggregates?[instance] ?? false)
+        }
+        if (constant) {
+            d.local_constants |> insert(instance)
+        } elif (!empty(instance)) {
+            d.fold_trees |> erase(instance)
         }
     }
 }
