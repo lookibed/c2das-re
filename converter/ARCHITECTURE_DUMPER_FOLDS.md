@@ -110,9 +110,13 @@ initializer's](#static-folds) (`dump_local_initializer`), and dumps it as spelle
 a fold has none. Under `FENV_ACCESS ON` the evaluator folds no inexact operation and does fold an
 invalid one, as the build does: such a variable needs no parse with the pragma blanked, which [the
 refold](#static-folds) does for statics alone. An initializer holding a `long double` node, or a
-`sizeof` or `_Alignof` whose operand lays one out (`reads_long_double`), keeps its expressions and
-its reads, as its 80-bit fold is not the dialect's `double` one; any other trait folds (`1.0 / 3.0 +
-0 * sizeof(f())`).
+`sizeof` or `_Alignof` whose operand lays one out (`reads_long_double`), folds as its `double` twin
+does, both whether and to what: the parse with `long double` as `double` ([the refold](#static-folds))
+decides it, of the text as written where a pragma `FENV_ACCESS` is spelled, so an inexact operation
+there computes at run time (`const long double c = 1.0L / 3.0L` reads `0x1.5555555555556p-2` under
+`FE_UPWARD`, and `9007199254740992.0L + 1.0L` is computed under `FENV_ACCESS ON`). The two walks meet
+the program files' automatic `const` scalars and aggregates in one order, which pairs the trees;
+walks that part fail closed (`join_local_refolds`).
 
 ### An integer static initializer is clang's fold where das computes another value {#integer-folds}
 

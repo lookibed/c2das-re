@@ -38,7 +38,7 @@ static void lits(void) {
     bf("l_nadd0", -0.0f + 0.0f); bf("l_radd0", 0.0f + -0.0f); bf("l_rsub0", 0.0f - 0.0f); bf("l_subnz", -0.0f - -0.0f);
     bf("l_padd0", 0.0f + 0.0f);
 }
-/* long double: no guard (clang negates `x * -1.0L` natively); zeros and NaNs */
+/* long double: no guard (the -mlong-double-64 build multiplies `x * -1.0L`, a NaN's sign kept); zeros and NaNs */
 static void zl(const char *t, long double x) {
     char n[32];
 #define B(s, e) (snprintf(n, sizeof n, "%s_%s", t, s), b(n, (double)(e)))

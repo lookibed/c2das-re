@@ -92,18 +92,20 @@ left chain n nodes deep, though parsing it costs no recursion either (section 18
 ## 16. The typedef-name table {#c-typedef-table}
 
 An identifier in C is a type name or an ordinary name, and only the declarations in scope say which. The
-parser asks `c_is_typedef`, one index into an array that holds every symbol's binding now (`CBinding`), the
-scope depth that bound it and whether an enumerator did. `c_declare` logs what it replaces and `c_scope_close`
-restores the log to the scope's mark: one step per name bound. A prototype's parameter list is a scope. A name
-its scope binds again as another kind - typedef and ordinary, an enumerator and anything - or as a parameter at
-all is clang's redefinition error at it (`c_redefinition`, `c_parameter_redefinition`).
-The RD parser checks a declaration's name and binds it in one read of the entries the bind logs (`declare_checked`):
-a name its check refuses is not bound, and a declaration it accepts pays no call for the check.
+parser asks `c_is_typedef`, one index into an array that holds one word per symbol: its binding now
+(`CBinding`), whether an enumerator made it and the scope depth that made it (`C_SCOPE_KIND`, `C_SCOPE_ENUMERATOR`, `C_SCOPE_LEVEL`). `c_declare` logs
+the word it replaces and `c_scope_close` restores the log to the scope's mark: one step per name bound. A
+prototype's parameter list is a scope. A name its scope binds again as another kind - typedef and ordinary, an
+enumerator and anything - or as a parameter at all is clang's redefinition error at it (`c_redefinition`,
+`c_parameter_redefinition`). The RD parser checks a declaration's or an enumerator's name and binds it with one
+read and one write of the word (`declare_checked`, `enumerator_checked`): a name its check refuses is not bound,
+and `c_redefinition` words the error from the unchanged table.
 
 The table decides each ambiguity at the token where it arises. A `(` opens a cast, a compound
 literal or a `sizeof`/`_Alignof` type operand when the token after it starts a type name: a type
 keyword or qualifier, a tag keyword, `typeof`, an attribute, a refused type word, or an identifier
-bound as a typedef - not `_Alignas`, which clang reads as no type name there (`paren_type_at`). In a
+bound as a typedef - not `_Alignas`, which clang reads as no type name there: each of those sites tests it
+before `type_starts_at`, which counts `_Alignas` for the places a declaration starts. In a
 list of specifiers an identifier is a typedef name only while no type specifier came before it, so in
 `(long T)` the `T` is no type: it is left for the declarator, where a type name has no place for it.
 
