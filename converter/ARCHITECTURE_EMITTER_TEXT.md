@@ -36,6 +36,32 @@ its header (lines holding a comment and no code), above the specifiers' own line
 between functions elsewhere, of globals, types and directives, and after a function's last
 statement, are not carried.
 
+### Emitted names {#emitted-names}
+
+A converted module shares its name space with the names the emitter spells bare (`EMITTED_NAMES`:
+the c_runtime helpers it calls, `c2das_empty`, `c2das_layout_check`, the `main` wrapper's calls)
+and with every public name of the c_runtime modules it requires (`C_RUNTIME_EXPORTS`); together
+they are `emitted_names`, C `main` aside (the wrapper's `c_main`). A function or object the
+program defines, or a record or enum, named like one takes the first numbered name no
+identifier of the program spells (`c2das_empty1`), and so does every declaration and reference
+of that name in its own C name space: a record's tag and the typedefs of its name, apart from an
+object's or function's declarations and references, a parameter's or local's of it included (C's
+`struct printf` beside a call of `printf`), so C's scopes stay as they were. A record the `_c_` rule
+takes (`struct printf` is `_c_printf`, `ARCHITECTURE_EMITTER.md`) is renamed by that rule alone; a function
+of parameters is no exception, since das would bind the emitter's call of the c_runtime name to it
+(a program's `c_qsort` took C's `qsort` call; a call macro's name, `cstr`, too); a
+parameter or local alone of such a name takes the first numbered name its function leaves free.
+A static keeps its name: the unit's stem prefixes it (`a__c2das_empty`), and the link renames a
+static that meets a reserved name (`ARCHITECTURE_LINK.md#link`). The step (`rename_emitted_names`
+and `unshadow_locals`) runs on the program `prepare_program` reads, so one file and a linked
+program of several are renamed alike; a name that meets no emitted name keeps its spelling. A
+field, an enumerator and a label keep theirs: das spells them qualified or numbered; so does a
+typedef, which das reads beside a module's type of its name. The emitted
+names themselves are then free by construction: a `#define` constant of such a name keeps its value
+at every use (`#constant-names`), and a function-like macro's def of one takes `<name>_m`, as for any
+taken name; the temporaries (`_t<n>`, `_cl<n>`) and the kept
+floating constants take a name the function or module leaves free.
+
 ### Constant names {#constant-names}
 
 A node of a function body that carries a `macro` (`ARCHITECTURE_DUMPER.md`, "Macro names") and
@@ -44,7 +70,7 @@ and numeric conversions) is spelled by the macro's name, through the `_c_` rule 
 keyword (`match` is `_c_match`); a name a builtin module holds a global of (`math`'s `PI`,
 found through `program_for_each_registered_module`) keeps its value, and so does a name the unit
 also declares anywhere (`declared_names`: a file-scope name, an enumerator, any function's parameter
-or block-scope declaration): C macros have no scope, so `#define n 5` inside a function whose
+or block-scope declaration), and so does an emitted name (`is_emitted_name`, `#emitted-names`): C macros have no scope, so `#define n 5` inside a function whose
 parameter is `n` names a value the parameter would shadow in das, and a module `let` of a
 global's name collides with it. The module holds `let private NAME = <value>` for each name
 in first-use order, after its globals (in a cluster's own module, before its `include`s): the
