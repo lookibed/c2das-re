@@ -199,7 +199,7 @@ def test_definitions(t : T?) {
                "(func_def 0 [(spec int)] (init_decl (d_function 0 (d_name f) [(param [(spec void)] -)]) - -) [] (compound [])) (func_def 0 [(spec int)] (init_decl (d_function 0 (d_name g) [(param [(spec void)] -)]) - -) [] (compound []))")
 }
 
-[test(description = "old-style definitions: the declaration list types each name of the identifier list once, a typedef name in it is a type, `register`, a parenthesised name, a record defined there, and the identifier list of a declarator that returns a function pointer; the probe's case f16")]
+[test(description = "old-style definitions: the declaration list types each name of the identifier list once, a typedef name in it is a type, `register`, a parenthesised name, a record defined there, the identifier list of a declarator that returns a function pointer, and an enumerator the list declares, which its later declarations see and the body does not; the probe's case f16")]
 def test_old_style(t : T?) {
     t |> run("f16 `int f16(a, b) T a; int b; \{ return a + b; \}`") @(t : T?) {
         t |> equal(unit("int f16(a, b) T a; int b; \{ return a + b; \}"),
@@ -214,6 +214,25 @@ def test_old_style(t : T?) {
     t |> run("the identifier list of the declarator the name is declared through") @(t : T?) {
         t |> equal(unit("int (*f(a))(int) int a; \{\}"),
                    "(func_def 0 [(spec int)] (init_decl (d_function 0 (d_paren (d_pointer (d_function 2 (d_name f) [(ident_param a)]) []) []) [(param [(spec int)] -)]) - -) [(decl 0 [(spec int)] [(init_decl (d_name a) - -)])] (compound []))")
+    }
+    t |> run("an enumerator the list declares binds in the list's later declarations, not in the body, where the name is free and a typedef name it shadowed is a type again; clang 22.1.8 accepts each unit (dm06, dm09, dm15, dm18, fx03-fx06) and gives fx01 its implicit-int error at 1:50") @(t : T?) {
+        t |> equal(unit("int g(a) enum \{ E \} a; \{ int E = 1; return E; \}"),
+                   "(func_def 0 [(spec int)] (init_decl (d_function 2 (d_name g) [(ident_param a)]) - -) [(decl 0 [(enum - 1 [(enumerator E -)])] [(init_decl (d_name a) - -)])] (compound [(decl 0 [(spec int)] [(init_decl (d_name E) (int 1) -)]) (return (ident E))]))")
+        t |> equal(unit("typedef int T; int g(a) enum \{ T \} a; \{ T x = 0; return x; \}"),
+                   "(decl 0 [(spec typedef) (spec int)] [(init_decl (d_name T) - -)]) (func_def 0 [(spec int)] (init_decl (d_function 2 (d_name g) [(ident_param a)]) - -) [(decl 0 [(enum - 1 [(enumerator T -)])] [(init_decl (d_name a) - -)])] (compound [(decl 0 [(typedef_name T)] [(init_decl (d_name x) (int 0) -)]) (return (ident x))]))")
+        t |> equal(unit("int g(a) enum \{ E \} a; \{ typedef int E; E x = 0; return x; \}"),
+                   "(func_def 0 [(spec int)] (init_decl (d_function 2 (d_name g) [(ident_param a)]) - -) [(decl 0 [(enum - 1 [(enumerator E -)])] [(init_decl (d_name a) - -)])] (compound [(decl 0 [(spec typedef) (spec int)] [(init_decl (d_name E) - -)]) (decl 0 [(typedef_name E)] [(init_decl (d_name x) (int 0) -)]) (return (ident x))]))")
+        t |> equal(unit("int g(a) enum \{ E \} a; \{ enum \{ E \}; return E; \}"),
+                   "(func_def 0 [(spec int)] (init_decl (d_function 2 (d_name g) [(ident_param a)]) - -) [(decl 0 [(enum - 1 [(enumerator E -)])] [(init_decl (d_name a) - -)])] (compound [(decl 0 [(enum - 1 [(enumerator E -)])] []) (return (ident E))]))")
+        t |> equal(unit("int g(a) enum \{ T \} a; \{ return sizeof(T); \}"),
+                   "(func_def 0 [(spec int)] (init_decl (d_function 2 (d_name g) [(ident_param a)]) - -) [(decl 0 [(enum - 1 [(enumerator T -)])] [(init_decl (d_name a) - -)])] (compound [(return (sizeof_type (type_name [(typedef_name T)] -)))]))")
+        t |> equal(unit("int g(a) struct S \{ enum \{ E \} m; \} a; \{ int E = 1; return E; \}"),
+                   "(func_def 0 [(spec int)] (init_decl (d_function 2 (d_name g) [(ident_param a)]) - -) [(decl 0 [(record struct S 1 [(member_decl 0 [(enum - 1 [(enumerator E -)])] [(member (d_name m) -)])])] [(init_decl (d_name a) - -)])] (compound [(decl 0 [(spec int)] [(init_decl (d_name E) (int 1) -)]) (return (ident E))]))")
+        t |> equal(unit("int g(a) enum \{ E \} a; \{ return (int)sizeof(enum \{ E \}); \}"),
+                   "(func_def 0 [(spec int)] (init_decl (d_function 2 (d_name g) [(ident_param a)]) - -) [(decl 0 [(enum - 1 [(enumerator E -)])] [(init_decl (d_name a) - -)])] (compound [(return (cast (type_name [(spec int)] -) (sizeof_type (type_name [(enum - 1 [(enumerator E -)])] -))))]))")
+        t |> equal(unit("int g(a, b) enum \{ T \} a; int b[T + 1]; \{ T x = b[0]; return x; \}"),
+                   "(func_def 0 [(spec int)] (init_decl (d_function 2 (d_name g) [(ident_param a) (ident_param b)]) - -) [(decl 0 [(enum - 1 [(enumerator T -)])] [(init_decl (d_name a) - -)]) (decl 0 [(spec int)] [(init_decl (d_array 0 (d_name b) (binary + (ident T) (int 1)) []) - -)])] (compound [(decl 0 [(typedef_name T)] [(init_decl (d_name x) (index (ident b) (int 0)) -)]) (return (ident x))]))")
+        t |> equal(unit("int g(a) enum \{ E \} a; \{ __attribute__((unused)) E = 1; return 0; \}"), "error: t.c:1:50: {IMPLICIT_INT}")
     }
 }
 

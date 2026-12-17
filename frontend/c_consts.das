@@ -588,9 +588,11 @@ def private binary_state(r : CIr; x : CirExpr?; statics : int) : Fold {
     let a = fold_state(r, x.a, statics)
     if (op == "land" || op == "lor") {
         var v = 0l
-        if (a == Fold.folds && c_fold(r, x.a, v)) {
+        var f : CFloatValue
+        let floating = x.a != null && is_float(r, x.a.t)
+        if (a == Fold.folds && (floating ? c_fold_float(r, x.a, f) : c_fold(r, x.a, v))) {
             // the left operand decides, or the right one is the value
-            return Fold.folds if ((v != 0l) == (op == "lor"))
+            return Fold.folds if ((floating ? c_float_nonzero(f) : v != 0l) == (op == "lor"))
             let b = fold_state(r, x.b, statics)
             return b == Fold.folds || b == Fold.fails ? b : Fold.unsure
         }
@@ -911,11 +913,10 @@ def c_const_object(r : CIr; t : int) : bool {
 //! writes as a constant: a `const`, not `volatile`, scalar whose initializer folds, an array or a
 //! record whose initializer's items all fold; under `FENV_ACCESS ON` none holding an inexact
 //! floating operation, which clang's evaluator does not fold there; a `long double` node folds as
-//! the `double` it is, but under linux none whose truth a comparison, `!`, `&&`, `||` or a condition
-//! decides (`tests_long_double`) (`ARCHITECTURE_EXPRS.md#c-exprs-fold-floats`).
+//! the `double` it is (`ARCHITECTURE_EXPRS.md#c-exprs-fold-floats`).
 [arch(at="ARCHITECTURE_EXPRS.md#c-exprs-fold-floats")]
 def c_constant_automatic(var r : CIr; t : int; x : CirExpr?) : bool {
-    return false if (x == null || (r.fp.fenv_access && inexact_operation(r, x)) || (!is_msvc(r.tu.target) && tests_long_double(r, x)))
+    return false if (x == null || (r.fp.fenv_access && inexact_operation(r, x)))
     let k = kind_of(r, t)
     if (k == "array" || k == "struct" || k == "union") {
         return initializer_state(r, x, AUTOMATIC) == Fold.folds
@@ -960,30 +961,6 @@ def private inexact_operation(var r : CIr; x : CirExpr?) : bool {
     let folds_down = c_fold_float(r, x, down)
     r.fp = fp
     return folds_up && folds_down && !same_value(up, down)
-}
-
-// whether initializer `x` tests the truth of a `long double` node: an operand of a comparison, `!`,
-// `&&` or `||`, or a condition of `?:`, whose fold under a directed rounding is fix queue row 349's
-def private tests_long_double(r : CIr; x : CirExpr?) : bool {
-    return false if (x == null)
-    for (item in x.init_items) {
-        return true if (tests_long_double(r, item.v))
-    }
-    let truth = (x.e == "bin" && TRUTH_OPERATORS |> has_value(x.op)) || (x.e == "un" && x.op == "not")
-    return true if ((truth && (holds_long_double(r, x.a) || holds_long_double(r, x.b))) || (x.e == "cond" && holds_long_double(r, x.c)))
-    return tests_long_double(r, x.a) || tests_long_double(r, x.b) || tests_long_double(r, x.c)
-}
-
-// the binary operators whose value is a truth (`tests_long_double`)
-let private TRUTH_OPERATORS <- ["lt", "gt", "le", "ge", "eq", "ne", "land", "lor"]
-
-// whether expression `x` holds a node of type `long double`
-def private holds_long_double(r : CIr; x : CirExpr?) : bool {
-    return false if (x == null)
-    for (item in x.init_items) {
-        return true if (holds_long_double(r, item.v))
-    }
-    return (is_float(r, x.t) && c_float_kind(r, x.t) == "long double") || holds_long_double(r, x.a) || holds_long_double(r, x.b) || holds_long_double(r, x.c)
 }
 
 // whether folded values `a` and `b` are one value, the sign of a zero included
