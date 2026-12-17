@@ -23,7 +23,9 @@ let FIXTURES = "converter/tests/fixtures"
 // TEMPORARY: lookibed/daScript#115
 let AOT_NAN_SIGN <- ["u_nan fff8000000000000 -nan", "a_nan fff8000000000000 -nan", "ap_local fff8000000000000 -nan", "ap_arg fff8000000000000 -nan", "p_sqrt fff8000000000000 -nan", "a_n_ptr fff8000000000000", "x_exc_local fff8000000000000 -nan", "x_fc_except fff8000000000000 -nan", "x_inner_local fff8000000000000 -nan", "x_after_local fff8000000000000 -nan", "x_acc_inner fff8000000000000 -nan", "x_acc_after fff8000000000000 -nan", "x_up_arg fff8000000000000 -nan", "fe_local fff8000000000000 -nan", "fe_arg fff8000000000000 -nan", "s_before fff8000000000000 -nan", "s_after_arg fff8000000000000 -nan",
     // Dumper C writes these negative NaN folds as das expressions (frontend section 118), which das folds to a constant
-    "p_neg fff8000000000000 -nan", "nm_mul fff8000000000000", "nm_rmul fff8000000000000", "nm_div fff8000000000000", "nm_rdiv fff8000000000000", "nm_add fff8000000000000", "nm_radd fff8000000000000", "nm_sub fff8000000000000", "nm_rsub fff8000000000000", "nn_mul fff8000000000000", "nn_add fff8000000000000", "sg_zn fff8000000000000"]
+    "p_neg fff8000000000000 -nan", "nm_mul fff8000000000000", "nm_rmul fff8000000000000", "nm_div fff8000000000000", "nm_rdiv fff8000000000000", "nm_add fff8000000000000", "nm_radd fff8000000000000", "nm_sub fff8000000000000", "nm_rsub fff8000000000000", "nn_mul fff8000000000000", "nn_add fff8000000000000", "sg_zn fff8000000000000",
+    // a crt `copysign` call of constants, which das folds to the negative NaN
+    "c_d_nan_neg_copysign fff8000000000000"]
 
 // the lines Dumper C prints apart from the native build on every tier, a NaN fold kept as
 // `-(0.0 / 0.0)` (frontend section 118): a constrained function's const NaN local holds clang's
@@ -100,6 +102,9 @@ def test_float_folds_c(t : T?) {
     }
     t |> run("a function's long double const scalars and constant aggregates fold as the double they are in each FENV_ROUND direction, a sizeof of the type 8, an inexact one under FENV_ACCESS ON computed at run time; one whose truth a comparison or `!` tests computes at run time, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_long_double")
+    }
+    t |> run("`__builtin_copysign`, `f` and `l` give the first operand's magnitude the second's sign, a zero's and a NaN's included; the quiet comparisons `__builtin_isgreater` to `__builtin_isunordered` are 0 or 1 with a NaN operand, mixed operands converted, as natively on the four tiers (aot's negative NaN constant: TEMPORARY lookibed/daScript#115)") @(t : T?) {
+        tiers_native(t, work_root, "builtin_copysign_cmp")
     }
     rmdir_rec(work_root)
 }

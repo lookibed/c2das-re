@@ -48,6 +48,8 @@ let BUILTIN_FUNCTIONS <- [
     (name = "__builtin_prefetch", ret = "void", params = ["const void*"], variadic = true, custom = false),
     (name = "__builtin_abs", ret = "int", params = ["int"], variadic = false, custom = false),
     (name = "__builtin_copysign", ret = "double", params = ["double", "double"], variadic = false, custom = false),
+    (name = "__builtin_copysignf", ret = "float", params = ["float", "float"], variadic = false, custom = false),
+    (name = "__builtin_copysignl", ret = "long double", params = ["long double", "long double"], variadic = false, custom = false),
     (name = "__builtin_bswap16", ret = "unsigned short", params = ["unsigned short"], variadic = false, custom = false),
     (name = "__builtin_bswap32", ret = "unsigned int", params = ["unsigned int"], variadic = false, custom = false),
     (name = "__builtin_bswap64", ret = "uint64", params = ["uint64"], variadic = false, custom = false),
@@ -72,7 +74,13 @@ let BUILTIN_FUNCTIONS <- [
     (name = "__builtin_signbit", ret = "int", params = array<string>(), variadic = false, custom = true),
     (name = "__builtin_add_overflow", ret = "_Bool", params = array<string>(), variadic = false, custom = true),
     (name = "__builtin_sub_overflow", ret = "_Bool", params = array<string>(), variadic = false, custom = true),
-    (name = "__builtin_mul_overflow", ret = "_Bool", params = array<string>(), variadic = false, custom = true)
+    (name = "__builtin_mul_overflow", ret = "_Bool", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_isgreater", ret = "int", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_isgreaterequal", ret = "int", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_isless", ret = "int", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_islessequal", ret = "int", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_islessgreater", ret = "int", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_isunordered", ret = "int", params = array<string>(), variadic = false, custom = true)
 ]
 
 //! The state of a unit's expressions is the type builder's (`CTypes`): its types, the identifiers
@@ -1893,15 +1901,29 @@ def private finished_call(var r : CIr; var p : CParser; var x : CirExpr?; sym : 
     return x
 }
 
+// the quiet comparisons, which clang checks itself
+let private QUIET_COMPARES <- {"__builtin_isgreater", "__builtin_isgreaterequal", "__builtin_isless", "__builtin_islessequal", "__builtin_islessgreater", "__builtin_isunordered"}
+
 // false with the error set when call `x` of builtin `name` breaks a check clang makes of its
-// operands itself: `__builtin_signbit` takes one floating value; the overflow builtins two integers
+// operands itself: `__builtin_signbit` takes one floating value; a quiet comparison two arithmetic
+// values, converted to their common type, which is floating; the overflow builtins two integers
 // and a pointer to a non-const integer; `__builtin_va_start` two operands in a function taking `...`
 [arch(at="ARCHITECTURE_SUBSET.md#c-subset-builtins")]
-def private builtin_operands(var r : CIr; p : CParser; name : string; x : CirExpr?; tok : int) : bool {
+def private builtin_operands(var r : CIr; p : CParser; name : string; var x : CirExpr?; tok : int) : bool {
     let n = length(x.args)
     var ok = true
     if (name == "__builtin_signbit") {
         ok = n == 1 && is_float(r, x.args[0].t)
+    } elif (key_exists(QUIET_COMPARES, name)) {
+        // the usual arithmetic conversions of the two, whose common type is floating
+        ok = n == 2 && is_arith(r, x.args[0].t) && is_arith(r, x.args[1].t)
+        if (ok) {
+            var a = x.args[0]
+            var b = x.args[1]
+            ok = is_float(r, c_arith(r, a, b))
+            x.args[0] = a
+            x.args[1] = b
+        }
     } elif (name == "__builtin_va_start") {
         ok = n == 2 && r.fn_variadic
     } elif (ends_with(name, "_overflow")) {

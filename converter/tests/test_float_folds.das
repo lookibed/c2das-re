@@ -250,3 +250,14 @@ def test_fp_kept_text(t : T?) {
     }
     rmdir_rec(work_root)
 }
+
+[test]
+def test_copysign_quiet_compares(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_copysign_cmp", dir_error)
+    t |> equal(dir_error, "")
+    t |> run("`__builtin_copysign`, `f` and `l` give the first operand's magnitude the second's sign, a zero's and a NaN's included; the quiet comparisons `__builtin_isgreater`, `isgreaterequal`, `isless`, `islessequal`, `islessgreater` and `isunordered` are 0 or 1 with a NaN operand, run-time and constant operands of each floating type, mixed operands converted, as natively on the four tiers (Dumper C: `test_float_folds_c.das`)") @(t : T?) {
+        tiers_native(t, work_root, "builtin_copysign_cmp")
+    }
+    rmdir_rec(work_root)
+}
