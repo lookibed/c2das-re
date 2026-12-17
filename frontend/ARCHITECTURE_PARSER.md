@@ -274,7 +274,10 @@ bindings the scope made (`c` and `d` into `prototype_bindings`), the parameters 
 enumerator a parameter's type declared, as one. `c_parameters_declare` makes them again in the innermost
 scope, so a body reads `typedef char T; int f(enum { T = 1 } x) { return sizeof(T); }` with `T` the
 enumerator, as clang does. An identifier list opens no prototype scope: its names are bound by the declaration
-list, in the definition's scope.
+list, in the definition's scope. Once the list is read that scope is closed and opened again at its level with the
+identifier list's names alone bound, as ordinary identifiers (`c_old_style_rescope`): an enumerator the list declared
+binds in the list's later declarations and not in the body, where a name it shadowed means again what it meant around
+the definition, as clang reads `typedef int T; int g(a) enum { T } a; { T x = 0; return x; }`.
 
 The body is a compound statement (`ARCHITECTURE_STATEMENTS.md` section 23) whose outermost block is
 the scope the definition opens (C11 6.2.1p4), filled by `c_parameters_declare` with the definition's
