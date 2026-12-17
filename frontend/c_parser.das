@@ -174,7 +174,7 @@ def c_redefinition(var p : CParser; sym : int; binding : CBinding; enumerator : 
 //! `c_redefinition` of a declaration's symbol `sym`, spelled `name`, declared as `binding` of class `cls`.
 [arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
 def c_declaration_redefinition(p : CParser; sym : int; binding : CBinding; cls : CScopeClass; name : string) : string {
-    return "" if (!clashes(p, sym, binding, cls))
+    return "" if (!bound_here(p, sym) || !clashes(p, sym, binding, cls))
     let was = scope_class(p.scopes.word[sym])
     return c_kind_redefinition(name) if (c_redefines_kind(p, sym, binding) || was == CScopeClass.OTHER || cls == CScopeClass.OTHER)
     return "non-static declaration of '{name}' follows static declaration" if (was == CScopeClass.LOCAL_STATIC && cls != CScopeClass.LOCAL_STATIC)
@@ -190,10 +190,10 @@ def private scope_class(word : int) : CScopeClass {
     return cls == int(CScopeClass.AUTOMATIC) ? CScopeClass.AUTOMATIC : cls == int(CScopeClass.LOCAL_STATIC) ? CScopeClass.LOCAL_STATIC : cls == int(CScopeClass.BLOCK_EXTERN) ? CScopeClass.BLOCK_EXTERN : CScopeClass.OTHER
 }
 
-// the innermost scope binds symbol `sym` already as an enumerator, as another kind than `binding`, or with a class
-// that clashes with `cls`
+// the innermost scope, which binds symbol `sym` already (`bound_here`), binds it as an enumerator, as another kind
+// than `binding`, or with a class that clashes with `cls`
 def private clashes(p : CParser; sym : int; binding : CBinding; cls : CScopeClass) : bool =>
-    c_redefines_kind(p, sym, binding) || (bound_here(p, sym) && classes_clash(scope_class(p.scopes.word[sym]), cls))
+    c_redefines_kind(p, sym, binding) || classes_clash(scope_class(p.scopes.word[sym]), cls)
 
 // a declaration of class `now` refused where the scope binds its name as the same kind with class `was`: only two
 // functions, two declarations at file scope or two block `extern` objects name one entity twice
@@ -214,7 +214,7 @@ def c_declaration_class(p : CParser; storage : int; is_function : bool) : CScope
 // the error from the unchanged table
 [arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
 def private declare_checked(var p : CParser; sym : int; binding : CBinding; cls : CScopeClass) : bool {
-    return true if (clashes(p, sym, binding, cls))
+    return true if (bound_here(p, sym) && clashes(p, sym, binding, cls))
     c_declare(p, sym, binding, cls)
     return false
 }
@@ -3035,7 +3035,8 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {  // no
         if (identifier_list_refused(p, d) || p.failed) {
             break
         } elif (place != CPlace.OLD_STYLE) {
-            let cls = c_declaration_class(p, storage, c_name_function(p.ast, d) >= 0)
+            let stored = c_declaration_class(p, storage, false)
+            let cls = stored == CScopeClass.OTHER || c_name_function(p.ast, d) >= 0 ? CScopeClass.OTHER : stored
             let clash = declare_checked(p, c_declarator_name(p.ast, d), binding, cls)
             if (clash) {
                 redefined(p, d, c_redefinition(p, c_declarator_name(p.ast, d), binding, false, cls))
