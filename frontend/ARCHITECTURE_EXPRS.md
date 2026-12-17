@@ -268,7 +268,7 @@ each item of a static or constant aggregate that holds a floating operation by i
 does not compute (`c_reads_fold`: a directed rounding's other value, never a NaN, section 117) keeps its initializer, and `c_rvalue` writes each direct read of it as the fold
 (`CTypes.read_folds`). A conversion of a static's floating constant to an integer type that does not hold it is clamped to the type's range, as clang writes it, and so is one inside an automatic `const` scalar's fold (`CTypes.folds_saturated`), as clang's evaluator folds it. Each replacement is a new
 node of the item's own, so no folded value reaches another node, and it carries no macro mark: the
-expansion prints expanded.
+expansion prints expanded. A call of `__builtin_copysign`, `f`, `l` or a quiet comparison (`__builtin_isgreater` to `__builtin_isunordered`) whose two operands fold, under `FENV_ACCESS ON` none inexact, is the literal of its fold, as clang's -O0 build stores it (`folded_fp_builtin`); its operands are read past the negations section 117 adds (`clang_fold`).
 
 ## 117. NaN signs {#c-exprs-nan-signs}
 

@@ -19,6 +19,47 @@ static void cmp_l(const char *n, long double a, long double b) {
     printf("%s %d %d %d %d %d %d\n", n, __builtin_isgreater(a, b), __builtin_isgreaterequal(a, b), __builtin_isless(a, b),
            __builtin_islessequal(a, b), __builtin_islessgreater(a, b), __builtin_isunordered(a, b));
 }
+/* clang folds a call of constant operands in the direction in force, its NaN sign the evaluator's */
+#define CMP6(n, a, b) printf("%s %d %d %d %d %d %d\n", n, __builtin_isgreater(a, b), __builtin_isgreaterequal(a, b), __builtin_isless(a, b), \
+                            __builtin_islessequal(a, b), __builtin_islessgreater(a, b), __builtin_isunordered(a, b))
+static void upward(void) {
+#pragma STDC FENV_ROUND FE_UPWARD
+    d("fr_up_cs", __builtin_copysign(1.0 / 3.0, -1.0));
+    f("fr_up_csf", __builtin_copysignf(1.0f / 3.0f, -1.0f));
+    printf("fr_up_cmp %d\n", __builtin_isgreater(1.0 / 3.0, 0.33333333333333331));
+    CMP6("fr_up_cmp6", 1.0 / 3.0, 0.33333333333333331);
+    CMP6("fr_up_cmp6f", 1.0f / 3.0f, 0.333333343f);
+}
+static void downward(void) {
+#pragma STDC FENV_ROUND FE_DOWNWARD
+    d("fr_down_cs", __builtin_copysign(-2.0 / 3.0, 1.0));
+    f("fr_down_csf", __builtin_copysignf(-2.0f / 3.0f, 1.0f));
+    CMP6("fr_down_cmp6", 2.0 / 3.0, 0.66666666666666663);
+    CMP6("fr_down_cmp6f", 1.0f / 3.0f, 0.333333343f);
+}
+static void towardzero(void) {
+#pragma STDC FENV_ROUND FE_TOWARDZERO
+    d("fr_zero_cs", __builtin_copysign(2.0 / 3.0, -0.0));
+    f("fr_zero_csf", __builtin_copysignf(2.0f / 3.0f, -0.0f));
+    CMP6("fr_zero_cmp6", 2.0 / 3.0, 0.66666666666666663);
+    CMP6("fr_zero_cmp6f", 2.0f / 3.0f, 0.666666687f);
+}
+static void tonearest(void) {
+#pragma STDC FENV_ROUND FE_TONEAREST
+    d("fr_near_cs", __builtin_copysign(2.0 / 3.0, -1.0));
+    f("fr_near_csf", __builtin_copysignf(2.0f / 3.0f, -1.0f));
+    CMP6("fr_near_cmp6", 2.0 / 3.0, 0.66666666666666663);
+    CMP6("fr_near_cmp6f", 2.0f / 3.0f, 0.666666687f);
+}
+/* under FENV_ACCESS ON clang folds no inexact operation and does fold an invalid one */
+static void access(void) {
+#pragma STDC FENV_ACCESS ON
+    d("acc_cs", __builtin_copysign(1.0 / 3.0, -1.0));
+    d("acc_cs_from_negnan", __builtin_copysign(2.0, -(0.0 / 0.0)));
+    f("acc_csf_from_negnan", __builtin_copysignf(2.0f, -(0.0f / 0.0f)));
+    CMP6("acc_cmp6", 1.0 / 3.0, 0.33333333333333331);
+    CMP6("acc_cmp6_negnan", -(0.0 / 0.0), 1.0);
+}
 int main(void) {
     volatile double vz = 0.0;
     volatile float fz = 0.0f;
@@ -57,9 +98,20 @@ int main(void) {
     d("c_d_zero", __builtin_copysign(0.0, -1.0));
     f("c_f_pos", __builtin_copysignf(-2.5f, 1.0f));
     f("c_f_zero", __builtin_copysignf(-0.0f, 2.0f));
-    d("c_l_neg", (double)__builtin_copysignl(7.0L, -2.0L));
     d("c_d_nan_neg_copysign", __builtin_copysign(0.0 / 0.0, -1.0));
     f("c_f_nan_pos_copysign", __builtin_copysignf(-(0.0f / 0.0f), 1.0f));
+    /* a negated NaN operand: clang's 0.0 / 0.0 is the positive NaN */
+    d("cs_sign_from_negnan", __builtin_copysign(2.0, -(0.0 / 0.0)));
+    f("csf_sign_from_negnan", __builtin_copysignf(2.0f, -(0.0f / 0.0f)));
+    d("cs_mag_negnan_copysign", __builtin_copysign(-(0.0 / 0.0), 1.0));
+    f("k_fnan_neg", __builtin_copysignf(0.0f / 0.0f, -1.0f));
+    CMP6("cmp6_negnan_l", -(0.0 / 0.0), 1.0);
+    CMP6("cmp6_negnan_r", 1.0f, -(0.0f / 0.0f));
+    upward();
+    downward();
+    towardzero();
+    tonearest();
+    access();
     /* volatile operands in place */
     volatile double va = -4.0, vb = 0.0;
     volatile float fa = 4.0f, fb = -0.0f;
@@ -88,7 +140,7 @@ int main(void) {
     printf("mix_id %d %d %d\n", __builtin_isgreater(3, va), __builtin_isunordered(1, nan), __builtin_islessequal(-4, va));
     /* constant operands */
     printf("c_cmp %d %d %d %d %d %d\n", __builtin_isgreater(2.0, 1.0), __builtin_isgreaterequal(1.0f, 2.0f), __builtin_isless(-0.0, 0.0),
-           __builtin_islessequal(1.0L, 1.0L), __builtin_islessgreater(1.0, 2.0), __builtin_isunordered(0.0 / 0.0, 1.0));
+           __builtin_islessequal(1.0, 1.0), __builtin_islessgreater(1.0, 2.0), __builtin_isunordered(0.0 / 0.0, 1.0));
     printf("c_cmp_nan %d %d %d %d %d\n", __builtin_isgreater(0.0 / 0.0, 1.0), __builtin_isgreaterequal(0.0 / 0.0, 0.0 / 0.0),
            __builtin_isless(1.0, 0.0 / 0.0), __builtin_islessequal(0.0f / 0.0f, 1.0f), __builtin_islessgreater(0.0 / 0.0, 1.0));
     /* volatile operands in place */

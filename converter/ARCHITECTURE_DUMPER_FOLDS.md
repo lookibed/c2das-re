@@ -118,6 +118,13 @@ there computes at run time (`const long double c = 1.0L / 3.0L` reads `0x1.55555
 the program files' automatic `const` scalars and aggregates in one order, which pairs the trees;
 walks that part fail closed (`join_local_refolds`).
 
+A call of `__builtin_copysign`, `f`, `l` or a quiet comparison (`__builtin_isgreater` to
+`__builtin_isunordered`) clang's evaluator folds, which the -O0 build stores as a constant in any
+function, constrained or not, is the literal of that fold (`register_fp_call_fold`, `fp_call_fold`):
+the NaN sign clang's `APFloat` gives, the `FENV_ROUND` direction, under `FENV_ACCESS ON` no inexact
+operation. One over a `long double` node is refused, as the unit's x87 parse folds it at 64 bits of
+precision, and so is one whose dumped operands are not the constants `constant_operand` reads.
+
 ### An integer static initializer is clang's fold where das computes another value {#integer-folds}
 
 Clang folds an integer expression of a static initializer with its own evaluator, which defines

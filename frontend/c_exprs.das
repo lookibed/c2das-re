@@ -1891,6 +1891,9 @@ def private finished_call(var r : CIr; var p : CParser; var x : CirExpr?; sym : 
         delete_expr(x)
         return null
     }
+    if (sym >= 0 && (r.ids?[sym] ?? CId(t = -1, old_style = -1)).builtin) {
+        x = folded_fp_builtin(r, c_symbol_text(p.unit, sym), x)
+    }
     let library_ret = sym >= 0 ? r.library_results?[sym] ?? -1 : -1
     if (library_ret >= 0) {
         // clang calls the library's function: its result, converted to the declared type
@@ -1903,6 +1906,70 @@ def private finished_call(var r : CIr; var p : CParser; var x : CirExpr?; sym : 
 
 // the quiet comparisons, which clang checks itself
 let private QUIET_COMPARES <- {"__builtin_isgreater", "__builtin_isgreaterequal", "__builtin_isless", "__builtin_islessequal", "__builtin_islessgreater", "__builtin_isunordered"}
+
+// the copysign builtins, whose call of constant operands clang folds as the comparisons'
+let private COPYSIGNS <- {"__builtin_copysign", "__builtin_copysignf", "__builtin_copysignl"}
+
+// call `x` of builtin `name` as clang's -O0 build stores it: a copysign or quiet comparison whose
+// two operands clang's evaluator folds (`c_fold_float`, in the direction in force; under `FENV_ACCESS
+// ON` no inexact operand) is the literal of its fold, the first operand's magnitude with the
+// second's sign or the comparison's 0 or 1, a NaN unordered; any other call stays `x`
+[arch(at="ARCHITECTURE_EXPRS.md#c-exprs-fold-floats")]
+def private folded_fp_builtin(var r : CIr; name : string; var x : CirExpr?) : CirExpr? {
+    let copysign = key_exists(COPYSIGNS, name)
+    return x if ((!copysign && !key_exists(QUIET_COMPARES, name)) || length(x.args) != 2)
+    var a, b : CFloatValue
+    return x if (!clang_fold(r, x.args[0], a) || !clang_fold(r, x.args[1], b) || (r.fp.fenv_access && (inexact_operand(r, x.args[0]) || inexact_operand(r, x.args[1]))))
+    var lit : CirExpr?
+    if (copysign) {
+        a.neg = b.neg
+        lit = c_float_node(r, a, x.t)
+    } else {
+        let c = c_float_compared(a, b)
+        let truth = (name == "__builtin_isgreater" ? c == 1 : name == "__builtin_isgreaterequal" ? c == 1 || c == 0
+            : name == "__builtin_isless" ? c == -1 : name == "__builtin_islessequal" ? c == -1 || c == 0
+            : name == "__builtin_islessgreater" ? c == -1 || c == 1 : c == 2)
+        lit = new CirExpr(e = "int_lit", t = x.t, v = truth ? "1" : "0")
+    }
+    delete_expr(x)
+    return lit
+}
+
+// the value of floating operand `x` as clang's evaluator folds it into `v`: `c_fold_float`'s, but a
+// NaN read past the negations `c_nan_signed` adds for das's run time outside constrained floating
+// point (clang's own NaN of an invalid operation is positive), and an operation of a NaN operand
+// that operand, the left one first; false where it does not fold
+def private clang_fold(var r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
+    return false if (!c_fold_float(r, x, v))
+    return true if (!v.nan)
+    var a, b : CFloatValue
+    if (x.e == "un" && x.op == "neg" && x.a != null && x.a.e == "bin" && !c_fp_constrained(r) && c_fold_float(r, x.a.a, a) && !a.nan && c_fold_float(r, x.a.b, b) && !b.nan) {
+        // the negation `c_nan_signed` added to an invalid operation of numbers
+        return c_fold_float(r, x.a, v)
+    } elif (x.e == "un" && (x.op == "neg" || x.op == "plus") && clang_fold(r, x.a, a)) {
+        return settled(v, x.op == "neg" ? c_float_negated(a) : clone_to_move(a))
+    } elif (x.e == "cast" && clang_fold(r, x.a, a) && a.nan) {
+        v.neg = a.neg
+    } elif (x.e == "bin" && clang_fold(r, x.a, a) && a.nan) {
+        return settled(v, clone_to_move(a))
+    } elif (x.e == "bin" && clang_fold(r, x.b, b) && b.nan) {
+        return settled(v, clone_to_move(b))
+    }
+    return true
+}
+
+// whether floating operand `x` folds to other values rounded upward and downward: an inexact one,
+// which clang's evaluator does not fold under `FENV_ACCESS ON`
+def private inexact_operand(var r : CIr; x : CirExpr?) : bool {
+    let fp = r.fp
+    var up, down : CFloatValue
+    r.fp.round = PpFpRound.upward
+    let folds_up = c_fold_float(r, x, up)
+    r.fp.round = PpFpRound.downward
+    let folds_down = c_fold_float(r, x, down)
+    r.fp = fp
+    return !folds_up || !folds_down || up.nan != down.nan || (!up.nan && (c_float_compared(up, down) != 0 || up.neg != down.neg))
+}
 
 // false with the error set when call `x` of builtin `name` breaks a check clang makes of its
 // operands itself: `__builtin_signbit` takes one floating value; a quiet comparison two arithmetic
