@@ -85,3 +85,5 @@
 { B (!(1 && X)) ? (void)0 : (void)f(0); P("as1"); }
 { B r = (1 && (0.1L + 0.2L - 0.3L)) ? 1 : 2; P("ld4"); }
 { B r = (1 && (0.1f + 0.2f - 0.3f)) && f(1); P("fl2"); }
+{ B switch (1 && X) { case 0: r = 52; break; int q; case 1: q = 50; r = q; break; } P("sw5"); }
+{ B switch (gone) { case 1: if (!(1 && X)) { case 2: r = 60; } else r = 61; } P("cs1"); }

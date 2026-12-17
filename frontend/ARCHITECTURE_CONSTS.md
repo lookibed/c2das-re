@@ -189,3 +189,27 @@ fold only within one object. A read through a value - `*p`, `p[i]`, `p->m` - wal
 object's type down to the scalar item the offset names and reads it as a `const` object's member or
 element is read: a string literal's byte, a `const` scalar, an item of a `const` aggregate, a
 union's initialized member only; any other read, or one out of the object's bounds, does not fold.
+
+## 148. Conditions clang's code generation folds {#c-consts-condition-folds}
+
+Under a directed rounding (`c_round_mode`: `FE_UPWARD`, `FE_DOWNWARD`, `FE_TOWARDZERO`,
+`FE_TONEARESTFROMZERO`; `FE_DYNAMIC` is nearest) clang's -O0 code generation asks its evaluator for
+an integer value at five places and emits only the path that value takes: the whole condition of an
+`if`, unless the arm it drops holds a label, a `case` or a `default`; the whole controlling
+expression of a `switch` whose body it can cut to the reached statements; the condition of a `?:`
+computed as a value, an `assert`'s too; the left operand of every `&&` and `||` computed as a value;
+and in a branch - an `if`'s condition that does not fold whole, an operand of a `&&`, `||` or `!` or
+a `?:` in one, and a `?:` value's condition unless both its arms are constants - the left operand of
+`&&` or `||` folding to the operator's identity (1 for `&&`, 0 for `||`), else the right one doing so.
+The evaluator (`c_condition_value`) folds an integer expression without a side effect, reading
+`const` objects, pointers' truth and commas as it does for an array size, in the direction in force at
+the expression; under `FENV_ACCESS ON` an inexact floating operation stops it, and an automatic
+`const` object whose initializer holds one is no constant to it (`c_fold_const_object`). Every other
+condition computes at run time, which natively is to nearest: the whole condition of `while`, `do`
+and `for`, a `!` and a right operand of `&&` or `||` computed as a value, a floating condition or
+operand. The builder writes each such fold of an operand holding a floating operation as its literal
+(`c_condition_folded`), in the statement sites of `c_ir.das` and over each expression of a function's
+code (`c_fold_conditions`) - never in the shared builders, whose nodes are also case labels, array
+sizes and initializers. A `switch` body with a declaration, a label, or a `case`, `default` or
+`break` below an item (`plain_switch_body`) keeps its controlling expression at run time: clang
+cuts only some such bodies, which the builder does not tell apart.

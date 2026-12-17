@@ -87,6 +87,14 @@ def private value_of(var r : CIr; var p : CParser; n : int) : CirExpr? {
     return x == null ? null : c_rvalue(r, x)
 }
 
+// `value_of` node `n` evaluated as a value, with the operands clang's code generation folds there
+// folded (`c_fold_conditions`)
+def private folded_value_of(var r : CIr; var p : CParser; n : int) : CirExpr? {
+    var x = value_of(r, p, n)
+    c_fold_conditions(r, x, false)
+    return x
+}
+
 // whether expression node `n` is a character constant under parentheses, as Dumper A marks a
 // `case` label's value
 // whether the switch's controlling type is an unsigned one of 64 bits, whose case values compare unsigned
@@ -673,6 +681,9 @@ def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int;
     c_fold_const_object(r, sym, t, built)
     r.folds_saturated = false
     r.folds_automatic = false
+    if (!statics) {
+        c_fold_conditions(r, built, false)
+    }
     if (reads_fold && key_exists(r.ids, sym) && r.ids[sym].fold_at >= 0) {
         // the storage holds the initializer's run-time value, each direct read the fold
         r.read_folds[r.ids[sym].fold_at] = read_value
@@ -1338,7 +1349,7 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
         c_types_scope_close(r)
     } elif (n.kind == CNode.EXPR_STMT) {
         st.s = "expr"
-        st.e = used(r, p, value_of(r, p, n.a))
+        st.e = used(r, p, folded_value_of(r, p, n.a))
         ok = st.e != null
     } elif (n.kind == CNode.NULL_STMT || (n.kind == CNode.ASM && asm_barrier(p, n))) {
         st.s = "null"
@@ -1362,7 +1373,9 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
                 delete_expr(e)
                 return false
             }
-            st.e = e == null ? null : used(r, p, void_fn ? c_rvalue(r, e) : c_assigned(r, p, e, r.ret, p.ast.nodes[n.a].tok))
+            e = e == null ? null : void_fn ? c_rvalue(r, e) : c_assigned(r, p, e, r.ret, p.ast.nodes[n.a].tok)
+            c_fold_conditions(r, e, false)
+            st.e = used(r, p, e)
             ok = st.e != null
         } elif (!void_fn) {
             c_reject(r, p, n.tok, "a return with no value from a function that returns one")
@@ -1382,21 +1395,34 @@ def private branch(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
     var ok = true
     if (n.kind == CNode.IF) {
         st.s = "if"
-        st.cond = used(r, p, value_of(r, p, n.a))
+        var c = value_of(r, p, n.a)
+        var v = 0l
+        if (c_condition_value(r, c, v) && !holds_jump_target(p, v != 0l ? n.c : n.b, false)) {
+            c_condition_folded(r, c, v)
+        } else {
+            c_fold_conditions(r, c, true)
+        }
+        st.cond = used(r, p, c)
         ok = st.cond != null && one(r, p, n.b, fn, st.then_s) && (n.c < 0 || one(r, p, n.c, fn, st.else_s))
     } elif (n.kind == CNode.WHILE) {
         st.s = "while"
-        st.cond = used(r, p, value_of(r, p, n.a))
+        st.cond = used(r, p, folded_value_of(r, p, n.a))
         ok = st.cond != null && one(r, p, n.b, fn, st.body_s)
     } elif (n.kind == CNode.DO) {
         st.s = "do"
         ok = one(r, p, n.a, fn, st.body_s)
-        st.cond = ok ? used(r, p, value_of(r, p, n.b)) : null
+        st.cond = ok ? used(r, p, folded_value_of(r, p, n.b)) : null
         ok = ok && st.cond != null
     } elif (n.kind == CNode.SWITCH) {
         st.s = "switch"
         var c = c_expr(r, p, n.a)
         c = c == null ? null : c_promote(r, c)
+        var v = 0l
+        if (c_condition_value(r, c, v) && plain_switch_body(p, n.b)) {
+            c_condition_folded(r, c, v)
+        } else {
+            c_fold_conditions(r, c, false)
+        }
         let outer_t = r.switch_t
         r.switch_t = c == null ? -1 : c.t
         st.cond = c == null ? null : used(r, p, c)
@@ -1414,13 +1440,13 @@ def private branch(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
             st.init_s = new CirStmt(s = "compound", loc = loc_of(p, p.ast.nodes[n.a].tok))
             ok = declaration(r, p, n.a, fn, st.init_s.body)
         } elif (n.a >= 0) {
-            var e = used(r, p, value_of(r, p, n.a))
+            var e = used(r, p, folded_value_of(r, p, n.a))
             ok = e != null
             st.init_s = new CirStmt(s = "expr", e = e, loc = loc_of(p, p.ast.nodes[n.a].tok))
         }
-        st.cond = ok && n.b >= 0 ? used(r, p, value_of(r, p, n.b)) : null
+        st.cond = ok && n.b >= 0 ? used(r, p, folded_value_of(r, p, n.b)) : null
         ok = ok && (n.b < 0 || st.cond != null)
-        st.inc = ok && n.c >= 0 ? used(r, p, value_of(r, p, n.c)) : null
+        st.inc = ok && n.c >= 0 ? used(r, p, folded_value_of(r, p, n.c)) : null
         ok = ok && (n.c < 0 || st.inc != null) && one(r, p, n.d, fn, st.body_s)
         c_ir_close(r)
         c_types_scope_close(r)
@@ -1441,6 +1467,52 @@ def private statement_block(var p : CParser; e : int) : int {
         return statement_block(p, n.b)
     }
     return -1
+}
+
+// whether statement node `s` holds a label, a `case` or a `default` label, a `break` too where `breaks`:
+// a place a jump reaches, which keeps code clang's code generation would drop
+def private holds_jump_target(var p : CParser; s : int; breaks : bool) : bool {
+    return false if (s < 0)
+    let n = p.ast.nodes[s]
+    if (n.kind == CNode.LABEL || n.kind == CNode.CASE || n.kind == CNode.DEFAULT || (breaks && n.kind == CNode.BREAK)) {
+        return true
+    } elif (n.kind == CNode.COMPOUND) {
+        var item = n.a
+        while (item >= 0) {
+            return true if (holds_jump_target(p, item, breaks))
+            item = p.ast.nodes[item].next
+        }
+    } elif (n.kind == CNode.IF) {
+        return holds_jump_target(p, n.b, breaks) || holds_jump_target(p, n.c, breaks)
+    } elif (n.kind == CNode.SWITCH || n.kind == CNode.WHILE) {
+        return holds_jump_target(p, n.b, breaks)
+    } elif (n.kind == CNode.DO || n.kind == CNode.FOR) {
+        return holds_jump_target(p, n.kind == CNode.DO ? n.a : n.d, breaks)
+    } elif (n.kind == CNode.EXPR_STMT) {
+        return holds_jump_target(p, statement_block(p, n.a), breaks)
+    }
+    return false
+}
+
+// whether switch body `s` is one clang's code generation cuts to the statements a folded controlling
+// value reaches: a compound statement of statements and `case` or `default` labels heading one, no
+// declaration among them, no label, `case`, `default` or `break` under one but a `break` item itself
+// (`ARCHITECTURE_CONSTS.md#c-consts-condition-folds`)
+[arch(at="ARCHITECTURE_CONSTS.md#c-consts-condition-folds")]
+def private plain_switch_body(var p : CParser; s : int) : bool {
+    return false if (p.ast.nodes[s].kind != CNode.COMPOUND)
+    var item = p.ast.nodes[s].a
+    while (item >= 0) {
+        var at = item
+        while (at >= 0 && (p.ast.nodes[at].kind == CNode.CASE || p.ast.nodes[at].kind == CNode.DEFAULT)) {
+            at = p.ast.nodes[at].kind == CNode.CASE ? p.ast.nodes[at].c : p.ast.nodes[at].a
+        }
+        // a label at the body's end heads no statement
+        let k = at >= 0 ? p.ast.nodes[at].kind : CNode.NULL_STMT
+        return false if (k == CNode.DECL || (k != CNode.BREAK && holds_jump_target(p, at, true)))
+        item = p.ast.nodes[item].next
+    }
+    return true
 }
 
 // the compound statement `body` of a statement expression whose value is taken, built for the
