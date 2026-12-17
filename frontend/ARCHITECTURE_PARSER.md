@@ -93,17 +93,22 @@ left chain n nodes deep, though parsing it costs no recursion either (section 18
 
 An identifier in C is a type name or an ordinary name, and only the declarations in scope say which. The
 parser asks `c_is_typedef`, one index into an array that holds one word per symbol: its binding now
-(`CBinding`), whether an enumerator made it, its class and the scope depth that made it (`C_SCOPE_KIND`, `C_SCOPE_ENUMERATOR`,
-`C_SCOPE_CLASS`, `C_SCOPE_LEVEL`). `c_declare` logs
+(`CBinding`), whether an enumerator made it, its class, whether its type is a function type and the scope depth that
+made it (`C_SCOPE_KIND`, `C_SCOPE_ENUMERATOR`, `C_SCOPE_CLASS`, `C_SCOPE_FUNCTION`, `C_SCOPE_LEVEL`). `c_declare` logs
 the word it replaces and `c_scope_close` restores the log to the scope's mark: one step per name bound. A
 prototype's parameter list is a scope. A name its scope binds again as another kind - typedef and ordinary, an
 enumerator and anything - or as a parameter at all is clang's redefinition error at it (`c_redefinition`,
 `c_parameter_redefinition`). Below file scope a name of one kind declared twice in one scope is legal only for two
-functions or two `extern` objects (C17 6.7p3): the class (`CScopeClass`) tells a parameter or automatic object, a
-`static` and an `extern` object and a function apart, set by `c_parameters_declare`, `c_old_style_rescope` and
-`c_declaration_class`, and the pair of classes picks clang's text - `redefinition`, the `extern` / `static` follows
-texts, or the different-kind one between an object and a function. The RD parser checks a declaration's or an enumerator's name and binds it with one
-read and one write of the word (`declare_checked`, `enumerator_checked`): a name its check refuses is not bound,
+functions, two typedefs or two `extern` objects (C17 6.7p3): the class (`CScopeClass`) tells a parameter or automatic
+object, a `static` and an `extern` object and a function or typedef apart, set by `c_parameters_declare`,
+`c_old_style_rescope` and `c_declaration_class`, and the pair of classes picks clang's text - `redefinition`, the
+`extern` / `static` follows texts, or the different-kind one between an object and a function. A declaration declares a
+function when the derivation nearest its name is a function declarator, or when it derives nothing but parentheses
+and its specifiers name a function type - a typedef name whose word holds `C_SCOPE_FUNCTION`, or `typeof` of such a
+name or of a type name that declares a function (`c_declares_function`, `c_typeof_function`); a parameter is an object
+whatever its type. `typeof` of any other expression is an object's type to the parser, which carries no types. The
+RD parser checks a declaration's or an enumerator's name and binds it with one read and one write of the word, a
+function's mark one more (`declare_checked`, `enumerator_checked`): a name its check refuses is not bound,
 and `c_redefinition` words the error from the unchanged table.
 
 The table decides each ambiguity at the token where it arises. A `(` opens a cast, a compound

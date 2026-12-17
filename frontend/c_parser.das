@@ -99,12 +99,17 @@ let C_MAX_DEPTH = 256
 let C_PROTOTYPE_ENUMERATOR = int(CBinding.TYPEDEF) + 1
 
 //! A `CScopes.word`'s fields: the symbol's `CBinding` in the bits of `C_SCOPE_KIND`, `C_SCOPE_ENUMERATOR` set for
-//! an enumerator's binding, its `CScopeClass` from bit `C_SCOPE_CLASS`, and from bit `C_SCOPE_LEVEL` on the scope
-//! depth that made the binding; kind 0 for unbound.
+//! an enumerator's binding, its `CScopeClass` from bit `C_SCOPE_CLASS`, `C_SCOPE_FUNCTION` set where the declaration
+//! gives the name a function type, and from bit `C_SCOPE_LEVEL` on the scope depth that made the binding; kind 0 for unbound.
 let C_SCOPE_KIND = 3
 let C_SCOPE_ENUMERATOR = 4
 let C_SCOPE_CLASS = 3
-let C_SCOPE_LEVEL = 5
+let C_SCOPE_FUNCTION = 32
+let C_SCOPE_LEVEL = 6
+
+//! A `storage_set` bit beside the storage classes: a specifier names a function type - a typedef name bound with
+//! `C_SCOPE_FUNCTION` or a `typeof` (`c_typeof_function`).
+let C_SPEC_FUNCTION = 1 << 14
 
 //! What a binding's declaration is to a later declaration of its name in the same scope (C17 6.7p3, clang's
 //! storage-class pairs): set by a parameter and by a block's declaration of an object.
@@ -149,6 +154,20 @@ def c_declare(var p : CParser; sym : int; binding : CBinding; cls : CScopeClass 
     }
     p.scopes.undo |> push((sym = sym, was = p.scopes.word[sym]))
     p.scopes.word[sym] = (length(p.scopes.marks) << C_SCOPE_LEVEL) | (int(cls) << C_SCOPE_CLASS) | int(binding)
+}
+
+//! Bind symbol `sym` as `binding` of a function type in the innermost scope; -1 binds nothing.
+[arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
+def c_declare_function(var p : CParser; sym : int; binding : CBinding) {
+    c_declare(p, sym, binding)
+    function_marked(p, sym)
+}
+
+// the binding of symbol `sym` the innermost scope just made marked as of a function type; -1 marks nothing
+def private function_marked(var p : CParser; sym : int) {
+    if (sym >= 0) {
+        p.scopes.word[sym] |= C_SCOPE_FUNCTION
+    }
 }
 
 //! Bind symbol `sym` as an enumerator in the innermost scope.
@@ -201,7 +220,7 @@ def private classes_clash(was, now : CScopeClass) : bool =>
     was != now || was == CScopeClass.AUTOMATIC || was == CScopeClass.LOCAL_STATIC
 
 //! The class a declaration binds a declarator's name with where the parser stands, its specifiers holding the
-//! storage classes of set `storage` (`with_storage`'s bits); a function declarator's name when `is_function`.
+//! storage classes of set `storage` (`storage_set`); a function's name when `is_function` (`c_declares_function`).
 [arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
 def c_declaration_class(p : CParser; storage : int; is_function : bool) : CScopeClass {
     return CScopeClass.OTHER if (empty(p.scopes.marks) || is_function || (storage & 1) != 0)
@@ -209,13 +228,16 @@ def c_declaration_class(p : CParser; storage : int; is_function : bool) : CScope
     return (storage & (1 << (int(CTok.STATIC) - int(CTok.TYPEDEF)))) != 0 ? CScopeClass.LOCAL_STATIC : CScopeClass.AUTOMATIC
 }
 
-// symbol `sym` bound as `binding` of class `cls` in the innermost scope, unless the scope binds it already as an
+// symbol `sym` bound as `binding` of class `cls` - of a function type when `is_function` - in the innermost scope, unless the scope binds it already as an
 // enumerator, as another kind or with a class that clashes: then true and nothing bound, so `c_redefinition` words
 // the error from the unchanged table
 [arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
-def private declare_checked(var p : CParser; sym : int; binding : CBinding; cls : CScopeClass) : bool {
+def private declare_checked(var p : CParser; sym : int; binding : CBinding; cls : CScopeClass; is_function : bool) : bool {
     return true if (bound_here(p, sym) && clashes(p, sym, binding, cls))
     c_declare(p, sym, binding, cls)
+    if (is_function) {
+        function_marked(p, sym)
+    }
     return false
 }
 
@@ -241,7 +263,7 @@ def private enumerator_checked(var p : CParser; sym : int; check : bool) : bool 
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions"), cold_path]
 def c_old_style_bind(var p : CParser; sym : int) {
     if (!c_redefines_kind(p, sym, CBinding.ORDINARY)) {
-        c_declare(p, sym, CBinding.ORDINARY)
+        c_declare_function(p, sym, CBinding.ORDINARY)
     }
 }
 
@@ -2537,16 +2559,44 @@ def c_name_function(ast : CAst; d : int) : int {
     return -1
 }
 
-// the storage classes the specifier list `specs` holds, in `with_storage`'s bits
-def private storage_set(ast : CAst; specs : int) : int {
+//! Declarator `d` - named, abstract, or -1 for none - declares a function type: the derivation nearest its name is a
+//! function declarator, or it derives none and its specifiers, of storage set `storage`, name a function type.
+def c_declares_function(ast : CAst; d, storage : int) : bool {
+    var near = CNode.D_NAME
+    var at = d
+    while (at >= 0 && ast.nodes[at].kind != CNode.D_NAME) {
+        near = ast.nodes[at].kind != CNode.D_PAREN ? ast.nodes[at].kind : near
+        at = ast.nodes[at].a
+    }
+    return near == CNode.D_NAME ? (storage & C_SPEC_FUNCTION) != 0 : near == CNode.D_FUNCTION
+}
+
+//! `typeof` specifier node `n` names a function type: `typeof` of a name bound with `C_SCOPE_FUNCTION`, in
+//! parentheses or none, or of a type name that declares a function type.
+def c_typeof_function(p : CParser; n : int) : bool {
+    let kind = p.ast.nodes[n].kind
+    var at = p.ast.nodes[n].a
+    return at >= 0 && c_declares_function(p.ast, p.ast.nodes[at].b, storage_set(p, p.ast.nodes[at].a)) if (kind == CNode.SPEC_TYPEOF_TYPE)
+    while (at >= 0 && p.ast.nodes[at].kind == CNode.PAREN) {
+        at = p.ast.nodes[at].a
+    }
+    let sym = at >= 0 && kind == CNode.SPEC_TYPEOF_EXPR && p.ast.nodes[at].kind == CNode.IDENT ? p.ast.nodes[at].a : -1
+    return sym >= 0 && sym < length(p.scopes.word) && (p.scopes.word[sym] & C_SCOPE_FUNCTION) != 0
+}
+
+// the storage classes the specifier list `specs` holds, in `with_storage`'s bits, and `C_SPEC_FUNCTION`
+def private storage_set(p : CParser; specs : int) : int {
     var set = 0
     var at = specs
     while (at >= 0) {
-        let op = ast.nodes[at].op
-        if (ast.nodes[at].kind == CNode.SPEC_KEYWORD && op >= int(CTok.TYPEDEF) && op <= int(CTok.THREAD_LOCAL)) {
+        let op = p.ast.nodes[at].op
+        let kind = p.ast.nodes[at].kind
+        if (kind == CNode.SPEC_KEYWORD && op >= int(CTok.TYPEDEF) && op <= int(CTok.THREAD_LOCAL)) {
             set |= 1 << (op - int(CTok.TYPEDEF))
+        } elif (kind == CNode.SPEC_TYPEDEF_NAME ? (p.scopes.word[p.ast.nodes[at].a] & C_SCOPE_FUNCTION) != 0 : (kind == CNode.SPEC_TYPEOF_EXPR || kind == CNode.SPEC_TYPEOF_TYPE) && c_typeof_function(p, at)) {
+            set |= C_SPEC_FUNCTION
         }
-        at = ast.nodes[at].next
+        at = p.ast.nodes[at].next
     }
     return set
 }
@@ -2813,8 +2863,7 @@ def attributes_only(ast : CAst; specs : int) : bool {
 //! identifier list - never a prefix's end, which stands for the `;`; or `d` declares a function with no asm label and a bad byte follows, where clang
 //! wants a body
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions")]
-def private starts_definition(p : CParser; d, id : int; binding : CBinding) : bool {
-    let f = c_name_function(p.ast, d)
+def private starts_definition(p : CParser; d, id, f : int; binding : CBinding) : bool {
     return false if (p.failed || f < 0 || p.ast.nodes[id].c >= 0)
     return true if (kind(p) == int(CTok.UNKNOWN))
     return false if (binding != CBinding.ORDINARY)
@@ -2898,7 +2947,7 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
         p.pos = p.last
         return -1
     } else {
-        let clash = declare_checked(p, fname, CBinding.ORDINARY, CScopeClass.OTHER)
+        let clash = declare_checked(p, fname, CBinding.ORDINARY, CScopeClass.OTHER, true)
         if (clash) {
             let refusal = c_redefinition(p, fname, CBinding.ORDINARY, false)
             redefined(p, p.ast.nodes[id].a, refusal)
@@ -3013,7 +3062,7 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {  // no
     } elif ((!typed || place == CPlace.OLD_STYLE) && !untyped_start(p, specs_at, typed, place)) {
         return -1
     }
-    let storage = storage_set(p.ast, specs)
+    let storage = storage_set(p, specs)
     let binding = (storage & 1) != 0 ? CBinding.TYPEDEF : CBinding.ORDINARY
     var list = CList()
     var first = true
@@ -3024,9 +3073,10 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {  // no
         array_context(p, d, place == CPlace.OLD_STYLE, false)
         let id = init_declarator(p, d, before, place)
         break if (!typed && implicit_int(p, d, typed, place == CPlace.FILE, first))
-        if (first && starts_definition(p, d, id, binding)) {
+        let name_function = c_name_function(p.ast, d)
+        if (first && starts_definition(p, d, id, name_function, binding)) {
             if (place == CPlace.FILE) {
-                return definition(p, at, extension, specs, id, c_name_function(p.ast, d))
+                return definition(p, at, extension, specs, id, name_function)
             } elif (kind(p) == int(CTok.LBRACE)) {
                 refuse(p, "a nested function definition")
                 break
@@ -3035,9 +3085,9 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {  // no
         if (identifier_list_refused(p, d) || p.failed) {
             break
         } elif (place != CPlace.OLD_STYLE) {
-            let stored = c_declaration_class(p, storage, false)
-            let cls = stored == CScopeClass.OTHER || c_name_function(p.ast, d) >= 0 ? CScopeClass.OTHER : stored
-            let clash = declare_checked(p, c_declarator_name(p.ast, d), binding, cls)
+            let is_function = name_function >= 0 || ((storage & C_SPEC_FUNCTION) != 0 && c_declares_function(p.ast, d, storage))
+            let cls = c_declaration_class(p, storage, is_function)
+            let clash = declare_checked(p, c_declarator_name(p.ast, d), binding, cls, is_function)
             if (clash) {
                 redefined(p, d, c_redefinition(p, c_declarator_name(p.ast, d), binding, false, cls))
                 break

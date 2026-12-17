@@ -249,7 +249,7 @@ def test_body_scope(t : T?) {
     t |> equal(unit("int T(void) \{ return 0; \} int y = T;"), "error: t.c:1:5: redefinition of 'T' as different kind of symbol")
 }
 
-[test(description = "a block's second declaration of a name its scope binds as a parameter or a block object is clang's error by the pair of storage classes at the second name; a block `extern` or function declaration repeated and a file-scope repeat stay accepted (clang 22.1.8 -std=gnu17)")]
+[test(description = "a block's second declaration of a name its scope binds as a parameter or a block object is clang's error by the pair of storage classes at the second name; a block `extern` or function declaration repeated - a function's type also through a typedef name or `__typeof__` - and a file-scope repeat stay accepted (clang 22.1.8 -std=gnu17)")]
 def test_block_redefinition(t : T?) {
     let cases = fixed_array(
         ("void f(int x) \{ int x; \}", "error: t.c:1:21: redefinition of 'x'"),
@@ -258,11 +258,20 @@ def test_block_redefinition(t : T?) {
         ("int f(void) \{ static int a; int a; return a; \}", "error: t.c:1:33: non-static declaration of 'a' follows static declaration"),
         ("int f(void) \{ extern int a; static int a; return a; \}", "error: t.c:1:40: static declaration of 'a' follows non-static declaration"),
         ("int f(void) \{ int a; int a(void); return 0; \}", "error: t.c:1:26: redefinition of 'a' as different kind of symbol"),
-        ("void f(int x) \{ int x @ \}", "error: t.c:1:21: redefinition of 'x'"))
+        ("void f(int x) \{ int x @ \}", "error: t.c:1:21: redefinition of 'x'"),
+        ("typedef int F(void); void g(void) \{ F f; int f; \}", "error: t.c:1:46: redefinition of 'f' as different kind of symbol"),
+        ("typedef int F(void); void g(void) \{ int f; F f; \}", "error: t.c:1:46: redefinition of 'f' as different kind of symbol"),
+        ("typedef int F(void); void g(int f) \{ F f; \}", "error: t.c:1:40: redefinition of 'f' as different kind of symbol"),
+        ("int h(void); void g(void) \{ __typeof__(h) k; int k; \}", "error: t.c:1:50: redefinition of 'k' as different kind of symbol"),
+        ("typedef int F(void); void g(void) \{ F f; F f @ \}", "error: t.c:1:45: expected ';' at end of declaration"))
     for (c in cases) {
         t |> equal(unit(c._0), c._1, c._0)
     }
-    for (text in fixed_array("int f(void) \{ extern int a; extern int a; int g(void); int g(void); return a; \}", "static int a; static int a;")) {
+    let accepted = fixed_array("int f(void) \{ extern int a; extern int a; int g(void); int g(void); return a; \}", "static int a; static int a;",
+        "typedef int F(void); void g(void) \{ F f; F f; \}", "typedef int F(void); void g(void) \{ F f; int f(void); \}",
+        "typedef int F(void); void g(void) \{ extern F f; F f; \}", "typedef int F(void); void g(void) \{ F f; extern F f; \}",
+        "int h(void); void g(void) \{ __typeof__(h) k; __typeof__(h) k; \}", "typedef int F(void); void g(void) \{ F (f); F f; \}")
+    for (text in accepted) {
         t |> success(!starts_with(unit(text), "error:"), text)
     }
 }
