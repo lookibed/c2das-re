@@ -2504,10 +2504,8 @@ def private default_value(var d : Dumper; x : CirExpr?; var v : ContextValue&) :
         v = ContextValue(k = CV_FLOAT, f = single && !is_nan(f) ? double(float(f)) : f)
         return true
     } elif (x.e == "int_lit") {
-        // an unsigned literal past `int64` holds its bits; an `offsetof` member path's literal is
-        // written `0x` hexadecimal
-        let hex = starts_with(x.v, "0x")
-        v = ContextValue(k = CV_INT, i = ty.k == "int" && !ty.is_signed ? int64(to_uint64(x.v, hex)) : to_int64(x.v, hex))
+        // an unsigned literal past `int64` holds its bits
+        v = ContextValue(k = CV_INT, i = ty.k == "int" && !ty.is_signed ? int64(to_uint64(x.v)) : to_int64(x.v))
         return true
     } elif (x.e == "sizeof_v" || x.e == "alignof_v") {
         v = ContextValue(k = CV_INT, i = int64(x.trait_v))
@@ -2695,7 +2693,7 @@ def private static_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?; pendi
     let t = x.t
     // an enum's fold is its `int` or `unsigned int` literal converted to the enum
     let int_t = ty.k == "enum" ? int_type(d, d.tu.target.int_w, ty.is_signed, ty.is_signed ? "int" : "unsigned int") : t
-    var lit = folded.k == CV_FLOAT ? new CirExpr(e = "float_lit", t = t, v = hex_of(folded.f)) : new CirExpr(e = "int_lit", t = int_t, v = ty.is_signed ? "{folded.i}" : "{uint64(folded.i)}")
+    var lit = folded.k == CV_FLOAT ? new CirExpr(e = "float_lit", t = t, v = hex_of(folded.f)) : new CirExpr(e = "int_lit", t = int_t, v = int_lit_text(folded.i, bits_of_value(d, int_t), ty.is_signed))
     if (ty.k == "enum") {
         lit = new CirExpr(e = "cast", t = t, cast_kind = "IntegralCast", explicit_cast = true, a = lit)
     }
@@ -7188,7 +7186,7 @@ def private read_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?) : CirEx
     }
     let folded = d.local_read_folds?[id] ?? ContextValue()
     let ty & = unsafe(d.tu.types[x.t])
-    var lit = folded.k == CV_FLOAT ? new CirExpr(e = "float_lit", t = x.t, v = hex_of(folded.f)) : new CirExpr(e = "int_lit", t = x.t, v = ty.is_signed ? "{folded.i}" : "{uint64(folded.i)}")
+    var lit = folded.k == CV_FLOAT ? new CirExpr(e = "float_lit", t = x.t, v = hex_of(folded.f)) : new CirExpr(e = "int_lit", t = x.t, v = int_lit_text(folded.i, bits_of_value(d, x.t), ty.is_signed))
     lit.macro = x.macro
     return lit
 }
@@ -7394,7 +7392,7 @@ def private dump_offsetof(var d : Dumper; js : JsonValue?; t : int; at : CirLoc)
     }
     // a member path (`a.b`, `a[i]`) is clang's offset (queue row 105)
     if (off.valued) {
-        return new CirExpr(e = "int_lit", t = t, v = "{uint64(off.value)}")
+        return new CirExpr(e = "int_lit", t = t, v = int_lit_text(off.value, bits_of_value(d, t), false))
     }
     if (off.path) {
         fail(d, "offsetof({off.type_text}, ...): a member path whose index clang's evaluator does not fold is not lowered", at)
@@ -9148,6 +9146,13 @@ def private is_char_literal(js : JsonValue?) : bool {
         return child_count(js) > 0 && is_char_literal((js?["inner"] as _array)[0])
     }
     return kind == "CharacterLiteral"
+}
+
+// the width in bits of a value of type `t` an `int_lit` writes: an integer type's own, an enum's the
+// target's `int`, 64 for any other
+def private bits_of_value(d : Dumper; t : int) : int {
+    let ty & = unsafe(d.tu.types[t])
+    return ty.k == "int" ? ty.w : ty.k == "enum" ? d.tu.target.int_w : 64
 }
 
 // value `v` as integer type `t` holds it: wrapped to its width, sign-extended when it is signed
