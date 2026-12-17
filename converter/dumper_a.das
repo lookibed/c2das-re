@@ -6479,6 +6479,19 @@ def private type_spelling(d : Dumper; type_js : JsonValue?) : string {
     return desugared ?? named
 }
 
+// the type of a flexible array member's initializer list `js` (a GNU extension): clang completes
+// the array to the count of its items, `struct S[2]`, over the member's element type `elem`. Never
+// inlined: its locals would widen `node_type`'s frame, which stands under the recursive walk of
+// every expression
+[never_inline]
+def private flexible_list_type(var d : Dumper; js : JsonValue?; at : CirLoc; elem : int) : int {
+    let listed = type_from_qual(d, type_spelling(d, js?["type"]), at)
+    return -1 if (listed < 0)
+    let count = d.tu.types[listed].count
+    var arr = CirType(k = "array", elem = elem, count = count)
+    return intern(d, "array:{elem}:{count}", arr)
+}
+
 // an expression's type spelling naming a shared typedef anywhere (`T [2]` of the outer `T` in a
 // block whose own `T` hides it) is libclang's canonical type of the expression, never the scope's
 // reading of the name; a declaration's is the scope's. An expression's type spelling a `typeof`
@@ -6492,14 +6505,7 @@ def private node_type(var d : Dumper; js : JsonValue?; at : CirLoc) : int {
         if (d.tu.types[object_t].k != "array" || d.tu.types[object_t].count >= 0) {
             return object_t
         }
-        // a flexible array member's list (a GNU extension): clang completes the array to the
-        // count of its items, `struct S[2]`, over the member's element type
-        let elem = d.tu.types[object_t].elem
-        let listed = type_from_qual(d, type_spelling(d, js?["type"]), at)
-        return -1 if (listed < 0)
-        let count = d.tu.types[listed].count
-        var arr = CirType(k = "array", elem = elem, count = count)
-        return intern(d, "array:{elem}:{count}", arr)
+        return flexible_list_type(d, js, at, d.tu.types[object_t].elem)
     }
     let spelling = type_spelling(d, js?["type"])
     let named = js?["type"]?["qualType"] ?? ""
