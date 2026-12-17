@@ -4175,6 +4175,7 @@ def c_lr_kr_start(var lx : CLrLexer) : bool {
 def c_lr_kr_open(var lx : CLrLexer) : bool {
     let f = lx.kr_f
     return false if (!listed_typed(lx, f) || !old_style_redeclared(lx, f))
+    c_old_style_rescope(lx.cp, f)
     lx.kr_f = -1
     lx.kr_at = -1
     return definition_open(lx, f)

@@ -65,9 +65,9 @@ chartered here.
   `CVaList`, `to_cvalist` (the `apply` walk over a tuple with C's default promotions, `bool`
   dispatched on `stripped_typename` because no bool trait exists), and the `[variadic]`
   annotation. Its `apply` runs before the gen2 parser decides generic-or-not, so it turns the
-  trailing `va : va_args` parameter into `_va_tuple : auto`, prepends `let va <-
-  to_cvalist(_va_tuple)`
-  to the body, renames the function `<name>`va`, and registers into the compiling module a
+  trailing `va : va_args` parameter into `_va_tuple : auto const` (const, since the body only
+  reads it and a generic var parameter refuses a const list a late-bound forwarder passes),
+  prepends `let va <- to_cvalist(_va_tuple)` to the body, renames the function `<name>`va`, and registers into the compiling module a
   call macro under the C name that tuples every argument past the fixed ones (`VaNone()` when
   there are none). `Program::makeCall` searches every module of the program for a call
   macro, so a requirer's call sites are intercepted too; a call the parser meets before the

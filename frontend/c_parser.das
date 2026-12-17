@@ -220,6 +220,20 @@ def c_old_style_redefinition(var p : CParser; sym : int) : string {
     return here && (word & (C_SCOPE_KIND | C_SCOPE_ENUMERATOR)) != int(CBinding.ORDINARY) ? c_kind_redefinition(c_symbol_text(p.unit, sym)) : ""
 }
 
+//! The parameter scope of the old-style definition whose function declarator is `f`, once its declaration list is
+//! read, closed and opened again at the same level with only the names of the identifier list bound, as ordinary
+//! identifiers: what else the list bound - an enumerator - ends with the list, as clang reads it.
+[arch(at="ARCHITECTURE_PARSER.md#c-definitions"), cold_path]
+def c_old_style_rescope(var p : CParser; f : int) {
+    c_scope_close(p)
+    c_scope_open(p)
+    var listed = p.ast.nodes[f].b
+    while (listed >= 0) {
+        c_declare(p, p.ast.nodes[listed].a, CBinding.ORDINARY)
+        listed = p.ast.nodes[listed].next
+    }
+}
+
 //! the innermost scope binds symbol `sym` already, as an enumerator or as another kind than `binding`
 def c_redefines_kind(p : CParser; sym : int; binding : CBinding) : bool =>
     bound_here(p, sym) && (p.scopes.word[sym] & (C_SCOPE_KIND | C_SCOPE_ENUMERATOR)) != int(binding)
@@ -2793,7 +2807,7 @@ def private type_old_style_param(var p : CParser; f, d : int) {
 
 //! Bind again in the innermost scope what the parameter list of function declarator `f` bound:
 //! every name its prototype scope declared, the parameters and the enumerators of a parameter's
-//! type; none for an old-style identifier list, whose names the declaration list binds. The scope
+//! type; none for an old-style identifier list, whose names `c_old_style_rescope` binds. The scope
 //! a definition's body is read in.
 [arch(at="ARCHITECTURE_PARSER.md#c-definitions")]
 def c_parameters_declare(var p : CParser; f : int) {
@@ -2810,7 +2824,8 @@ def c_parameters_declare(var p : CParser; f : int) {
 
 //! a function definition after its first declarator, whose init-declarator is `id` and function
 //! declarator `f`: the name bound in the scope around it, then a scope for the parameters, which an
-//! old-style declaration list types, every name of the identifier list once; then the body, whose
+//! old-style declaration list types, every name of the identifier list once, the scope then holding those names
+//! alone (`c_old_style_rescope`); then the body, whose
 //! outermost block is that scope - its mark lent to `compound`, which opens and closes it. A bad
 //! byte or `__extension__`, which no declaration specifier list starts with, ends the list where
 //! clang wants the body - as its first token before the name is bound
@@ -2873,6 +2888,8 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
         }
         if (p.failed) {
             p.pos = p.last
+        } else {
+            c_old_style_rescope(p, f)
         }
     }
     c_parameters_declare(p, f)

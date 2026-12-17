@@ -85,7 +85,9 @@ with an old-style declaration list. The `decl_head` action (`c_lr_init_declarato
   after a declarator that opened no identifier list (`kr_f`, `idlist_at`) a typedef name there starts no list,
   refused as the RD parser's missing `;` (`c_lr_kr_start`, `ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi`). With the list's last `;` scanned, the scan hands a `{` on as itself and a bad byte as any next token is: the grammar's
   empty `kr_open` before the body, reduced with that `{` held, checks that
-  every name of the identifier list is typed (`listed_typed`) and opens the body (`c_lr_kr_open`,
+  every name of the identifier list is typed (`listed_typed`), reopens the parameter scope with the identifier list's
+  names alone bound, as the RD parser does (`c_old_style_rescope`, `ARCHITECTURE_PARSER.md#c-definitions`), so the
+  body's first token is classified without the list's enumerators, and opens the body (`c_lr_kr_open`,
   `definition_open`, as a prototype definition's `decl_head` action does at its `{`); the grammar refuses a bad
   byte or `__extension__`, and `c_lr_on_error` words clang's implicit-int error or `expected function body after
   function declarator` (`old_style_bad_due`). An attribute gets the next declaration's bracket pushed by the scan (`old_style_bracket`),

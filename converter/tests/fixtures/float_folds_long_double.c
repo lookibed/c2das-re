@@ -37,7 +37,7 @@ static void nearest(void) {
     const long double cdig = 0.1000000000000000055511151231257827L * 3.0L;
     b("n_c3", (double)c3); b("n_c12", (double)c12); b("n_cbig", (double)cbig); b("n_cdig", (double)cdig);
 }
-/* a comparison over a long double node: whether it folds is not the double fold's to decide */
+/* a comparison over a long double node folds as the double's */
 static void compare(void) {
 #pragma STDC FENV_ROUND FE_UPWARD
     const _Bool bl = (0.1L + 0.2L) > 0.3;

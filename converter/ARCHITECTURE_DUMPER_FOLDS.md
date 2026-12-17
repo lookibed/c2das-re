@@ -104,8 +104,9 @@ passed, addressed, read by member) and a non-`const` scalar from one compute at 
 libclang pass records the fold tree of each such initializer by the variable's instance
 (`register_local_folds`, counting every automatic variable with an initializer at its key, as the
 dump does) where its root, or every item of an aggregate's list, folds. The dump writes a scalar's initializer as spelled and the fold at its direct reads where das
-computes the initializer to another value, or, in a unit spelling `FENV_ROUND`, reads no value of a
-floating one (`note_read_fold`, `read_fold`); it joins an aggregate's tree as [a static
+computes the initializer to another value, or, in a unit spelling `FENV_ROUND`, reads no value of it,
+whatever the scalar's type: floating, integer or enum, an enum's fold its `int` literal converted to the
+enum (`note_read_fold`, `read_fold`, `fold_literal`); it joins an aggregate's tree as [a static
 initializer's](#static-folds) (`dump_local_initializer`), and dumps it as spelled where a node needing
 a fold has none. Under `FENV_ACCESS ON` the evaluator folds no inexact operation and does fold an
 invalid one, as the build does: such a variable needs no parse with the pragma blanked, which [the

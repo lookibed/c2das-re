@@ -482,9 +482,15 @@ def private fold_unary(r : CIr; x : CirExpr?; var v : int64&) : bool {
     return x.op == "neg" || x.op == "bnot" || x.op == "not" || x.op == "plus"
 }
 
-// the truth of scalar `x` into `v`, nonzero for true: an integer's value, a pointer's not being null
-// as GNU's extension folds it
+// the truth of scalar `x` into `v`, nonzero for true: an integer's value, a floating fold's being
+// nonzero, a pointer's not being null as GNU's extension folds it
 def private truth_value(r : CIr; x : CirExpr?; var v : int64&) : bool {
+    if (x != null && is_float(r, x.t)) {
+        var f : CFloatValue
+        return false if (!c_fold_float(r, x, f))
+        v = c_float_nonzero(f) ? 1l : 0l
+        return true
+    }
     return c_fold(r, x, v) if (x == null || !is_ptr(r, x.t))
     let state = r.folds_consts ? pointer_value(r, x).state : -1
     v = state == 0 ? 1l : 0l
