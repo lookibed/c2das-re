@@ -6489,7 +6489,17 @@ def private node_type(var d : Dumper; js : JsonValue?; at : CirLoc) : int {
         // an initializer list is its object's type, where libclang's walk may number no list
         let object_t = d.list_type
         d.list_type = -1
-        return object_t
+        if (d.tu.types[object_t].k != "array" || d.tu.types[object_t].count >= 0) {
+            return object_t
+        }
+        // a flexible array member's list (a GNU extension): clang completes the array to the
+        // count of its items, `struct S[2]`, over the member's element type
+        let elem = d.tu.types[object_t].elem
+        let listed = type_from_qual(d, type_spelling(d, js?["type"]), at)
+        return -1 if (listed < 0)
+        let count = d.tu.types[listed].count
+        var arr = CirType(k = "array", elem = elem, count = count)
+        return intern(d, "array:{elem}:{count}", arr)
     }
     let spelling = type_spelling(d, js?["type"])
     let named = js?["type"]?["qualType"] ?? ""
