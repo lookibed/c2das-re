@@ -1418,7 +1418,7 @@ def private branch(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
         var c = c_expr(r, p, n.a)
         c = c == null ? null : c_promote(r, c)
         var v = 0l
-        if (c_condition_value(r, c, v) && plain_switch_body(p, n.b)) {
+        if (c_condition_value(r, c, v) && plain_switch_body(r, p, n.b, c.t, v)) {
             c_condition_folded(r, c, v)
         } else {
             c_fold_conditions(r, c, false)
@@ -1494,23 +1494,48 @@ def private holds_jump_target(var p : CParser; s : int; breaks : bool) : bool {
     return false
 }
 
-// whether switch body `s` is one clang's code generation cuts to the statements a folded controlling
-// value reaches: a compound statement of statements and `case` or `default` labels heading one, no
-// declaration among them, no label, `case`, `default` or `break` under one but a `break` item itself
+// whether switch body `s` is one clang's code generation cuts to the statements controlling value `v`
+// of type `t` reaches: a compound statement of statements and `case` or `default` labels heading one,
+// no declaration among them, no label, `case`, `default` or `break` under one but a `break` item
+// itself, and no GNU case range met before the label of `v` (`range_before_case`)
 // (`ARCHITECTURE_CONSTS.md#c-consts-condition-folds`)
 [arch(at="ARCHITECTURE_CONSTS.md#c-consts-condition-folds")]
-def private plain_switch_body(var p : CParser; s : int) : bool {
+def private plain_switch_body(var r : CIr; var p : CParser; s : int; t : int; v : int64) : bool {
     return false if (p.ast.nodes[s].kind != CNode.COMPOUND)
+    var cases : array<int>
+    var ranges = false
     var item = p.ast.nodes[s].a
     while (item >= 0) {
         var at = item
         while (at >= 0 && (p.ast.nodes[at].kind == CNode.CASE || p.ast.nodes[at].kind == CNode.DEFAULT)) {
+            if (p.ast.nodes[at].kind == CNode.CASE) {
+                cases |> push(at)
+                ranges = ranges || p.ast.nodes[at].b >= 0
+            }
             at = p.ast.nodes[at].kind == CNode.CASE ? p.ast.nodes[at].c : p.ast.nodes[at].a
         }
         // a label at the body's end heads no statement
         let k = at >= 0 ? p.ast.nodes[at].kind : CNode.NULL_STMT
         return false if (k == CNode.DECL || (k != CNode.BREAK && holds_jump_target(p, at, true)))
         item = p.ast.nodes[item].next
+    }
+    return !ranges || !range_before_case(r, p, cases, t, v)
+}
+
+// whether clang's code generation, scanning `case` nodes `cases` last first for the one of value `v`
+// of type `t`, meets a GNU range before it - all of them where none has `v` - and so keeps the switch
+// at run time; a label that does not fold keeps it too
+def private range_before_case(var r : CIr; var p : CParser; cases : array<int>; t : int; v : int64) : bool {
+    let want = c_converted(r, t, v)
+    for (i in range(length(cases))) {
+        let n = p.ast.nodes[cases[length(cases) - 1 - i]]
+        return true if (n.b >= 0)
+        var x = c_expr(r, p, n.a)
+        var own = 0l
+        let folded = x != null && c_fold(r, x, own)
+        delete_expr(x)
+        return true if (!folded)
+        return false if (c_converted(r, t, own) == want)
     }
     return true
 }

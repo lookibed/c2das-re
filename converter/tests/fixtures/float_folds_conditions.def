@@ -87,3 +87,18 @@
 { B r = (1 && (0.1f + 0.2f - 0.3f)) && f(1); P("fl2"); }
 { B switch (1 && X) { case 0: r = 52; break; int q; case 1: q = 50; r = q; break; } P("sw5"); }
 { B switch (gone) { case 1: if (!(1 && X)) { case 2: r = 60; } else r = 61; } P("cs1"); }
+{ B if (((X != 0) + (0.0 / 0.0 != 0.0 / 0.0)) == 1) r = 1; else r = 2; P("nan1"); }
+{ B if (((X != 0) + (0.0 / 0.0 != 0)) == 1) r = 1; else r = 2; P("nan2"); }
+{ B r = (((X != 0) + (0.0 / 0.0 != 0.0 / 0.0)) == 1) && f(1); P("nan3"); }
+{ B switch ((X != 0) + (0.0 / 0.0 != 0.0 / 0.0)) { case 1: r = 1; break; default: r = 2; } P("nan4"); }
+{ B if (((X != 0) + (1.0 / 0.0 > 1e308)) == 2) r = 1; else r = 2; P("inf1"); }
+{ B double d = (f(1) && (1 && X)) ? 0.0 / 0.0 : 1.0; r = d == 1.0; P("nan5"); }
+{ B int *q = (f(1) && (1 && X)) ? &ga : &gb; r = q == &ga; P("pa1"); }
+{ B const char *s = (f(1) && (1 && X)) ? "y" : "n"; r = s[0] == 'y'; P("pa2"); }
+{ B char *q = (f(1) && (1 && X)) ? garr : garr2; r = q == garr; P("pa3"); }
+{ B void *q = (f(1) && (1 && X)) ? (void *)0 : (void *)&ga; r = q == 0; P("pa4"); }
+{ B int (*fp)(int) = (f(1) && (1 && X)) ? f : f2; r = fp == f; P("pa5"); }
+{ B int *q = (f(1) && (1 && X)) ? &k : &n; r = q == &k; P("pa6"); }
+{ B switch (1 && X) { case 0: r = 10; break; case 1 ... 2: r = 11; break; } P("rg1"); }
+{ B switch (1 && X) { case 2 ... 3: r = 12; break; case 1: r = 11; break; case 0: r = 10; break; } P("rg2"); }
+{ B switch (1 && X) { case 0: r = 10; break; case 2 ... 3: r = 12; break; } P("rg3"); }

@@ -878,7 +878,7 @@ def c_fold_constants(var r : CIr; var x : CirExpr?&) {
 //! `FENV_ACCESS ON` holds no inexact floating operation (`ARCHITECTURE_CONSTS.md#c-consts-condition-folds`).
 [arch(at="ARCHITECTURE_CONSTS.md#c-consts-condition-folds")]
 def c_condition_value(var r : CIr; x : CirExpr?; var v : int64&) : bool {
-    return false if (x == null || c_round_mode(r) == C_ROUND_NEAREST || (r.fp.fenv_access && inexact_operation(r, x)))
+    return false if (x == null || c_round_mode(r) == C_ROUND_NEAREST || (r.fp.fenv_access && inexact_operation(r, x)) || nan_operation(r, x))
     let consts = r.folds_consts
     let automatic = r.folds_automatic
     r.folds_consts = true
@@ -949,11 +949,23 @@ def c_fold_conditions(var r : CIr; var x : CirExpr?&; branch : bool) {
 }
 
 // whether `?:` arm `x` is a constant clang's code generation evaluates unconditionally: an arithmetic
-// one its evaluator folds
+// one its evaluator folds with no NaN made, a pointer one it evaluates - an address of an object of
+// static storage, a function, a string literal, a null or integer pointer
 def private evaluated(var r : CIr; x : CirExpr?) : bool {
     var v = 0l
     var f : CFloatValue
-    return c_condition_value(r, x, v) || c_fold_float(r, x, f)
+    return true if (c_condition_value(r, x, v) || (c_fold_float(r, x, f) && !nan_operation(r, x)))
+    let state = is_ptr(r, x.t) ? fold_state(r, x, AUTOMATIC) : Fold.unsure
+    return state == Fold.folds || state == Fold.address || state == Fold.literal
+}
+
+// whether `x` holds a floating operation whose result clang's evaluator makes a NaN, an invalid
+// operation it does not fold (`0.0 / 0.0`, `inf - inf`, `0 * inf`)
+def private nan_operation(var r : CIr; x : CirExpr?) : bool {
+    return false if (x == null)
+    return true if (nan_operation(r, x.a) || nan_operation(r, x.b) || nan_operation(r, x.c) || (c_is_expect(x) && nan_operation(r, x.args[0])))
+    var f : CFloatValue
+    return x.e == "bin" && is_float(r, x.t) && c_fold_float(r, x, f) && f.nan
 }
 
 //! The value of `const`, not `volatile`, object `sym` of pool type `t` initialized by `x`, recorded

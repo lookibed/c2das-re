@@ -8,6 +8,9 @@ static int calls;
 static int f(int v) { calls++; return v; }
 static int gone = 1;
 static int g;
+static int ga, gb;
+static char garr[2], garr2[2];
+static int f2(int v) { return v + 1; }
 #define X (1.0 / 3 * 3 - 1)
 #define COND (1 && X)
 #define B int r = 0, n = 0, k = 0; calls = 0;

@@ -196,20 +196,26 @@ Under a directed rounding (`c_round_mode`: `FE_UPWARD`, `FE_DOWNWARD`, `FE_TOWAR
 `FE_TONEARESTFROMZERO`; `FE_DYNAMIC` is nearest) clang's -O0 code generation asks its evaluator for
 an integer value at five places and emits only the path that value takes: the whole condition of an
 `if`, unless the arm it drops holds a label, a `case` or a `default`; the whole controlling
-expression of a `switch` whose body it can cut to the reached statements; the condition of a `?:`
+expression of a `switch` whose body it cuts to the reached statements; the condition of a `?:`
 computed as a value, an `assert`'s too; the left operand of every `&&` and `||` computed as a value;
 and in a branch - an `if`'s condition that does not fold whole, an operand of a `&&`, `||` or `!` or
-a `?:` in one, and a `?:` value's condition unless both its arms are constants - the left operand of
-`&&` or `||` folding to the operator's identity (1 for `&&`, 0 for `||`), else the right one doing so.
-The evaluator (`c_condition_value`) folds an integer expression without a side effect, reading
-`const` objects, pointers' truth and commas as it does for an array size, in the direction in force at
-the expression; under `FENV_ACCESS ON` an inexact floating operation stops it, and an automatic
-`const` object whose initializer holds one is no constant to it (`c_fold_const_object`). Every other
-condition computes at run time, which natively is to nearest: the whole condition of `while`, `do`
-and `for`, a `!` and a right operand of `&&` or `||` computed as a value, a floating condition or
-operand. The builder writes each such fold of an operand holding a floating operation as its literal
-(`c_condition_folded`), in the statement sites of `c_ir.das` and over each expression of a function's
-code (`c_fold_conditions`) - never in the shared builders, whose nodes are also case labels, array
-sizes and initializers. A `switch` body with a declaration, a label, or a `case`, `default` or
-`break` below an item (`plain_switch_body`) keeps its controlling expression at run time: clang
-cuts only some such bodies, which the builder does not tell apart.
+a `?:` in one, and a `?:` value's condition unless both its arms are constants the evaluator
+evaluates - the left operand of `&&` or `||` folding to the operator's identity (1 for `&&`, 0 for
+`||`), else the right one doing so. Such an arm (`evaluated`) is an arithmetic constant whose
+operations make no NaN, or a pointer constant: an address of an object of static storage or of a
+function, a string literal, a null or integer pointer. The evaluator (`c_condition_value`) folds an
+integer expression without a side effect, reading `const` objects, pointers' truth and commas as it
+does for an array size, in the direction in force at the expression; a floating operation whose
+result is a NaN (`0.0 / 0.0`, `inf - inf`, `0 * inf`) stops it, an infinite, overflowing or
+underflowing one folds; under `FENV_ACCESS ON` an inexact floating operation stops it, and an
+automatic `const` object whose initializer holds one is no constant to it (`c_fold_const_object`).
+Every other condition computes at run time, which natively is to nearest: the whole condition of
+`while`, `do` and `for`, a `!` and a right operand of `&&` or `||` computed as a value, a floating
+condition or operand. The builder writes each such fold of an operand holding a floating operation
+as its literal (`c_condition_folded`), in the statement sites of `c_ir.das` and over each expression
+of a function's code (`c_fold_conditions`) - never in the shared builders, whose nodes are also case
+labels, array sizes and initializers. A `switch` body it cuts (`plain_switch_body`) is a compound
+statement of statements and `case` or `default` labels heading one, with no declaration, and no
+label, `case`, `default` or `break` below an item but a `break` item itself; clang scans the `case`
+labels last first for the controlling value and keeps the `switch` at run time on a GNU case range
+it meets before that label, or on any range where no label has the value (`range_before_case`).
