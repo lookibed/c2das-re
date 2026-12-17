@@ -48,6 +48,7 @@ struct CParser {
     err : string
     refusal : string    //!< the first refusal of a construct read whole, raised at the unit's end unless an error comes first
     int128_names : int2 //!< `__int128_t` and `__uint128_t`, typedef names of a refused type
+    msvc : bool         //!< the unit is read for the msvc target (`c_parser_open_text`'s `msvc`)
     prototype_bindings : array<int2>    //!< each prototype scope's bindings at its close, (symbol, binding - `C_PROTOTYPE_ENUMERATOR` for an enumerator's), a run per function declarator
     attribute_values : table<int; int>  //!< per argument of an `aligned` or `vector_size` attribute, its first token: the expression clang's parser reads there
     hint_values : table<int; int>       //!< per loop option whose count clang's parser reads as an expression (`PpLoopOption.expr_first`), the expression's node
@@ -203,7 +204,7 @@ def c_declaration_redefinition(p : CParser; sym : int; binding : CBinding; cls :
     let was = scope_class(p.scopes.word[sym])
     return c_kind_redefinition(name) if (c_redefines_kind(p, sym, binding) || was == CScopeClass.OTHER || cls == CScopeClass.OTHER)
     return "non-static declaration of '{name}' follows static declaration" if (was == CScopeClass.LOCAL_STATIC && cls != CScopeClass.LOCAL_STATIC)
-    return "static declaration of '{name}' follows non-static declaration" if (was == CScopeClass.BLOCK_EXTERN && cls == CScopeClass.LOCAL_STATIC)
+    return "static declaration of '{name}' follows non-static declaration" if (was == CScopeClass.BLOCK_EXTERN && cls == CScopeClass.LOCAL_STATIC && !p.msvc)
     return "non-extern declaration of '{name}' follows extern declaration" if (was == CScopeClass.BLOCK_EXTERN)
     return "extern declaration of '{name}' follows non-extern declaration" if (cls == CScopeClass.BLOCK_EXTERN)
     return "redefinition of '{name}'"
@@ -422,6 +423,7 @@ def private parser_reset(var p : CParser; clean, msvc : bool) : bool {
     p.int128_names = int2(c_symbol(p.unit, "__int128_t"), c_symbol(p.unit, "__uint128_t"))
     c_declare(p, p.int128_names.x, CBinding.TYPEDEF)
     c_declare(p, p.int128_names.y, CBinding.TYPEDEF)
+    p.msvc = msvc
     if (msvc) {
         c_declare(p, c_symbol(p.unit, "size_t"), CBinding.TYPEDEF)
     }

@@ -102,7 +102,8 @@ enumerator and anything - or as a parameter at all is clang's redefinition error
 functions, two typedefs or two `extern` objects (C17 6.7p3): the class (`CScopeClass`) tells a parameter or automatic
 object, a `static` and an `extern` object and a function or typedef apart, set by `c_parameters_declare`,
 `c_old_style_rescope` and `c_declaration_class`, and the pair of classes picks clang's text - `redefinition`, the
-`extern` / `static` follows texts, or the different-kind one between an object and a function. A declaration declares a
+`extern` / `static` follows texts (after an `extern`, a `static` takes the `non-extern` one under msvc), or the
+different-kind one between an object and a function. A declaration declares a
 function when the derivation nearest its name is a function declarator, or when it derives nothing but parentheses
 and its specifiers name a function type - a typedef name whose word holds `C_SCOPE_FUNCTION`, or `typeof` of such a
 name or of a type name that declares a function (`c_type_facts`, `c_typeof_facts`); a parameter is an object

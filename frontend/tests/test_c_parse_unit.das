@@ -14,17 +14,17 @@ require _preprocessed_headers
 //! new recursive forms, and a unit of preprocessed headers and a program parsed with no allocation
 //! per token.
 
-// a parser over `text` with `T` a typedef name
-def private opened(var p : CParser; text : string) {
-    c_parser_open_text(p, text, "t.c")
+// a parser over `text`, read for the msvc target when `msvc`, with `T` a typedef name
+def private opened(var p : CParser; text : string; msvc : bool = false) {
+    c_parser_open_text(p, text, "t.c", msvc)
     c_declare(p, c_symbol(p.unit, "T"), CBinding.TYPEDEF)
 }
 
-// the external declarations of the unit `text`, each tree and a blank between them, or
-// `error: <message>`; `T` is a typedef name before the first
-def private unit(text : string) : string {
+// the external declarations of the unit `text`, read for the msvc target when `msvc`, each tree and a blank
+// between them, or `error: <message>`; `T` is a typedef name before the first
+def private unit(text : string; msvc : bool = false) : string {
     var p : CParser
-    opened(p, text)
+    opened(p, text, msvc)
     let u = c_unit(p)
     return "error: {p.err}" if (p.failed)
     var parts : array<string>
@@ -249,7 +249,7 @@ def test_body_scope(t : T?) {
     t |> equal(unit("int T(void) \{ return 0; \} int y = T;"), "error: t.c:1:5: redefinition of 'T' as different kind of symbol")
 }
 
-[test(description = "a block's second declaration of a name its scope binds as a parameter or a block object is clang's error by the pair of storage classes at the second name; a block `extern` or function declaration repeated - a function's type also through a typedef name or `__typeof__` - and a file-scope repeat stay accepted (clang 22.1.8 -std=gnu17)")]
+[test(description = "a block's second declaration of a name its scope binds as a parameter or a block object is clang's error by the pair of storage classes at the second name; a block `extern` or function declaration repeated - a function's type also through a typedef name or `__typeof__` - and a file-scope repeat stay accepted (clang 22.1.8 -std=gnu17); for the msvc target a block `static` after a block `extern` is `non-extern` text (`--target=x86_64-pc-windows-msvc`)")]
 def test_block_redefinition(t : T?) {
     let cases = fixed_array(
         ("void f(int x) \{ int x; \}", "error: t.c:1:21: redefinition of 'x'"),
@@ -267,6 +267,12 @@ def test_block_redefinition(t : T?) {
         ("int (*fp)(void); void g(void) \{ typedef int k; __typeof__(*fp) k; \}", "error: t.c:1:64: redefinition of 'k' as different kind of symbol"))
     for (c in cases) {
         t |> equal(unit(c._0), c._1, c._0)
+    }
+    let msvc_cases = fixed_array(
+        ("int f(void) \{ extern int a; static int a = 1; return 0; \}", "error: t.c:1:40: non-extern declaration of 'a' follows extern declaration"),
+        ("int f(void) \{ extern int a; static int a; return 0; \}", "error: t.c:1:40: non-extern declaration of 'a' follows extern declaration"))
+    for (c in msvc_cases) {
+        t |> equal(unit(c._0, true), c._1, c._0)
     }
     let accepted = fixed_array("int f(void) \{ extern int a; extern int a; int g(void); int g(void); return a; \}", "static int a; static int a;",
         "typedef int F(void); void g(void) \{ F f; F f; \}", "typedef int F(void); void g(void) \{ F f; int f(void); \}",

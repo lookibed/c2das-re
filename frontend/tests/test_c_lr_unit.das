@@ -1114,14 +1114,14 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("void w(foo\n", "S30-i15 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
     ("int f(a\n", "S30-i16 1:7: unknown type name 'a'", "error: t.c:1:7: expected a parameter declaration, got 'a'"))
 
-// the unit `text` named `t.c` with no typedef name declared before it
-def private bare_unit(text : string; lr : bool) : string {
+// the unit `text` named `t.c`, read for the msvc target when `msvc`, with no typedef name declared before it
+def private bare_unit(text : string; lr : bool; msvc : bool = false) : string {
     var p : CLrParser
-    c_parser_open_text(p.lexer.cp, text, "t.c")
+    c_parser_open_text(p.lexer.cp, text, "t.c", msvc)
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, an old-style declaration list's enumerators its body does not see, a block item of attributes alone before an ordinary name and its look-alikes elsewhere, a parameter list whose first name no `,` or `)` follows (an unknown type name, not an identifier list), a `typeof` with no `(`, a tag's body the end of input ends, names redeclared after an inner scope closed, enumerator redefinitions, `_Atomic(` types, parameters' refused words, untyped parameters and block items, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)`, `]`, builtin's `,` or expression, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, an old-style declaration list's enumerators its body does not see, a block item of attributes alone before an ordinary name and its look-alikes elsewhere, a parameter list whose first name no `,` or `)` follows (an unknown type name, not an identifier list), a `typeof` with no `(`, a tag's body the end of input ends, names redeclared after an inner scope closed, enumerator redefinitions, `_Atomic(` types, parameters' refused words, untyped parameters and block items, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)`, `]`, builtin's `,` or expression, read as text, for the msvc target and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
@@ -1133,12 +1133,22 @@ def test_lr_unit_clang_rows(t : T?) {
             t |> success(starts_with(rd, "{row._2}\n"), "{row._1}: {slice(rd, 0, 200)}")
         }
     }
+    for (row in CLANG_MSVC_ROWS) {
+        let rd = bare_unit(row._0, false, true)
+        t |> equal(bare_unit(row._0, true, true), rd, row._1)
+        t |> success(starts_with(rd, "{row._2}\n"), "{row._1}: {slice(rd, 0, 200)}")
+    }
     for (row in CLANG_SOURCE_ROWS) {
         let rd = source_unit(row._0, false)
         t |> equal(source_unit(row._0, true), rd, row._1)
         t |> success(starts_with(rd, "{row._2}\n"), "{row._1}: {slice(rd, 0, 200)}")
     }
 }
+
+// units clang 22.1.8 `--target=x86_64-pc-windows-msvc` refuses, read for the msvc target
+let private CLANG_MSVC_ROWS = fixed_array(
+    ("int f(void) \{ extern int a; static int a = 1; return 0; \}\n", "MS-v27 1:40: non-extern declaration of 'a' follows extern declaration", "error: t.c:1:40: non-extern declaration of 'a' follows extern declaration"),
+    ("int f(void) \{ extern int a; static int a; return 0; \}\n", "MS-v28 1:40: non-extern declaration of 'a' follows extern declaration", "error: t.c:1:40: non-extern declaration of 'a' follows extern declaration"))
 
 // units clang 22.1.8 refuses as CLANG_UNIT_ROWS do, read through the preprocessor: a `;` missing after a macro
 // expansion, at the end of the expansion or of its call, or inside one where it made the next token too (S29-s), and a
