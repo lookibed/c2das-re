@@ -99,10 +99,22 @@ let C_MAX_DEPTH = 256
 let C_PROTOTYPE_ENUMERATOR = int(CBinding.TYPEDEF) + 1
 
 //! A `CScopes.word`'s fields: the symbol's `CBinding` in the bits of `C_SCOPE_KIND`, `C_SCOPE_ENUMERATOR` set for
-//! an enumerator's binding, and from bit `C_SCOPE_LEVEL` on the scope depth that made the binding; kind 0 for unbound.
+//! an enumerator's binding, its `CScopeClass` from bit `C_SCOPE_CLASS`, and from bit `C_SCOPE_LEVEL` on the scope
+//! depth that made the binding; kind 0 for unbound.
 let C_SCOPE_KIND = 3
 let C_SCOPE_ENUMERATOR = 4
-let C_SCOPE_LEVEL = 3
+let C_SCOPE_CLASS = 3
+let C_SCOPE_LEVEL = 5
+
+//! What a binding's declaration is to a later declaration of its name in the same scope (C17 6.7p3, clang's
+//! storage-class pairs): set by a parameter and by a block's declaration of an object.
+[arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
+enum CScopeClass {
+    OTHER           //!< a typedef, an enumerator, a function, or a name a file-scope declaration binds
+    AUTOMATIC       //!< a parameter, or a block's object without `static` or `extern`
+    LOCAL_STATIC    //!< a block's `static` object
+    BLOCK_EXTERN    //!< a block's `extern` object
+}
 
 //! Open a scope: the bindings made from now on end at its close.
 def c_scope_open(var p : CParser) {
@@ -128,15 +140,15 @@ def private scopes_grow(var p : CParser; sym : int) {
     p.scopes.word |> resize(sym + 256)
 }
 
-//! Bind symbol `sym` as `binding` in the innermost scope; -1 binds nothing.
+//! Bind symbol `sym` as `binding` of class `cls` in the innermost scope; -1 binds nothing.
 [arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
-def c_declare(var p : CParser; sym : int; binding : CBinding) {
+def c_declare(var p : CParser; sym : int; binding : CBinding; cls : CScopeClass = CScopeClass.OTHER) {
     return if (sym < 0)
     if (sym >= length(p.scopes.word)) {
         scopes_grow(p, sym)
     }
     p.scopes.undo |> push((sym = sym, was = p.scopes.word[sym]))
-    p.scopes.word[sym] = (length(p.scopes.marks) << C_SCOPE_LEVEL) | int(binding)
+    p.scopes.word[sym] = (length(p.scopes.marks) << C_SCOPE_LEVEL) | (int(cls) << C_SCOPE_CLASS) | int(binding)
 }
 
 //! Bind symbol `sym` as an enumerator in the innermost scope.
@@ -146,32 +158,64 @@ def c_declare_enumerator(var p : CParser; sym : int) {
     p.scopes.word[sym] |= C_SCOPE_ENUMERATOR
 }
 
-//! clang's redefinition error of symbol `sym` declared as `binding` - an enumerator when
-//! `enumerator` - where a declaration of the innermost scope binds it as another kind, or an
-//! enumerator where one binds it at all; "" for none.
+//! clang's redefinition error of symbol `sym` declared as `binding` of class `cls` - an enumerator when
+//! `enumerator` - where a declaration of the innermost scope binds it as another kind, an enumerator
+//! where one binds it at all, or a declaration whose class clashes with `cls` (`classes_clash`); "" for none.
 [arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
-def c_redefinition(var p : CParser; sym : int; binding : CBinding; enumerator : bool) : string {
-    return "" if (!bound_here(p, sym))
+def c_redefinition(var p : CParser; sym : int; binding : CBinding; enumerator : bool; cls : CScopeClass = CScopeClass.OTHER) : string {
+    return "" if (!bound_here(p, sym) || (!enumerator && !clashes(p, sym, binding, cls)))
+    let name = c_symbol_text(p.unit, sym)
     if (enumerator) {
-        let name = c_symbol_text(p.unit, sym)
         return (p.scopes.word[sym] & C_SCOPE_ENUMERATOR) != 0 ? "redefinition of enumerator '{name}'" : "redefinition of '{name}'"
     }
-    return c_redefines_kind(p, sym, binding) ? c_kind_redefinition(c_symbol_text(p.unit, sym)) : ""
+    return c_declaration_redefinition(p, sym, binding, cls, name)
 }
 
-// symbol `sym` bound as `binding` in the innermost scope, unless the scope binds it already as an enumerator or as
-// another kind: then true and nothing bound, so `c_redefinition` words the error from the unchanged table
+//! `c_redefinition` of a declaration's symbol `sym`, spelled `name`, declared as `binding` of class `cls`.
 [arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
-def private declare_checked(var p : CParser; sym : int; binding : CBinding) : bool {
-    return false if (sym < 0)
-    if (sym >= length(p.scopes.word)) {
-        scopes_grow(p, sym)
-    }
-    let was = p.scopes.word[sym]
-    let now = (length(p.scopes.marks) << C_SCOPE_LEVEL) | int(binding)
-    return true if ((was & C_SCOPE_KIND) != 0 && (was >> C_SCOPE_LEVEL) == (now >> C_SCOPE_LEVEL) && was != now)
-    p.scopes.undo |> push((sym = sym, was = was))
-    p.scopes.word[sym] = now
+def c_declaration_redefinition(p : CParser; sym : int; binding : CBinding; cls : CScopeClass; name : string) : string {
+    return "" if (!clashes(p, sym, binding, cls))
+    let was = scope_class(p.scopes.word[sym])
+    return c_kind_redefinition(name) if (c_redefines_kind(p, sym, binding) || was == CScopeClass.OTHER || cls == CScopeClass.OTHER)
+    return "non-static declaration of '{name}' follows static declaration" if (was == CScopeClass.LOCAL_STATIC && cls != CScopeClass.LOCAL_STATIC)
+    return "static declaration of '{name}' follows non-static declaration" if (was == CScopeClass.BLOCK_EXTERN && cls == CScopeClass.LOCAL_STATIC)
+    return "non-extern declaration of '{name}' follows extern declaration" if (was == CScopeClass.BLOCK_EXTERN)
+    return "extern declaration of '{name}' follows non-extern declaration" if (cls == CScopeClass.BLOCK_EXTERN)
+    return "redefinition of '{name}'"
+}
+
+// the class of a binding whose table word is `word`
+def private scope_class(word : int) : CScopeClass {
+    let cls = (word >> C_SCOPE_CLASS) & 3
+    return cls == int(CScopeClass.AUTOMATIC) ? CScopeClass.AUTOMATIC : cls == int(CScopeClass.LOCAL_STATIC) ? CScopeClass.LOCAL_STATIC : cls == int(CScopeClass.BLOCK_EXTERN) ? CScopeClass.BLOCK_EXTERN : CScopeClass.OTHER
+}
+
+// the innermost scope binds symbol `sym` already as an enumerator, as another kind than `binding`, or with a class
+// that clashes with `cls`
+def private clashes(p : CParser; sym : int; binding : CBinding; cls : CScopeClass) : bool =>
+    c_redefines_kind(p, sym, binding) || (bound_here(p, sym) && classes_clash(scope_class(p.scopes.word[sym]), cls))
+
+// a declaration of class `now` refused where the scope binds its name as the same kind with class `was`: only two
+// functions, two declarations at file scope or two block `extern` objects name one entity twice
+def private classes_clash(was, now : CScopeClass) : bool =>
+    was != now || was == CScopeClass.AUTOMATIC || was == CScopeClass.LOCAL_STATIC
+
+//! The class a declaration binds a declarator's name with where the parser stands, its specifiers holding the
+//! storage classes of set `storage` (`with_storage`'s bits); a function declarator's name when `is_function`.
+[arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
+def c_declaration_class(p : CParser; storage : int; is_function : bool) : CScopeClass {
+    return CScopeClass.OTHER if (empty(p.scopes.marks) || is_function || (storage & 1) != 0)
+    return CScopeClass.BLOCK_EXTERN if ((storage & (1 << (int(CTok.EXTERN) - int(CTok.TYPEDEF)))) != 0)
+    return (storage & (1 << (int(CTok.STATIC) - int(CTok.TYPEDEF)))) != 0 ? CScopeClass.LOCAL_STATIC : CScopeClass.AUTOMATIC
+}
+
+// symbol `sym` bound as `binding` of class `cls` in the innermost scope, unless the scope binds it already as an
+// enumerator, as another kind or with a class that clashes: then true and nothing bound, so `c_redefinition` words
+// the error from the unchanged table
+[arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
+def private declare_checked(var p : CParser; sym : int; binding : CBinding; cls : CScopeClass) : bool {
+    return true if (clashes(p, sym, binding, cls))
+    c_declare(p, sym, binding, cls)
     return false
 }
 
@@ -229,7 +273,7 @@ def c_old_style_rescope(var p : CParser; f : int) {
     c_scope_open(p)
     var listed = p.ast.nodes[f].b
     while (listed >= 0) {
-        c_declare(p, p.ast.nodes[listed].a, CBinding.ORDINARY)
+        c_declare(p, p.ast.nodes[listed].a, CBinding.ORDINARY, CScopeClass.AUTOMATIC)
         listed = p.ast.nodes[listed].next
     }
 }
@@ -2493,14 +2537,18 @@ def c_name_function(ast : CAst; d : int) : int {
     return -1
 }
 
-//! the specifier list `specs` holds `typedef`
-def private declares_typedef(ast : CAst; specs : int) : bool {
+// the storage classes the specifier list `specs` holds, in `with_storage`'s bits
+def private storage_set(ast : CAst; specs : int) : int {
+    var set = 0
     var at = specs
     while (at >= 0) {
-        return true if (ast.nodes[at].kind == CNode.SPEC_KEYWORD && ast.nodes[at].op == int(CTok.TYPEDEF))
+        let op = ast.nodes[at].op
+        if (ast.nodes[at].kind == CNode.SPEC_KEYWORD && op >= int(CTok.TYPEDEF) && op <= int(CTok.THREAD_LOCAL)) {
+            set |= 1 << (op - int(CTok.TYPEDEF))
+        }
         at = ast.nodes[at].next
     }
-    return false
+    return set
 }
 
 //! the first old-style identifier list in declarator `d`, -1 when it has none
@@ -2817,7 +2865,8 @@ def c_parameters_declare(var p : CParser; f : int) {
         if (entry.y == C_PROTOTYPE_ENUMERATOR) {
             c_declare_enumerator(p, entry.x)
         } else {
-            c_declare(p, entry.x, entry.y == int(CBinding.TYPEDEF) ? CBinding.TYPEDEF : entry.y == int(CBinding.ORDINARY) ? CBinding.ORDINARY : CBinding.NONE)
+            let ordinary = entry.y == int(CBinding.ORDINARY)
+            c_declare(p, entry.x, entry.y == int(CBinding.TYPEDEF) ? CBinding.TYPEDEF : ordinary ? CBinding.ORDINARY : CBinding.NONE, ordinary ? CScopeClass.AUTOMATIC : CScopeClass.OTHER)
         }
     }
 }
@@ -2849,7 +2898,7 @@ def private definition(var p : CParser; at, extension, specs, id, f : int) : int
         p.pos = p.last
         return -1
     } else {
-        let clash = declare_checked(p, fname, CBinding.ORDINARY)
+        let clash = declare_checked(p, fname, CBinding.ORDINARY, CScopeClass.OTHER)
         if (clash) {
             let refusal = c_redefinition(p, fname, CBinding.ORDINARY, false)
             redefined(p, p.ast.nodes[id].a, refusal)
@@ -2964,7 +3013,8 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {  // no
     } elif ((!typed || place == CPlace.OLD_STYLE) && !untyped_start(p, specs_at, typed, place)) {
         return -1
     }
-    let binding = declares_typedef(p.ast, specs) ? CBinding.TYPEDEF : CBinding.ORDINARY
+    let storage = storage_set(p.ast, specs)
+    let binding = (storage & 1) != 0 ? CBinding.TYPEDEF : CBinding.ORDINARY
     var list = CList()
     var first = true
     var more = kind(p) != int(CTok.SEMI) && !closes_at_end(p, CTok.SEMI)
@@ -2985,9 +3035,10 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {  // no
         if (identifier_list_refused(p, d) || p.failed) {
             break
         } elif (place != CPlace.OLD_STYLE) {
-            let clash = declare_checked(p, c_declarator_name(p.ast, d), binding)
+            let cls = c_declaration_class(p, storage, c_name_function(p.ast, d) >= 0)
+            let clash = declare_checked(p, c_declarator_name(p.ast, d), binding, cls)
             if (clash) {
-                redefined(p, d, c_redefinition(p, c_declarator_name(p.ast, d), binding, false))
+                redefined(p, d, c_redefinition(p, c_declarator_name(p.ast, d), binding, false, cls))
                 break
             }
         } else {

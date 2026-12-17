@@ -249,6 +249,24 @@ def test_body_scope(t : T?) {
     t |> equal(unit("int T(void) \{ return 0; \} int y = T;"), "error: t.c:1:5: redefinition of 'T' as different kind of symbol")
 }
 
+[test(description = "a block's second declaration of a name its scope binds as a parameter or a block object is clang's error by the pair of storage classes at the second name; a block `extern` or function declaration repeated and a file-scope repeat stay accepted (clang 22.1.8 -std=gnu17)")]
+def test_block_redefinition(t : T?) {
+    let cases = fixed_array(
+        ("void f(int x) \{ int x; \}", "error: t.c:1:21: redefinition of 'x'"),
+        ("void f(int x) \{ extern int x; \}", "error: t.c:1:28: extern declaration of 'x' follows non-extern declaration"),
+        ("int f(void) \{ extern int a; int a; return a; \}", "error: t.c:1:33: non-extern declaration of 'a' follows extern declaration"),
+        ("int f(void) \{ static int a; int a; return a; \}", "error: t.c:1:33: non-static declaration of 'a' follows static declaration"),
+        ("int f(void) \{ extern int a; static int a; return a; \}", "error: t.c:1:40: static declaration of 'a' follows non-static declaration"),
+        ("int f(void) \{ int a; int a(void); return 0; \}", "error: t.c:1:26: redefinition of 'a' as different kind of symbol"),
+        ("void f(int x) \{ int x @ \}", "error: t.c:1:21: redefinition of 'x'"))
+    for (c in cases) {
+        t |> equal(unit(c._0), c._1, c._0)
+    }
+    for (text in fixed_array("int f(void) \{ extern int a; extern int a; int g(void); int g(void); return a; \}", "static int a; static int a;")) {
+        t |> success(!starts_with(unit(text), "error:"), text)
+    }
+}
+
 [test(description = "a parameter named twice in one prototype scope, named as an earlier parameter's enumerator, or named twice in an identifier list is clang's redefinition error at the second name; a parameter with no type specifier reports the missing type first")]
 def test_parameter_redefinition(t : T?) {
     let cases = fixed_array(

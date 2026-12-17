@@ -222,7 +222,7 @@ struct CLrBracket {
     outer_idlist : int
     passed : bool   //!< among a declaration's or parameter's specifiers, a pragma annotation passed by
     // TEMPORARY - removed in stage 5 (the nest: semantic error state - the pending name moves out of the nest first)
-    name : int = -1 //!< in a parameter list, the name token the grammar read for the parameter being read, until its action binds it
+    name : int = -1 //!< in a parameter list or a declaration, the name token the grammar read for the parameter or declarator being read, until its action binds it
     name_typed : bool   //!< in a parameter list, the parameter's specifiers held a type specifier when the grammar read `name`
     // TEMPORARY - removed in stage 5 (the nest: semantic error state - the refused word moves out of the nest first)
     word : int = -1 //!< in a parameter list, the parameter's refused specifier word clang names first (`c_parameter_word_with`), -1 for none
@@ -278,7 +278,7 @@ struct CLrLexer {
     file_entry : bool   //!< the entry reads an external declaration (`c_lr_unit`), not one of a declaration entry or a block
     in_parens : bool
     // kept by design - semantic state (typedef flag), maintained by grammar actions
-    decl_specs : array<int>    //!< per open declaration, innermost last: `DECL_TYPEDEF` when its specifiers hold `typedef`, `DECL_UNTYPED` when no type specifier (the grammar's `dspecs`, `untyped_head`)
+    decl_specs : array<int>    //!< per open declaration, innermost last: `DECL_TYPEDEF` when its specifiers hold `typedef`, `DECL_UNTYPED` when no type specifier, from bit `DECL_STORAGE` its storage classes (the grammar's `dspecs`, `untyped_head`)
     decl_index : int
     untyped_name : int  //!< the name node of the innermost untyped declaration's first declarator (`c_lr_untyped_name`)
     idlist_at : int
@@ -1676,9 +1676,17 @@ let DECL_TYPEDEF = 1
 //! A `decl_specs` entry's bit: the declaration's specifiers hold no type specifier.
 let DECL_UNTYPED = 2
 
+//! A `decl_specs` entry's first bit of the declaration's storage classes, in `with_storage`'s bits.
+let DECL_STORAGE = 2
+
 //! The `decl_specs` entry of a declaration whose specifier list `l` (`c_lr_specs_word`) holds the sets
 //! in z; `untyped` when it holds no type specifier.
-def c_lr_decl_entry(l : int4; untyped : bool) : int => ((l.z & TYPEDEF_SET) != 0 ? DECL_TYPEDEF : 0) | (untyped ? DECL_UNTYPED : 0)
+def c_lr_decl_entry(l : int4; untyped : bool) : int => ((l.z & TYPEDEF_SET) != 0 ? DECL_TYPEDEF : 0) | (untyped ? DECL_UNTYPED : 0) | ((l.z >> 16) << DECL_STORAGE)
+
+// the class the innermost open declaration binds a name with (`c_declaration_class`), a function declarator's when
+// `is_function`
+def private decl_class(lx : CLrLexer; is_function : bool) : CScopeClass =>
+    empty(lx.decl_specs) ? CScopeClass.OTHER : c_declaration_class(lx.cp, lx.decl_specs[length(lx.decl_specs) - 1] >> DECL_STORAGE, is_function)
 
 //! The bindings the prototype scope of function declarator `f` made, kept in `prototype_bindings`
 //! as the RD parser's `keep_prototype_scope` keeps them, then the scope closed.
@@ -3452,7 +3460,7 @@ def c_lr_refused(var lx : CLrLexer; err : string) {
         c_lr_cut_at_held(lx)
     } elif (t >= 0 && (ends_with(err, "redefinition of parameter '{c_spelling(lx.cp.unit, t)}'") || ends_with(err, c_parameter_word_text(lx.cp, t)))) {
         lx.cp.cut.y = held_token(lx)
-    } elif (t >= 0 && ends_with(err, c_kind_redefinition(c_spelling(lx.cp.unit, t)))) {
+    } elif (t >= 0 && redefinition_at(lx, t, err)) {
         lx.cp.cut.y = held_token(lx)
     }
 }
@@ -3696,8 +3704,12 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
     if (ids >= 0 && (body || old_style)) {
         c_old_style_bind(lx.cp, c_declarator_name(lx.cp.ast, d))
     } else {
-        return -1 if (!c_lr_redeclared(lx, d, c_lr_binding(lx)))
-        c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
+        let cls = decl_class(lx, f >= 0)
+        return -1 if (!c_lr_redeclared(lx, d, c_lr_binding(lx), cls))
+        c_declare(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx), cls)
+        if (!empty(lx.nest) && lx.nest[length(lx.nest) - 1].kind == CLrNest.DECL) {
+            lx.nest[length(lx.nest) - 1].name = -1
+        }
     }
     let n = c_lr_node(lx.cp, CNode.INIT_DECL, c_lr_start(lx.cp, d), 0, d, -1, asm_name)
     lx.cp.ast.nodes[n].d = attrs
@@ -3711,10 +3723,10 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
     return n
 }
 
-//! False with clang's redefinition error at its name when declarator `d`'s name, declared as
-//! `binding`, is bound as another kind in the innermost scope, as the RD parser's `redeclared` refuses it.
-def c_lr_redeclared(var lx : CLrLexer; d : int; binding : CBinding) : bool =>
-    redefined(lx, d, c_redefinition(lx.cp, c_declarator_name(lx.cp.ast, d), binding, false))
+//! False with clang's redefinition error at its name when declarator `d`'s name, declared as `binding` of
+//! class `cls`, clashes with its binding in the innermost scope (`c_redefinition`), as the RD parser refuses it.
+def c_lr_redeclared(var lx : CLrLexer; d : int; binding : CBinding; cls : CScopeClass) : bool =>
+    redefined(lx, d, c_redefinition(lx.cp, c_declarator_name(lx.cp.ast, d), binding, false, cls))
 
 //! The RD parser's error at the refused specifier word of the parameter being read (`CLrBracket.word`, which
 //! the caller found set), as its action reduces it; the parameter's name stays due to bind.
@@ -4197,7 +4209,31 @@ def private declarator_redefinition(lx : CLrLexer) : string {
     let last = length(lx.nest) - 1
     return "" if (last < 0 || lx.nest[last].kind != CLrNest.DECL || lx.nest[last].name < 0)
     let name = lx.nest[last].name
-    return c_redefines_kind(lx.cp, lx.cp.unit.toks[name].sym, c_lr_binding(lx)) ? c_kind_redefinition(c_spelling(lx.cp.unit, name)) : ""
+    let cls = decl_class(lx, named_function(lx.cp.ast, name))
+    return c_declaration_redefinition(lx.cp, lx.cp.unit.toks[name].sym, c_lr_binding(lx), cls, c_spelling(lx.cp.unit, name))
+}
+
+// error `err` at token `t` is a redefinition of its name: another kind's, or the declarator's the top declaration
+// bracket read last (`declarator_redefinition`)
+def private redefinition_at(lx : CLrLexer; t : int; err : string) : bool {
+    let redefinition = declarator_redefinition(lx)
+    return ends_with(err, c_kind_redefinition(c_spelling(lx.cp.unit, t))) || (!empty(redefinition) && ends_with(err, ": {redefinition}"))
+}
+
+// a function declarator the grammar reduced applies to name token `t` through parentheses only (`c_name_function`)
+def private named_function(ast : CAst; t : int) : bool {
+    var name = length(ast.nodes) - 1
+    while (name >= 0 && !(ast.nodes[name].kind == CNode.D_NAME && ast.nodes[name].tok == t)) {
+        name--
+    }
+    for (at in range(name + 1, length(ast.nodes))) {
+        var inner = ast.nodes[at].a
+        while (ast.nodes[at].kind == CNode.D_FUNCTION && inner >= 0 && ast.nodes[inner].kind == CNode.D_PAREN) {
+            inner = ast.nodes[inner].a
+        }
+        return true if (name >= 0 && ast.nodes[at].kind == CNode.D_FUNCTION && inner == name)
+    }
+    return false
 }
 
 // a named parameter whose declarator the grammar read but did not reduce before it refused the lookahead:
