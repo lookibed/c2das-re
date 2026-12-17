@@ -126,6 +126,13 @@ def pop_two(va : va_args) : int64 {
     return va_i(v) + va_i(v)
 }
 
+// the trailing tuple parameter the macro writes, as the body sees it
+[variadic]
+def tuple_is_const(va : va_args) : bool => typeinfo is_const(_va_tuple)
+
+// a late-bound forwarder: its `CVaList` parameter is const, as the slot module's is
+def forward_const(lst : CVaList) : int64 => fixture_sum`va(length(lst), lst)
+
 [test]
 def test_variadic(t : T?) {
     t |> run("a call site keeps the C spelling and the body pops a typed cursor") @(t : T?) {
@@ -156,6 +163,12 @@ def test_variadic(t : T?) {
         t |> equal(fixture_sum`va(2, built), 9l)
         let copied_list <- to_cvalist(built)
         t |> equal(length(copied_list), 2)
+    }
+    t |> run("the trailing tuple parameter is const, so a const list (a forwarder's `CVaList` parameter) matches it") @(t : T?) {
+        t |> success(tuple_is_const(1, 2.5))
+        t |> success(tuple_is_const())
+        let built <- [CVal(i = 4l), CVal(i = 5l)]
+        t |> equal(forward_const(built), 9l)
     }
 }
 
