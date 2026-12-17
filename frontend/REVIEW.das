@@ -5,6 +5,7 @@ require math
 require daslib/fio
 require daslib/strings_boost
 require dastest/review_gate
+require ../converter/int_lit_gate.das
 
 // The mechanical half of frontend/REVIEW.md (contract: REVIEW_COMMON.md at the repo root).
 // Run from the repo root: daslang frontend/REVIEW.das - exit 0 clean, 1 with findings.
@@ -230,5 +231,6 @@ def check_continuing_classes {
 def main : int {
     check_tree(ROOT)
     check_continuing_classes()
+    check_int_lit_writers(ROOT)
     return gate_verdict(ROOT)
 }
