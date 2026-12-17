@@ -9,7 +9,7 @@ require daslib/macro_boost
 require daslib/templates_boost
 
 //! C varargs as a generic over a trailing tuple. `[variadic] def f(fixed...; va : va_args)`
-//! becomes `f`va(fixed...; _va_tuple : auto)` whose body opens with `let va <- to_cvalist(_va_tuple)`,
+//! becomes `f`va(fixed...; _va_tuple : auto const)` whose body opens with `let va <- to_cvalist(_va_tuple)`,
 //! and a call macro named `f` tuples every argument past the fixed ones, so a converted call
 //! site `f(a, 1, 2.5)` stays spelled as C spells it. A C `va_list` is a `CVaCursor` over that
 //! list, and `va_arg(v, T)` is a typed pop at it; a mismatch panics, which is the C undefined
@@ -187,6 +187,7 @@ class VariadicAnnotation : AstFunctionAnnotation {
         let list_name = string(last.name)
         last.name := "_va_tuple"
         last._type = new TypeDecl(baseType = Type.autoinfer, at = last.at)
+        last._type.flags.constant = true
         var wrapped = qmacro_block() {
             let $i(list_name) <- to_cvalist(_va_tuple)
             $e(func.body)
