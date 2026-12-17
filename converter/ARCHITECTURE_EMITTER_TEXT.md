@@ -142,7 +142,7 @@ TEMPORARY workaround for lookibed/daScript#98: the zero operand of a `float` `x 
 `0.0f - x` and `x - -0.0f`, a volatile `v += 0.0f` and `v -= -0.0f` among them, is read from a private
 module variable, so das's rewrite to `x` or `-x`, which gives a zero result the wrong sign (C's
 `-0.0f + 0.0f` is +0), does not apply. The zero is a literal, its negation or either converted (`f + 0`), and
-only an exact zero: an integer's text is read without a saturating conversion, decimal or `0x` hex
+only an exact zero: an integer's text is read without a saturating conversion from its decimal text
 (`f + 18446744073709551615u` keeps its literal), and a conversion to `float` rounds first (`(float)1e-50` is
 a zero).
 A `double` and a `long double` operation, das's `+=` and `-=`, and the forms whose rewrite keeps a zero's

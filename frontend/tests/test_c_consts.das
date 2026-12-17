@@ -120,21 +120,21 @@ def test_offsetof_refusals(t : T?) {
 
 let PATHS = "struct P \{ char c; struct S s; int arr[4]; int g[2][3]; \}; enum \{ E2 = 2 \}; "
 
-[test(description = "offsetof of a member path - a member's member, an array element, two indices, a member an anonymous member holds, an index an enumerator, a sum or a sizeof makes - is the size_t literal of clang's offset in Dumper A's hexadecimal, folded in an array size, under both dialects (clang 22.1.8 native: probes/ok_paths.c of the record offsetof-path-a3faa7c9-s1)")]
+[test(description = "offsetof of a member path - a member's member, an array element, two indices, a member an anonymous member holds, an index an enumerator, a sum or a sizeof makes - is the size_t literal of clang's offset in decimal, folded in an array size, under both dialects (clang 22.1.8 native: probes/ok_paths.c of the record offsetof-path-a3faa7c9-s1)")]
 def test_offsetof_paths(t : T?) {
     t |> equal(consts_of(RECORD + PATHS + "unsigned long g1 = __builtin_offsetof(struct P, s.d); unsigned long g2 = __builtin_offsetof(struct P, s.in); unsigned long g3 = __builtin_offsetof(struct S, in); unsigned long g4 = __builtin_offsetof(struct P, g[1][2]);"),
-               "g1:unsigned long=0x10<unsigned long> ; g2:unsigned long=0x1c<unsigned long> ; g3:unsigned long=0x14<unsigned long> ; g4:unsigned long=0x44<unsigned long>")
+               "g1:unsigned long=16<unsigned long> ; g2:unsigned long=28<unsigned long> ; g3:unsigned long=20<unsigned long> ; g4:unsigned long=68<unsigned long>")
     t |> equal(consts_of(RECORD + PATHS + "int a[__builtin_offsetof(struct P, arr[1])]; int f(void) \{ return __builtin_offsetof(struct P, arr[E2 + sizeof(char)]); \}"),
-               "a:int[36]=- ; return IntegralCast<int>(0x2c<unsigned long>)")
+               "a:int[36]=- ; return IntegralCast<int>(44<unsigned long>)")
     t |> equal(consts_of(RECORD + PATHS + "unsigned long long g = __builtin_offsetof(struct P, g[1]) + __builtin_offsetof(T, l);", true),
-               "g:unsigned long long=binadd<unsigned long long>(0x3c<unsigned long long>, offsetof<unsigned long long>(struct T, 1))")
+               "g:unsigned long long=binadd<unsigned long long>(60<unsigned long long>, offsetof<unsigned long long>(struct T, 1))")
 }
 
 [test(description = "offsetof of a member path with an index of a narrow or unsigned type: the index sign-extended from its own width, as clang's evaluator reads it, so a top bit set gives a negative offset wrapped in size_t - unsigned char 200 and 127, unsigned 0x80000000, msvc's 32-bit -1ul, a _Bool 1 bit wide (clang 22.1.8 native and msvc IR: converter/tests/fixtures/offsetof_index.c, queue row 249)")]
 def test_offsetof_index_widths(t : T?) {
     t |> equal(consts_of(RECORD + PATHS + "unsigned long g1 = __builtin_offsetof(struct P, arr[(unsigned char)200]); unsigned long g2 = __builtin_offsetof(struct P, arr[(unsigned char)127]); unsigned long g3 = __builtin_offsetof(struct P, arr[0x80000000u]); unsigned long g4 = __builtin_offsetof(struct P, arr[(_Bool)1]);"),
-               "g1:unsigned long=0xffffffffffffff40<unsigned long> ; g2:unsigned long=0x21c<unsigned long> ; g3:unsigned long=0xfffffffe00000020<unsigned long> ; g4:unsigned long=0x1c<unsigned long>")
-    t |> equal(consts_of(RECORD + PATHS + "unsigned long long g = __builtin_offsetof(struct P, arr[-1ul]);", true), "g:unsigned long long=0x1c<unsigned long long>")
+               "g1:unsigned long=18446744073709551424<unsigned long> ; g2:unsigned long=540<unsigned long> ; g3:unsigned long=18446744065119617056<unsigned long> ; g4:unsigned long=28<unsigned long>")
+    t |> equal(consts_of(RECORD + PATHS + "unsigned long long g = __builtin_offsetof(struct P, arr[-1ul]);", true), "g:unsigned long long=28<unsigned long long>")
 }
 
 [test(description = "offsetof of a member path where clang rejects a step is clang's error at clang's place: a member the record lacks at the builtin, the first or an inner one, an unnamed record spelled with its place, a member of a `double`, a bit-field and a member of other than a record at the member's name, an index of other than an array at its `]`; an index no integer constant expression gives is refused at the builtin, as Dumper A refuses it (clang 22.1.8: probes/e_*.c and p2/*.c of the record offsetof-path-a3faa7c9-s1)")]
@@ -154,11 +154,11 @@ def test_offsetof_path_errors(t : T?) {
 [test(description = "offsetof of a member path whose index clang's evaluator folds and no integer constant expression gives: a `const` integer object with a constant initializer, at file scope, a block's static or automatic one, of a wider or a narrower type, a member of a `const` struct object, an element of a `const` array - clang's offset, as Dumper A writes it (clang 22.1.8 native: p/i_*.c of the record row249-auditfix-bada99fd)")]
 def test_offsetof_folded_index(t : T?) {
     t |> equal(consts_of(RECORD + PATHS + "static const int k = 2; unsigned long g = __builtin_offsetof(struct P, arr[k]);"),
-               "t__k:int=2<int> ; g:unsigned long=0x28<unsigned long>")
+               "t__k:int=2<int> ; g:unsigned long=40<unsigned long>")
     t |> equal(consts_of(RECORD + PATHS + "int f(void) \{ const int k = 3; static const char n = 1; return __builtin_offsetof(struct P, arr[k]) + __builtin_offsetof(struct P, arr[n]); \}"),
-               "f_n:char=IntegralCast<char>(1<int>) ; return IntegralCast<int>(binadd<unsigned long>(0x2c<unsigned long>, 0x24<unsigned long>))")
+               "f_n:char=IntegralCast<char>(1<int>) ; return IntegralCast<int>(binadd<unsigned long>(44<unsigned long>, 36<unsigned long>))")
     t |> equal(consts_of(RECORD + PATHS + "static const long long k = 2; static const struct \{ int m; \} ks = \{ 1 \}; static const int ka[] = \{ 0, 3 \}; unsigned long g1 = __builtin_offsetof(struct P, arr[k]); unsigned long g2 = __builtin_offsetof(struct P, arr[ks.m]); unsigned long g3 = __builtin_offsetof(struct P, arr[ka[1]]);"),
-               "t__k:long long=IntegralCast<long long>(2<int>) ; t__ks:struct =\{1<int>\} ; t__ka:int[2]=\{0<int>, 3<int>\} ; g1:unsigned long=0x28<unsigned long> ; g2:unsigned long=0x24<unsigned long> ; g3:unsigned long=0x2c<unsigned long>")
+               "t__k:long long=IntegralCast<long long>(2<int>) ; t__ks:struct =\{1<int>\} ; t__ka:int[2]=\{0<int>, 3<int>\} ; g1:unsigned long=40<unsigned long> ; g2:unsigned long=36<unsigned long> ; g3:unsigned long=44<unsigned long>")
 }
 
 [test(description = "offsetof of a member path whose index holds a comma whose left operand does not fold - a parameter's read, a call, an assignment, an increment - is refused at the builtin, as on main: clang's code runs a side effect there (native: f called, gz=5) and errs in a constant context, which the builder does not split yet (queue row 298; p/m_comma*.c, p/s_comma*.c of the record audit-row249-delta-a8a9a110)")]
@@ -191,7 +191,7 @@ def test_offsetof_unfolded_index(t : T?) {
     t |> success(find(consts_of(RECORD + PATHS + "int f(int a) \{ return __builtin_offsetof(struct P, arr[a ? 2 : 1]); \}"), "whose index clang's evaluator does not fold (a run-time offset) is not typed yet, which Dumper A does not lower") >= 0)
 }
 
-[test(description = "a static whose `offsetof` member path's offset is 0, written `0x0`, is a zero object: under `#pragma clang section bss` naming a startup table it is refused as Dumper A refuses it, where clang places it in that table and the native run crashes (p/s_bss.c of the record row249-auditfix-bada99fd)")]
+[test(description = "a static whose `offsetof` member path's offset is 0 is a zero object: under `#pragma clang section bss` naming a startup table it is refused as Dumper A refuses it, where clang places it in that table and the native run crashes (p/s_bss.c of the record row249-auditfix-bada99fd)")]
 def test_offsetof_zero_path_section(t : T?) {
     t |> equal(consts_of(RECORD + PATHS + "struct Z \{ struct S s; \};\n#pragma clang section bss=\".init_array\"\nunsigned long g = __builtin_offsetof(struct Z, s.c);"),
                "error: t.c:3:15: `g`: the section '.init_array' a `#pragma clang section` gives it, which acts outside the C-IR, is not typed yet")
@@ -560,7 +560,7 @@ let private LMAX = "0xf.fffffffffffffffp16380L"
 [test(description = "a shift clang's evaluator folds from a count past its left operand's width or below 0, in an initializer clang's code generation writes as a constant, is its folded value's literal of the shift's type, every other node kept: a static's, an automatic const's and array's (clang 22.1.8 -O0 native: probes d1d/sh2.c, c4fix p3/sh3.c)")]
 def test_wide_shifts_folded(t : T?) {
     t |> equal(consts_of("static int s1 = 1 << 40, n1 = -8 >> -1; static unsigned s2 = 1u << 33; static long long s3 = 3ll << 70; static int k = 1 << 3;"),
-               "t__s1:int=-2147483648<int> ; t__n1:int=-16<int> ; t__s2:unsigned int=0x80000000<unsigned int> ; t__s3:long long=-9223372036854775808<long long> ; t__k:int=binshl<int>(1<int>, 3<int>)")
+               "t__s1:int=-2147483648<int> ; t__n1:int=-16<int> ; t__s2:unsigned int=2147483648<unsigned int> ; t__s3:long long=-9223372036854775808<long long> ; t__k:int=binshl<int>(1<int>, 3<int>)")
     t |> equal(consts_of("static int q = 1 + (1 << 40), m = 2 + 40, c = (1 << 64 >> 63) ? 3 : 4;"),
                "t__q:int=binadd<int>(1<int>, -2147483648<int>) ; t__m:int=binadd<int>(2<int>, 40<int>) ; t__c:int=cond<int>(3<int>, 4<int>)")
     t |> equal(consts_of("static unsigned char c = (unsigned char)(1 << 40) + 1;"),

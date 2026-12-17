@@ -3302,7 +3302,7 @@ def private emit_binary(var em : Emitter; tu : CirTu; x : CirExpr; loc : CirLoc)
 
 // the value of `x`, a floating literal, its negation or either converted to a floating type
 // (`0`, `-0.0` in a `float` sum), into `v`, zero and its sign exact: a conversion to `float` rounds
-// as C's does (`(float)1e-50` is a zero); an integer is read from its text, decimal or `0x` hex, with
+// as C's does (`(float)1e-50` is a zero); an integer is read from its decimal text, with
 // no saturating conversion (`18446744073709551615u` is no zero), and an unsigned negation `-1u` reads
 // as -1; false for any other operand
 def private fp_literal_value(x : CirExpr const?; var v : double&) : bool {
@@ -3329,7 +3329,7 @@ def private fp_literal_value(x : CirExpr const?; var v : double&) : bool {
     if (digits.e != "int_lit") {
         return false
     }
-    // strtod reads a decimal and a `0x` integer alike, exact in being zero; an integer zero has no sign
+    // strtod reads the decimal text exact in being zero; an integer zero has no sign
     let n = unsafe(crt::strtod(unsafe(reinterpret<uint8?>(digits.v)), null))
     v = n == 0.0lf ? 0.0lf : negated ? -n : n
     return true

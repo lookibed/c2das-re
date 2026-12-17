@@ -216,6 +216,41 @@ def target_lp64_linux : CirTarget =>
 //! host's LP64, for differential runs against a native build on this box).
 def target_by_name(name : string) : CirTarget => name == "linux" ? target_lp64_linux() : target_llp64_msvc()
 
+//! The `int_lit` text of integer bits `bits` in a type `w` bits wide (docs/c-ir-spec.md:137):
+//! the bits cut to the width, in decimal digits, a negative value of a signed type with its
+//! minus sign, so the text is always in the type's range (an unsigned 64-bit one up to
+//! `18446744073709551615`).
+def int_lit_text(bits : int64; w : int; is_signed : bool) : string {
+    let mask = w >= 64 ? 0xFFFFFFFFFFFFFFFFul : (1ul << uint64(w)) - 1ul
+    let held = uint64(bits) & mask
+    let negative = is_signed && w > 0 && (held >> uint64(w - 1)) != 0ul
+    let magnitude = negative ? (~held + 1ul) & mask : held
+    return negative ? "-{decimal_digits(magnitude)}" : decimal_digits(magnitude)
+}
+
+// `v` in decimal digits
+def private decimal_digits(v : uint64) : string {
+    return "0" if (v == 0ul)
+    var digits : array<uint8>
+    var rest = v
+    while (rest != 0ul) {
+        digits |> push(uint8(int(rest % 10ul) + '0'))
+        rest /= 10ul
+    }
+    return build_string() $(var w) {
+        for (i in range(length(digits))) {
+            w |> write_char(int(digits[length(digits) - 1 - i]))
+        }
+    }
+}
+
+//! Whether `text` is an `int_lit` value as the spec writes it: `0`, or a nonzero digit after an
+//! optional minus sign and decimal digits after it - no `0x`, no leading zero, no `-0`.
+def is_int_lit_text(text : string) : bool {
+    let negative = starts_with(text, "-")
+    return text == "0" || (is_digit_run(text, negative ? 1 : 0) && !starts_with(text, negative ? "-0" : "0"))
+}
+
 //! Whether `text` from byte `from` on is a run of one or more decimal digits.
 def is_digit_run(text : string; from : int) : bool {
     var digits = length(text) > from
@@ -1484,7 +1519,8 @@ def private read_decl(js : JsonValue?) : CirDecl? {
 }
 
 //! Parses canonical or any other JSON spelling of a TU; `error` is set and the result empty
-//! when the text is not JSON or not this version of the format.
+//! when the text is not JSON or not this version of the format, or an `int_lit`'s value is no
+//! decimal text (`is_int_lit_text`).
 def read_cir(text : string; var error : string&) : CirTu {
     var tu : CirTu
     var js = read_json(text, error)
@@ -1517,6 +1553,13 @@ def read_cir(text : string; var error : string&) : CirTu {
         }
     }
     delete_json(js)
+    var spelled : string
+    if (non_decimal_int_lit(tu, spelled)) {
+        error = "an int_lit's value `{spelled}` is no decimal text (docs/c-ir-spec.md:137)"
+        var none : CirTu
+        delete_tu(tu)
+        return <- none
+    }
     if (tu.cir == "0.3" && carries_i_first(tu)) {
         // an interchange file carries no member its version does not define
         error = "c-ir version 0.3 has no `i_first`: an `index` node carries it from 0.4"
@@ -1525,6 +1568,27 @@ def read_cir(text : string; var error : string&) : CirTu {
         return <- none
     }
     return <- tu
+}
+
+// whether an `int_lit` of `tu` holds a value that is no decimal text (`is_int_lit_text`), the
+// first such text into `spelled`
+def private non_decimal_int_lit(tu : CirTu; var spelled : string&) : bool {
+    var found = false
+    for (d in tu.decls) {
+        each_subexpr(d.init) $(x) {
+            if (!found && x.e == "int_lit" && !is_int_lit_text(x.v)) {
+                found = true
+                spelled = x.v
+            }
+        }
+        each_expr(d.body) $(x) {
+            if (!found && x.e == "int_lit" && !is_int_lit_text(x.v)) {
+                found = true
+                spelled = x.v
+            }
+        }
+    }
+    return found
 }
 
 // whether an expression of `tu` carries `i_first`, the `index` member C-IR 0.4 adds
