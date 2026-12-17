@@ -263,14 +263,16 @@ def test_block_redefinition(t : T?) {
         ("typedef int F(void); void g(void) \{ int f; F f; \}", "error: t.c:1:46: redefinition of 'f' as different kind of symbol"),
         ("typedef int F(void); void g(int f) \{ F f; \}", "error: t.c:1:40: redefinition of 'f' as different kind of symbol"),
         ("int h(void); void g(void) \{ __typeof__(h) k; int k; \}", "error: t.c:1:50: redefinition of 'k' as different kind of symbol"),
-        ("typedef int F(void); void g(void) \{ F f; F f @ \}", "error: t.c:1:45: expected ';' at end of declaration"))
+        ("typedef int F(void); void g(void) \{ F f; F f @ \}", "error: t.c:1:45: expected ';' at end of declaration"),
+        ("int (*fp)(void); void g(void) \{ typedef int k; __typeof__(*fp) k; \}", "error: t.c:1:64: redefinition of 'k' as different kind of symbol"))
     for (c in cases) {
         t |> equal(unit(c._0), c._1, c._0)
     }
     let accepted = fixed_array("int f(void) \{ extern int a; extern int a; int g(void); int g(void); return a; \}", "static int a; static int a;",
         "typedef int F(void); void g(void) \{ F f; F f; \}", "typedef int F(void); void g(void) \{ F f; int f(void); \}",
         "typedef int F(void); void g(void) \{ extern F f; F f; \}", "typedef int F(void); void g(void) \{ F f; extern F f; \}",
-        "int h(void); void g(void) \{ __typeof__(h) k; __typeof__(h) k; \}", "typedef int F(void); void g(void) \{ F (f); F f; \}")
+        "int h(void); void g(void) \{ __typeof__(h) k; __typeof__(h) k; \}", "typedef int F(void); void g(void) \{ F (f); F f; \}",
+        "int (*fp)(void); void g(void) \{ __typeof__(*fp) k; __typeof__(*fp) k; \}")
     for (text in accepted) {
         t |> success(!starts_with(unit(text), "error:"), text)
     }

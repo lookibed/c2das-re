@@ -105,8 +105,9 @@ object, a `static` and an `extern` object and a function or typedef apart, set b
 `extern` / `static` follows texts, or the different-kind one between an object and a function. A declaration declares a
 function when the derivation nearest its name is a function declarator, or when it derives nothing but parentheses
 and its specifiers name a function type - a typedef name whose word holds `C_SCOPE_FUNCTION`, or `typeof` of such a
-name or of a type name that declares a function (`c_declares_function`, `c_typeof_function`); a parameter is an object
-whatever its type. `typeof` of any other expression is an object's type to the parser, which carries no types. The
+name or of a type name that declares a function (`c_type_facts`, `c_typeof_facts`); a parameter is an object
+whatever its type. `typeof` of any other expression is neither to the parser, which carries no types: such a name's
+class is `UNKNOWN`, which clashes by kind only, on either side. The
 RD parser checks a declaration's or an enumerator's name and binds it with one read and one write of the word, a
 function's mark one more (`declare_checked`, `enumerator_checked`): a name its check refuses is not bound,
 and `c_redefinition` words the error from the unchanged table.

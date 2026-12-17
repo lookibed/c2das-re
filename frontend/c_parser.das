@@ -99,17 +99,22 @@ let C_MAX_DEPTH = 256
 let C_PROTOTYPE_ENUMERATOR = int(CBinding.TYPEDEF) + 1
 
 //! A `CScopes.word`'s fields: the symbol's `CBinding` in the bits of `C_SCOPE_KIND`, `C_SCOPE_ENUMERATOR` set for
-//! an enumerator's binding, its `CScopeClass` from bit `C_SCOPE_CLASS`, `C_SCOPE_FUNCTION` set where the declaration
-//! gives the name a function type, and from bit `C_SCOPE_LEVEL` on the scope depth that made the binding; kind 0 for unbound.
+//! an enumerator's binding, its `CScopeClass` from bit `C_SCOPE_CLASS` (UNKNOWN is the bit `C_SCOPE_UNKNOWN`),
+//! `C_SCOPE_FUNCTION` set where the declaration gives the name a function type, and from bit `C_SCOPE_LEVEL` on the
+//! scope depth that made the binding; kind 0 for unbound.
 let C_SCOPE_KIND = 3
 let C_SCOPE_ENUMERATOR = 4
 let C_SCOPE_CLASS = 3
-let C_SCOPE_FUNCTION = 32
-let C_SCOPE_LEVEL = 6
+let C_SCOPE_UNKNOWN = 32
+let C_SCOPE_FUNCTION = 64
+let C_SCOPE_FACTS = C_SCOPE_UNKNOWN | C_SCOPE_FUNCTION
+let C_SCOPE_LEVEL = 7
 
-//! A `storage_set` bit beside the storage classes: a specifier names a function type - a typedef name bound with
-//! `C_SCOPE_FUNCTION` or a `typeof` (`c_typeof_function`).
-let C_SPEC_FUNCTION = 1 << 14
+//! `storage_set` bits beside the storage classes, a word's `C_SCOPE_FACTS` shifted: a specifier names a function
+//! type, or a type the parser cannot tell a function's or an object's - a typedef name's word or a `typeof` (`c_typeof_facts`).
+let C_SPEC_UNKNOWN = C_SCOPE_UNKNOWN << 8
+let C_SPEC_FUNCTION = C_SCOPE_FUNCTION << 8
+let C_SPEC_FACTS = C_SCOPE_FACTS << 8
 
 //! What a binding's declaration is to a later declaration of its name in the same scope (C17 6.7p3, clang's
 //! storage-class pairs): set by a parameter and by a block's declaration of an object.
@@ -119,6 +124,7 @@ enum CScopeClass {
     AUTOMATIC       //!< a parameter, or a block's object without `static` or `extern`
     LOCAL_STATIC    //!< a block's `static` object
     BLOCK_EXTERN    //!< a block's `extern` object
+    UNKNOWN = 4     //!< a name whose type is a `typeof` the parser cannot tell a function's or an object's: it clashes by kind only
 }
 
 //! Open a scope: the bindings made from now on end at its close.
@@ -205,8 +211,8 @@ def c_declaration_redefinition(p : CParser; sym : int; binding : CBinding; cls :
 
 // the class of a binding whose table word is `word`
 def private scope_class(word : int) : CScopeClass {
-    let cls = (word >> C_SCOPE_CLASS) & 3
-    return cls == int(CScopeClass.AUTOMATIC) ? CScopeClass.AUTOMATIC : cls == int(CScopeClass.LOCAL_STATIC) ? CScopeClass.LOCAL_STATIC : cls == int(CScopeClass.BLOCK_EXTERN) ? CScopeClass.BLOCK_EXTERN : CScopeClass.OTHER
+    let cls = (word >> C_SCOPE_CLASS) & 7
+    return cls == int(CScopeClass.UNKNOWN) ? CScopeClass.UNKNOWN : cls == int(CScopeClass.AUTOMATIC) ? CScopeClass.AUTOMATIC : cls == int(CScopeClass.LOCAL_STATIC) ? CScopeClass.LOCAL_STATIC : cls == int(CScopeClass.BLOCK_EXTERN) ? CScopeClass.BLOCK_EXTERN : CScopeClass.OTHER
 }
 
 // the innermost scope, which binds symbol `sym` already (`bound_here`), binds it as an enumerator, as another kind
@@ -217,13 +223,14 @@ def private clashes(p : CParser; sym : int; binding : CBinding; cls : CScopeClas
 // a declaration of class `now` refused where the scope binds its name as the same kind with class `was`: only two
 // functions, two declarations at file scope or two block `extern` objects name one entity twice
 def private classes_clash(was, now : CScopeClass) : bool =>
-    was != now || was == CScopeClass.AUTOMATIC || was == CScopeClass.LOCAL_STATIC
+    was != CScopeClass.UNKNOWN && now != CScopeClass.UNKNOWN && (was != now || was == CScopeClass.AUTOMATIC || was == CScopeClass.LOCAL_STATIC)
 
 //! The class a declaration binds a declarator's name with where the parser stands, its specifiers holding the
-//! storage classes of set `storage` (`storage_set`); a function's name when `is_function` (`c_declares_function`).
+//! storage classes of set `storage` (`storage_set`), its declarator's type facts `facts` (`c_type_facts`).
 [arch(at="ARCHITECTURE_PARSER.md#c-typedef-table")]
-def c_declaration_class(p : CParser; storage : int; is_function : bool) : CScopeClass {
-    return CScopeClass.OTHER if (empty(p.scopes.marks) || is_function || (storage & 1) != 0)
+def c_declaration_class(p : CParser; storage : int; facts : int) : CScopeClass {
+    return CScopeClass.UNKNOWN if (facts == C_SPEC_UNKNOWN)
+    return CScopeClass.OTHER if (empty(p.scopes.marks) || facts == C_SPEC_FUNCTION || (storage & 1) != 0)
     return CScopeClass.BLOCK_EXTERN if ((storage & (1 << (int(CTok.EXTERN) - int(CTok.TYPEDEF)))) != 0)
     return (storage & (1 << (int(CTok.STATIC) - int(CTok.TYPEDEF)))) != 0 ? CScopeClass.LOCAL_STATIC : CScopeClass.AUTOMATIC
 }
@@ -2559,29 +2566,30 @@ def c_name_function(ast : CAst; d : int) : int {
     return -1
 }
 
-//! Declarator `d` - named, abstract, or -1 for none - declares a function type: the derivation nearest its name is a
-//! function declarator, or it derives none and its specifiers, of storage set `storage`, name a function type.
-def c_declares_function(ast : CAst; d, storage : int) : bool {
+//! The type facts (`C_SPEC_FACTS`) of declarator `d` - named, abstract, or -1 for none: `C_SPEC_FUNCTION` where the
+//! derivation nearest its name is a function declarator, its specifiers' facts in storage set `storage` where it derives none.
+def c_type_facts(ast : CAst; d, storage : int) : int {
     var near = CNode.D_NAME
     var at = d
     while (at >= 0 && ast.nodes[at].kind != CNode.D_NAME) {
         near = ast.nodes[at].kind != CNode.D_PAREN ? ast.nodes[at].kind : near
         at = ast.nodes[at].a
     }
-    return near == CNode.D_NAME ? (storage & C_SPEC_FUNCTION) != 0 : near == CNode.D_FUNCTION
+    return near == CNode.D_NAME ? storage & C_SPEC_FACTS : near == CNode.D_FUNCTION ? C_SPEC_FUNCTION : 0
 }
 
-//! `typeof` specifier node `n` names a function type: `typeof` of a name bound with `C_SCOPE_FUNCTION`, in
-//! parentheses or none, or of a type name that declares a function type.
-def c_typeof_function(p : CParser; n : int) : bool {
+//! The type facts of `typeof` specifier node `n`: a type name's (`c_type_facts`), an ordinary name's word's, in
+//! parentheses or none; `C_SPEC_UNKNOWN` for any other expression.
+def c_typeof_facts(p : CParser; n : int) : int {
     let kind = p.ast.nodes[n].kind
     var at = p.ast.nodes[n].a
-    return at >= 0 && c_declares_function(p.ast, p.ast.nodes[at].b, storage_set(p, p.ast.nodes[at].a)) if (kind == CNode.SPEC_TYPEOF_TYPE)
+    return at >= 0 ? c_type_facts(p.ast, p.ast.nodes[at].b, storage_set(p, p.ast.nodes[at].a)) : 0 if (kind == CNode.SPEC_TYPEOF_TYPE)
     while (at >= 0 && p.ast.nodes[at].kind == CNode.PAREN) {
         at = p.ast.nodes[at].a
     }
     let sym = at >= 0 && kind == CNode.SPEC_TYPEOF_EXPR && p.ast.nodes[at].kind == CNode.IDENT ? p.ast.nodes[at].a : -1
-    return sym >= 0 && sym < length(p.scopes.word) && (p.scopes.word[sym] & C_SCOPE_FUNCTION) != 0
+    let word = sym >= 0 && sym < length(p.scopes.word) ? p.scopes.word[sym] : 0
+    return (word & C_SCOPE_KIND) == int(CBinding.ORDINARY) ? (word & C_SCOPE_FACTS) << 8 : C_SPEC_UNKNOWN
 }
 
 // the storage classes the specifier list `specs` holds, in `with_storage`'s bits, and `C_SPEC_FUNCTION`
@@ -2593,8 +2601,10 @@ def private storage_set(p : CParser; specs : int) : int {
         let kind = p.ast.nodes[at].kind
         if (kind == CNode.SPEC_KEYWORD && op >= int(CTok.TYPEDEF) && op <= int(CTok.THREAD_LOCAL)) {
             set |= 1 << (op - int(CTok.TYPEDEF))
-        } elif (kind == CNode.SPEC_TYPEDEF_NAME ? (p.scopes.word[p.ast.nodes[at].a] & C_SCOPE_FUNCTION) != 0 : (kind == CNode.SPEC_TYPEOF_EXPR || kind == CNode.SPEC_TYPEOF_TYPE) && c_typeof_function(p, at)) {
-            set |= C_SPEC_FUNCTION
+        } elif (kind == CNode.SPEC_TYPEDEF_NAME) {
+            set |= (p.scopes.word[p.ast.nodes[at].a] & C_SCOPE_FACTS) << 8
+        } elif (kind == CNode.SPEC_TYPEOF_EXPR || kind == CNode.SPEC_TYPEOF_TYPE) {
+            set |= c_typeof_facts(p, at)
         }
         at = p.ast.nodes[at].next
     }
@@ -3085,9 +3095,9 @@ def private declaration(var p : CParser; place : CPlace; f : int) : int {  // no
         if (identifier_list_refused(p, d) || p.failed) {
             break
         } elif (place != CPlace.OLD_STYLE) {
-            let is_function = name_function >= 0 || ((storage & C_SPEC_FUNCTION) != 0 && c_declares_function(p.ast, d, storage))
-            let cls = c_declaration_class(p, storage, is_function)
-            let clash = declare_checked(p, c_declarator_name(p.ast, d), binding, cls, is_function)
+            let facts = name_function >= 0 ? C_SPEC_FUNCTION : (storage & C_SPEC_FACTS) != 0 ? c_type_facts(p.ast, d, storage) : 0
+            let cls = c_declaration_class(p, storage, facts)
+            let clash = declare_checked(p, c_declarator_name(p.ast, d), binding, cls, facts == C_SPEC_FUNCTION)
             if (clash) {
                 redefined(p, d, c_redefinition(p, c_declarator_name(p.ast, d), binding, false, cls))
                 break

@@ -1083,7 +1083,7 @@ def private with_storage(set, k : int) : int {
 def c_lr_spec_word(var lx : CLrLexer; sets, t : int) : int {
     let k = lx.cp.unit.toks[t].kind
     var set = sets & 0xffff
-    var storage = (sets >> 16) & ~C_SPEC_FUNCTION
+    var storage = (sets >> 16) & ~C_SPEC_FACTS
     let top = lx.nest[length(lx.nest) - 1]
     if (k >= int(CTok.TYPEDEF) && k <= int(CTok.NORETURN)) {
         if (k == int(CTok.REGISTER) && storage == 0 && top.kind == CLrNest.PARAMS) {
@@ -1111,7 +1111,7 @@ def c_lr_spec_word(var lx : CLrLexer; sets, t : int) : int {
         param_word_before_bad_byte(lx, t + 1)
         return -1
     }
-    return set | (storage << 16) | (sets & (C_SPEC_FUNCTION << 16))
+    return set | (storage << 16) | (sets & (C_SPEC_FACTS << 16))
 }
 
 //! The sets `sets` of a specifier list (`c_lr_spec_word`) with specifier node `n` added: a typedef
@@ -1122,9 +1122,8 @@ def c_lr_spec_set(cp : CParser; sets, n : int) : int {
     let typed = (k == int(CTok.IDENTIFIER) || k == int(CTok.TYPEOF) || (k >= int(CTok.STRUCT) && k <= int(CTok.ENUM))
         || cp.ast.nodes[n].kind == CNode.SPEC_ATOMIC_TYPE)
     let kind = cp.ast.nodes[n].kind
-    let named = kind == CNode.SPEC_TYPEDEF_NAME ? (cp.scopes.word[cp.ast.nodes[n].a] & C_SCOPE_FUNCTION) != 0 : k == int(CTok.TYPEOF) && c_typeof_function(cp, n)
-    let function_set = named ? C_SPEC_FUNCTION << 16 : 0
-    return typed ? (sets & 0x7fff0000) | max(with_specifier(sets & 0xffff, k), 0) | function_set : sets
+    let facts = kind == CNode.SPEC_TYPEDEF_NAME ? (cp.scopes.word[cp.ast.nodes[n].a] & C_SCOPE_FACTS) << 8 : k == int(CTok.TYPEOF) ? c_typeof_facts(cp, n) : 0
+    return typed ? (sets & 0x7fff0000) | max(with_specifier(sets & 0xffff, k), 0) | (facts << 16) : sets
 }
 
 //! The specifier list `l` - its node list in x, y, its sets (`c_lr_spec_word`) in z, its first token
@@ -1689,9 +1688,14 @@ def c_lr_decl_entry(l : int4; untyped : bool) : int => ((l.z & TYPEDEF_SET) != 0
 // the storage set (`storage_set`) of the innermost open declaration's specifiers, 0 for none
 def private decl_storage(lx : CLrLexer) : int => empty(lx.decl_specs) ? 0 : lx.decl_specs[length(lx.decl_specs) - 1] >> DECL_STORAGE
 
-// the class the innermost open declaration binds a name with (`c_declaration_class`), a function's when `is_function`
-def private decl_class(lx : CLrLexer; is_function : bool) : CScopeClass =>
-    empty(lx.decl_specs) ? CScopeClass.OTHER : c_declaration_class(lx.cp, decl_storage(lx), is_function)
+// the type facts (`c_type_facts`) of declarator `d`, whose function declarator `c_name_function` finds is `f`, under the
+// innermost open declaration's specifiers
+def private decl_facts(lx : CLrLexer; d, f : int) : int =>
+    f >= 0 ? C_SPEC_FUNCTION : (decl_storage(lx) & C_SPEC_FACTS) != 0 ? c_type_facts(lx.cp.ast, d, decl_storage(lx)) : 0
+
+// the class the innermost open declaration binds a name with (`c_declaration_class`), its declarator's type facts `facts`
+def private decl_class(lx : CLrLexer; facts : int) : CScopeClass =>
+    empty(lx.decl_specs) ? CScopeClass.OTHER : c_declaration_class(lx.cp, decl_storage(lx), facts)
 
 //! The bindings the prototype scope of function declarator `f` made, kept in `prototype_bindings`
 //! as the RD parser's `keep_prototype_scope` keeps them, then the scope closed.
@@ -3709,9 +3713,9 @@ def c_lr_init_declarator(var lx : CLrLexer; d, asm_name : int; attrs : int = -1)
     if (ids >= 0 && (body || old_style)) {
         c_old_style_bind(lx.cp, c_declarator_name(lx.cp.ast, d))
     } else {
-        let storage = decl_storage(lx)
-        let is_function = f >= 0 || ((storage & C_SPEC_FUNCTION) != 0 && c_declares_function(lx.cp.ast, d, storage))
-        let cls = decl_class(lx, is_function)
+        let facts = decl_facts(lx, d, f)
+        let is_function = facts == C_SPEC_FUNCTION
+        let cls = decl_class(lx, facts)
         return -1 if (!c_lr_redeclared(lx, d, c_lr_binding(lx), cls))
         if (is_function) {
             c_declare_function(lx.cp, c_declarator_name(lx.cp.ast, d), c_lr_binding(lx))
@@ -4225,8 +4229,8 @@ def private declarator_redefinition(lx : CLrLexer) : string {
     while (opened > 0 && kind_at(lx, opened - 1) == int(CTok.LPAREN)) {
         opened--
     }
-    let storage = pointer_before(lx, opened) ? decl_storage(lx) & ~C_SPEC_FUNCTION : decl_storage(lx)
-    let cls = decl_class(lx, d >= 0 && c_declares_function(lx.cp.ast, d, storage))
+    let storage = pointer_before(lx, opened) ? decl_storage(lx) & ~C_SPEC_FACTS : decl_storage(lx)
+    let cls = decl_class(lx, d >= 0 ? c_type_facts(lx.cp.ast, d, storage) : 0)
     return c_declaration_redefinition(lx.cp, lx.cp.unit.toks[name].sym, c_lr_binding(lx), cls, c_spelling(lx.cp.unit, name))
 }
 
