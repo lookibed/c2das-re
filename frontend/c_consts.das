@@ -355,12 +355,7 @@ def private alignof_node(var r : CIr; var p : CParser; node : CNodeRec) : CirExp
             delete_expr(operand)
             c_refuse(r, p, node.tok, "an alignment of a type without one")
             return null
-        } elif (c_is_x87(r, of_t) && !gnu) {
-            delete_expr(operand)
-            c_refuse(r, p, node.tok, "`_Alignof` of linux's `long double`", ": clang's 16 is not the 8 Dumper A gives from the C-IR's 64-bit type")
-            return null
         }
-        align = c_is_x87(r, of_t) ? 16 : align
     }
     return new CirExpr(e = "alignof_v", t = c_size_t(r), trait_v = uint64(align), of_t = of_t, a = operand)
 }

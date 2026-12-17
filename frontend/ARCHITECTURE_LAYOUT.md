@@ -61,8 +61,8 @@ places every member at 0 and is as large as its largest member. A flexible array
 bytes, but its alignment places it and counts for the record's. The record's alignment is the
 largest of its members' alignments and its own `aligned(N)`, which `#pragma pack` does not cap.
 The size is the end of the last member, rounded up to that alignment; a struct with no member is 0
-bytes, as GNU C has it. `long double` is 16 bytes aligned to 16, a fact of the type, which the
-caller passes.
+bytes, as GNU C has it. A member's size and alignment are facts of its type, which the caller
+passes.
 
 ## 81. Bitfields {#c-layout-bitfields}
 

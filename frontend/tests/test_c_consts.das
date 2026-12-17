@@ -218,20 +218,19 @@ def test_types_compatible(t : T?) {
                "error: t.c:1:22: a type trait over a function type with no parameter is not typed yet (whether it has a prototype is not in its type)")
 }
 
-[test(description = "_Alignof and __alignof__: Dumper A's alignof_v typed size_t with the type's alignment and the operand's type; an expression's type; GNU's preferred 16 for linux's long double, msvc's 8; a function's own aligned(N) for GNU")]
+[test(description = "_Alignof and __alignof__: Dumper A's alignof_v typed size_t with the type's alignment and the operand's type; an expression's type; linux's long double 8 under both, as the -mlong-double-64 native build prints (clang 22.1.8 native: record row367-fce86e7d probes p01_galign_type.c, p03_c11_alignof.c); a function's own aligned(N) for GNU")]
 def test_alignof(t : T?) {
     t |> equal(consts_of("struct S \{ char c; double d; \}; int a[_Alignof(struct S)]; int f(double x) \{ return _Alignof(int) + __alignof__(char[3]) + _Alignof(x + 1) + __alignof__(x); \}"),
                "a:int[8]=- ; return IntegralCast<int>(binadd<unsigned long>(binadd<unsigned long>(binadd<unsigned long>(alignof_v<unsigned long>=4:int, alignof_v<unsigned long>=1:char[3]), alignof_v<unsigned long>=8:double), alignof_v<unsigned long>=8:double))")
-    t |> equal(consts_of("unsigned long g = __alignof__(long double);"), "g:unsigned long=alignof_v<unsigned long>=16:long double")
+    t |> equal(consts_of("unsigned long g = __alignof__(long double);"), "g:unsigned long=alignof_v<unsigned long>=8:long double")
+    t |> equal(consts_of("unsigned long g = _Alignof(long double);"), "g:unsigned long=alignof_v<unsigned long>=8:long double")
     t |> equal(consts_of("unsigned long long g = _Alignof(long double[2]);", true), "g:unsigned long long=alignof_v<unsigned long long>=8:long double[2]")
     t |> equal(consts_of("void h(void) __attribute__((aligned(256))); __attribute__((aligned(64))) void h(void); unsigned long g = __alignof__(h);"),
                "g:unsigned long=alignof_v<unsigned long>=256:func")
 }
 
-[test(description = "alignments refused: _Alignof of linux's long double (clang's 16, Dumper A's 8), a type without one, a member, a typedef or an expression in a unit that spells aligned, a function with no aligned(N) or under _Alignof")]
+[test(description = "alignments refused: a type without one, a member, a typedef or an expression in a unit that spells aligned, a function with no aligned(N) or under _Alignof")]
 def test_alignof_refusals(t : T?) {
-    t |> equal(consts_of("unsigned long g = _Alignof(long double);"),
-               "error: t.c:1:19: `_Alignof` of linux's `long double` is not typed yet: clang's 16 is not the 8 Dumper A gives from the C-IR's 64-bit type")
     t |> equal(consts_of("unsigned long g = __alignof__(void);"), "error: t.c:1:19: an alignment of a type without one is not typed yet")
     t |> equal(consts_of("extern int e[]; unsigned long g = __alignof__(e);"), "error: t.c:1:35: an alignment of a type without one is not typed yet")
     t |> equal(consts_of("struct S \{ int i; \} s; unsigned long g = __alignof__(s.i);"),
@@ -381,9 +380,9 @@ def test_types_compatible_arrays(t : T?) {
     t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(int (*)[3], const int (*)[3]); \}"), "return 0<int>")
 }
 
-[test(description = "_Alignof and __alignof__ of a record or an array of records holding linux's long double: the layout's 16")]
+[test(description = "_Alignof and __alignof__ of a record or an array of records holding linux's long double: the layout's 8, its double twin's (clang 22.1.8 -mlong-double-64 native: record row367-fce86e7d probes p07_struct.c, p07b_struct_c11.c)")]
 def test_alignof_long_double_records(t : T?) {
-    t |> equal(consts_of("struct LD \{ char c; long double x; \}; int a[_Alignof(struct LD)]; typedef struct \{ long double x; \} TLD; TLD arr[2]; int b[__alignof__(arr)];"), "a:int[16]=- ; arr:struct TLD[2]=- ; b:int[16]=-")
+    t |> equal(consts_of("struct LD \{ char c; long double x; \}; int a[_Alignof(struct LD)]; typedef struct \{ long double x; \} TLD; TLD arr[2]; int b[__alignof__(arr)];"), "a:int[8]=- ; arr:struct TLD[2]=- ; b:int[8]=-")
 }
 
 [test(description = "GNU __alignof__ of a function is refused in a definition that spells aligned before the operand, where a block's redeclaration can give clang another answer")]
@@ -430,10 +429,10 @@ def test_types_compatible_unprototyped(t : T?) {
     t |> equal(consts_of("int f(void) \{ return __builtin_types_compatible_p(int, typeof(yy)); \}"), "error: t.c:1:63: use of undeclared identifier 'yy'")
 }
 
-[test(description = "alignments: an array of linux's long double (refused under _Alignof, 16 under __alignof__); the __aligned__ and _Alignas spellings and a typeof alias in a unit that spells them refused; a function type refused; a function's aligned(N) spelled __aligned__, two declarators of it refused, a definition holding the use refused whatever item follows; __alignof__ of a function folds in an array size; an operand naming no variable is the identifier's error")]
+[test(description = "alignments: an array of linux's long double (8 under both, as the -mlong-double-64 native build prints: record row367-fce86e7d probes p05_array_gnu.c, p05b_array_c11.c); the __aligned__ and _Alignas spellings and a typeof alias in a unit that spells them refused; a function type refused; a function's aligned(N) spelled __aligned__, two declarators of it refused, a definition holding the use refused whatever item follows; __alignof__ of a function folds in an array size; an operand naming no variable is the identifier's error")]
 def test_alignof_arms(t : T?) {
-    t |> equal(consts_of("unsigned long g = _Alignof(long double[2]);"), "error: t.c:1:19: `_Alignof` of linux's `long double` is not typed yet: clang's 16 is not the 8 Dumper A gives from the C-IR's 64-bit type")
-    t |> equal(consts_of("unsigned long g = __alignof__(long double[2]);"), "g:unsigned long=alignof_v<unsigned long>=16:long double[2]")
+    t |> equal(consts_of("unsigned long g = _Alignof(long double[2]);"), "g:unsigned long=alignof_v<unsigned long>=8:long double[2]")
+    t |> equal(consts_of("unsigned long g = __alignof__(long double[2]);"), "g:unsigned long=alignof_v<unsigned long>=8:long double[2]")
     t |> equal(consts_of("int v __attribute__((__aligned__(16))); int w; unsigned long g = _Alignof(w);"), "error: t.c:1:66: an alignment of a member, or of an expression in a unit that spells `aligned` or `_Alignas` is not typed yet")
     t |> equal(consts_of("typedef int A; unsigned long g = _Alignof(A); struct S \{ _Alignas(8) int x; \};"), "error: t.c:1:34: an alignment of a type a typedef or `typeof` names in a unit that spells `aligned` or `_Alignas` is not typed yet")
     t |> equal(consts_of("struct __attribute__((aligned(16))) A16 \{ char c; \}; int z; unsigned long g = _Alignof(typeof(z));"), "error: t.c:1:79: an alignment of a type a typedef or `typeof` names in a unit that spells `aligned` or `_Alignas` is not typed yet")

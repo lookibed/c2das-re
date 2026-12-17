@@ -936,22 +936,6 @@ def private array_of(var b : CTypes; elem, count : int) : int {
     return pooled(b, t)
 }
 
-//! Whether pool type `t` is linux's x87 `long double` or an array of them: clang's `long double` is
-//! 16 bytes aligned to 16 where the C-IR's 64-bit type and `sizeof` have 8.
-def c_is_x87(b : CTypes; t : int) : bool {
-    var u = b.unqualified[t]
-    while (b.pool[u].k == "array") {
-        u = b.unqualified[b.pool[u].elem]
-    }
-    return !is_msvc(b.tu.target) && b.pool[u].k == "float" && b.pool[u].spell == "long double"
-}
-
-//! The bytes clang gives a value of pool type `t`: `c_type_size`, an x87 `long double`'s 16.
-def c_clang_size(b : CTypes; t : int) : int64 {
-    let size = c_type_size(b, t)
-    return c_is_x87(b, t) && size > 0l ? size * 2l : size
-}
-
 //! The size in bytes pool type `t` has as clang lays it out: a scalar's width, a pointer's and a
 //! function's the pointer width, an enum's 4, an array its count of elements, a complete record its
 //! layout's; -1 for a type without one.
@@ -1936,7 +1920,7 @@ def private vector_size_error(var b : CTypes; var p : CParser; t, specs, d : int
     let too_large = signed ? v >= 1152921504606846976l : uint64(v) >= 2305843009213693952ul
     return (at = t, what = "vector size too large") if (too_large)
     return (at = t, what = "zero vector size") if (v == 0l)
-    let size = c_clang_size(b, elem.t)
+    let size = c_type_size(b, elem.t)
     return (at = t, what = "vector size not an integral multiple of component size") if (size <= 0l || uint64(v) % uint64(size) != 0ul)
     return (at = t, what = "vector size too large") if (uint64(v) / uint64(size) > 4294967295ul)
     return none

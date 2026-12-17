@@ -245,8 +245,8 @@ name in the argument no declaration binds, the undeclared identifier there; an e
 integer or real floating type (`_Bool`, `void`, an enum, a struct or union, or a typedef of one),
 `invalid vector element type`; then the argument, which the parser keeps as `aligned`'s and the
 builder folds the same way: no integer constant, too large (2^60 bytes or more in its own
-signedness, or more than 2^32 - 1 elements), zero, or no multiple of the element's size (linux's
-`long double` 16 bytes, `c_clang_size`), each at the name; a negative one at the argument, a binary
+signedness, or more than 2^32 - 1 elements), zero, or no multiple of the element's size
+(`c_type_size`), each at the name; a negative one at the argument, a binary
 operator's own token for a binary one. One on a pointer, an array or a function, or inside a
 declarator's parentheses, keeps the refusal at the attribute or the name. A `mode` with no
 argument, more than one with no name past the first, a literal one, or a machine mode clang does not know (`mode_error`: clang's two-letter

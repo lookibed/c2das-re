@@ -189,11 +189,11 @@ def test_pack_after_annotations(t : T?) {
     t |> success(starts_with(cir_of(text), "struct A 8/4 \{c:1@0 i:2@4\}"), cir_of(text))
 }
 
-[test(description = "a linux `long double` member is 16 bytes aligned to 16, in an array, a union, a nested record and a flexible member too, while sizeof keeps the C-IR's 8; under msvc it is 8 aligned to 8")]
+[test(description = "a `long double` member is 8 bytes aligned to 8 under linux as under msvc, in an array, a union, a nested record and a flexible member too, as the -mlong-double-64 native build lays them out (clang 22.1.8 native: record row367-fce86e7d probes p11_records_test.c: LD 16/8 x@8, LA 24/8 x@8, U 8/8, H 16/8 u@8, G 8/8 fl@8)")]
 def test_long_double_members(t : T?) {
     t |> equal(cir_of("struct LD \{ char c; long double x; \}; struct LA \{ char c; long double x[2]; \}; union U \{ char c; long double x; \}; struct H \{ char c; union U u; \}; struct G \{ char c; long double fl[]; \};"),
-               "struct LD 32/16 packed \{c:1@0 x:2@16\}; int:8:false:char; float:64:long double; struct LA 48/16 packed \{c:1@0 x:4@16\}; array:2:2; union U 16/16 packed \{c:1@0 x:2@0\}; struct H 32/16 \{c:1@0 u:5@16\}; struct G 16/16 packed \{c:1@0 fl:8@16\}; array:2:-1 | record 0 1:8 | record 3 1:46 | record 5 1:86 | record 6 1:123 | record 7 1:156")
-    t |> equal(cir_of("struct LD \{ char c; long double x; \}; unsigned long n = sizeof(long double);"), "struct LD 32/16 packed \{c:1@0 x:2@16\}; int:8:false:char; float:64:long double; int:64:false:unsigned long | record 0 1:8 | n:3")
+               "struct LD 16/8 \{c:1@0 x:2@8\}; int:8:false:char; float:64:long double; struct LA 24/8 \{c:1@0 x:4@8\}; array:2:2; union U 8/8 \{c:1@0 x:2@0\}; struct H 16/8 \{c:1@0 u:5@8\}; struct G 8/8 \{c:1@0 fl:8@8\}; array:2:-1 | record 0 1:8 | record 3 1:46 | record 5 1:86 | record 6 1:123 | record 7 1:156")
+    t |> equal(cir_of("struct LD \{ char c; long double x; \}; unsigned long n = sizeof(long double);"), "struct LD 16/8 \{c:1@0 x:2@8\}; int:8:false:char; float:64:long double; int:64:false:unsigned long | record 0 1:8 | n:3")
     t |> equal(cir_of("struct LD \{ char c; long double x; \}; struct LA \{ char c; long double x[2]; \};", true), "struct LD 16/8 \{c:1@0 x:2@8\}; int:8:false:char; float:64:long double; struct LA 24/8 \{c:1@0 x:4@8\}; array:2:2 | record 0 1:8 | record 3 1:46")
 }
 

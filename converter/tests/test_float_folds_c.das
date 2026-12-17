@@ -107,5 +107,8 @@ def test_float_folds_c(t : T?) {
     t |> run("a const integer local whose initializer clang folds in a FENV_ROUND direction - a conversion of a floating `?:` to unsigned among them - reads as the fold beside its double twin, an inexact one under FENV_ACCESS ON computed at run time, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_int_reads")
     }
+    t |> run("long double's sizeof, its _Alignof and GNU __alignof__ of the type, a variable, an expression, an array and a typedef, and a struct's and a union's alignment, size, member offset and values equal its double twin's, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "long_double_align")
+    }
     rmdir_rec(work_root)
 }

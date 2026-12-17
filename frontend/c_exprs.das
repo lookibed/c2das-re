@@ -632,7 +632,7 @@ def private pointer_value(r : CIr; x : CirExpr?) : CPointerValue {
 // `back`; a value the evaluator does not fold where `p` is not into an object or `i` does not fold
 def private advance(r : CIr; var p : CPointerValue&; t : int; i : CirExpr?; back : bool) {
     var n = 0l
-    let size = c_clang_size(r, r.pool[unq(r, t)].to)
+    let size = c_type_size(r, r.pool[unq(r, t)].to)
     if (p.state != 0 || size <= 0l || !c_fold(r, i, n)) {
         p.state = -1
         return
@@ -704,11 +704,11 @@ def private field_offset(r : CIr; rec : int; field : int) : int64 {
 def private field_at(r : CIr; rec : int; off : int64; at : int; path : string) : int {
     if (kind_of(r, rec) == "union") {
         let active = r.const_inits[at].unions?[path] ?? 0
-        return off < c_clang_size(r, r.pool[rec].fields[active].t) ? active : -1
+        return off < c_type_size(r, r.pool[rec].fields[active].t) ? active : -1
     }
     for (f, i in r.pool[rec].fields, count()) {
         let start = field_offset(r, rec, i)
-        return i if (start >= 0l && off >= start && off < start + c_clang_size(r, f.t))
+        return i if (start >= 0l && off >= start && off < start + c_type_size(r, f.t))
     }
     return -1
 }
@@ -716,7 +716,7 @@ def private field_at(r : CIr; rec : int; off : int64; at : int; path : string) :
 // the value of a read of pool type `rt` through pointer value `p` into `v`: a string literal's
 // byte, a `const` scalar object, a scalar item of a `const` aggregate the offset names
 def private read_through(r : CIr; p : CPointerValue; rt : int; var v : CFloatValue&) : bool {
-    let size = c_clang_size(r, rt)
+    let size = c_type_size(r, rt)
     return false if (p.state != 0 || p.offset < 0l || size <= 0l)
     if (starts_with(p.base, "\"")) {
         return false if (size != 1l || p.offset >= int64(r.pool[unq(r, p.t)].count))
@@ -725,7 +725,7 @@ def private read_through(r : CIr; p : CPointerValue; rt : int; var v : CFloatVal
     }
     let item = item_of(r, p, -1)
     let t = item.t
-    return false if (!item.ok || c_clang_size(r, t) != size || !(is_int(r, t) || is_float(r, t)))
+    return false if (!item.ok || c_type_size(r, t) != size || !(is_int(r, t) || is_float(r, t)))
     return p.at.x >= 0 && settled(v, clone_to_move(r.const_folds[p.at.x])) if (empty(item.path))
     return leaf_read(r, (at = p.at.y, path = item.path), v)
 }
@@ -738,7 +738,7 @@ def private item_of(r : CIr; p : CPointerValue; stop : int) : tuple<ok : bool; p
     var steps : array<int64>
     while (t != stop && (kind_of(r, t) == "array" || ((kind_of(r, t) == "struct" || kind_of(r, t) == "union") && p.at.y >= 0))) {
         if (kind_of(r, t) == "array") {
-            let es = c_clang_size(r, r.pool[t].elem)
+            let es = c_type_size(r, r.pool[t].elem)
             return (ok = false, path = "", t = -1) if (es <= 0l || off < 0l || off / es >= int64(r.pool[t].count))
             steps |> push(off / es)
             off = off % es
@@ -792,7 +792,7 @@ def private through_pointer(x : CirExpr?) : bool {
 
 // whether pointer value `p` is null or points into its object rather than one past its end, where
 // clang's evaluator orders it against another object's
-def private inside(r : CIr; p : CPointerValue) : bool => p.state == 1 || p.offset == 0l || (p.offset > 0l && p.offset < c_clang_size(r, p.t))
+def private inside(r : CIr; p : CPointerValue) : bool => p.state == 1 || p.offset == 0l || (p.offset > 0l && p.offset < c_type_size(r, p.t))
 
 // the value of comparison or difference node `x` over pointers into `v`, folded as GNU's extension
 // folds it: two pointers into one object by their offsets, distinct objects unequal unless one
@@ -807,7 +807,7 @@ def private fold_pointer_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
         v = (same && a.offset == b.offset) == (x.op == "eq") ? 1l : 0l
         return true
     } elif (x.op == "sub") {
-        let size = c_clang_size(r, r.pool[unq(r, x.a.t)].to)
+        let size = c_type_size(r, r.pool[unq(r, x.a.t)].to)
         return false if (!same || size <= 0l || (a.offset - b.offset) % size != 0l)
         v = held_in(r, x.t, (a.offset - b.offset) / size)
         return true
