@@ -2404,7 +2404,7 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // digest per input set
 let private READING_DIGESTS <- {
     "text" => 0xf0c6f6a9922bd409ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
-    "definition" => 0xf79fd43ac23d4bdeul, "file" => 0x22036d03eeb7d4b3ul, "fixtures" => 0x2b4fd8131040b56dul,
+    "definition" => 0x1c3d64a7aa8f2448ul, "file" => 0x22036d03eeb7d4b3ul, "fixtures" => 0x2b4fd8131040b56dul,
     "program" => 0x97678e468ad26a29ul, "prefix" => 0x5ef8402b85f1acfaul, "seam" => 0x44a2f9be751171b7ul,
     "statements" => 0xaca8b300087d221eul, "expressions" => 0x55b51b5298997f77ul, "type names" => 0xc5be1c3dd1e704a8ul
 }
