@@ -1,0 +1,87 @@
+{ B if (1 && X) r = 5; else r = 6; P("if1"); }
+{ B r = (1 && X) ? 7 : 8; P("cnd1"); }
+{ B r = 1 && X && f(1); P("andl"); }
+{ B if (!X) r = 1; P("notif"); }
+{ B r = X ? 1 : 2; P("fltcnd"); }
+{ B if (X) r = 1; else r = 2; P("fltif"); }
+{ B r = (1 && X) ? f(7) : f(8); P("tf1"); }
+{ B while (1 && X) { n++; if (n > 3) break; } P("wh1"); }
+{ B while (!X) { n++; if (n > 3) break; } P("wh2"); }
+{ B while (X) { n++; if (n > 3) break; } P("wh3"); }
+{ B while ((1 && X) && n < 3) n++; P("wh4"); }
+{ B do { n++; } while ((1 && X) && n < 3); P("do1"); }
+{ B do { n++; } while (!X && n < 3); P("do2"); }
+{ B do { n++; if (n > 3) break; } while (1 && X); P("do3"); }
+{ B for (n = 0; (1 && X) && n < 3; n++); P("for1"); }
+{ B for (n = 0; !X && n < 3; n++); P("for2"); }
+{ B for (n = 0; 1 && X; n++) if (n > 3) break; P("for3"); }
+{ B switch (1 && X) { case 0: r = 10; break; case 1: r = 11; break; } P("sw1"); }
+{ B switch ((int)(0.1 * 10)) { case 0: r = 20; break; case 1: r = 21; break; default: r = 22; } P("sw2"); }
+{ B switch ((int)(X * 1e17)) { case 0: r = 30; break; default: r = 31; } P("sw3"); }
+{ B if (f(1) && (1 && X)) r = 1; else r = 2; P("rbr1"); }
+{ B if (gone && (1 && X)) r = 1; else r = 2; P("rbr2"); }
+{ B if (f(0) || (1 && X)) r = 1; else r = 2; P("rbr3"); }
+{ B if (f(1) && !X) r = 1; else r = 2; P("rbr4"); }
+{ B r = gone && (1 && X); P("rv1"); }
+{ B r = (1 && X) || f(0); P("rv2"); }
+{ B r = f(1) && (1 && X); P("rv3"); }
+{ B r = f(0) || (1 && X); P("rv4"); }
+{ B r = !X && f(1); P("rv5"); }
+{ B r = !(1 && X); P("nv1"); }
+{ B r = !X; P("nv2"); }
+{ B r = !!X; P("nv3"); }
+{ B r = 3 + !X; P("nv4"); }
+{ B if (1.0 / 3 * 3 != 1.0) r = 1; else r = 2; P("cmp1"); }
+{ B if ((0.1 + 0.2) - 0.3 > 0) r = 1; else r = 2; P("cmp2"); }
+{ B r = (1.0 / 3 * 3 != 1.0); P("cmp3"); }
+{ B r = (1.0 / 3 * 3 != 1.0) ? 1 : 2; P("cmp4"); }
+{ B if (X != 0) r = 1; else r = 2; P("cmp5"); }
+{ B while (X != 0) { n++; if (n > 3) break; } P("cmp6"); }
+{ B r = (X != 0) && f(1); P("cmp7"); }
+{ B if ((int)(X * 1e17)) r = 1; else r = 2; P("cast1"); }
+{ B if ((_Bool)X) r = 1; else r = 2; P("cast2"); }
+{ B r = (int)(X * 1e17); P("cast3"); }
+{ B const double cx = X; if (cx) r = 1; else r = 2; P("cx1"); }
+{ B const double cx = X; if (cx != 0) r = 1; else r = 2; P("cx2"); }
+{ B const int ci = 1 && X; if (ci) r = 1; else r = 2; P("cx3"); }
+{ B const int one = 1; if (one && X) r = 1; else r = 2; P("ci1"); }
+{ B if (&g && X) r = 1; else r = 2; P("pt1"); }
+{ B if ((0, 1) && X) r = 1; else r = 2; P("cm1"); }
+{ B if (1 && (0, X)) r = 1; else r = 2; P("cm2"); }
+{ B if (1 && X) r += 1; else { L: r += 10; } if (k++ == 0) goto L; P("lb1"); }
+{ B if ((1 && X) || f(0)) r = 1; else r = 2; P("nl1"); }
+{ B if (f(1) || (1 && X)) r = 1; else r = 2; P("nl2"); }
+{ B r = (f(0) || (1 && X)) && f(1); P("nl3"); }
+{ B if (!(1 && X) || f(0)) r = 1; else r = 2; P("nl4"); }
+{ B if ((1 && X) && (1 && X)) r = 1; else r = 2; P("nl5"); }
+{ B if (gone && ((1 && X) || f(0))) r = 1; else r = 2; P("nl6"); }
+{ B if (1 && X && f(1)) r = 1; else r = 2; P("nl7"); }
+{ B if ((1 && X) && gone) r = 1; else r = 2; P("nc1"); }
+{ B if (gone + (1 && X) == 2) r = 1; else r = 2; P("nc2"); }
+{ B if (gone * X) r = 1; else r = 2; P("nc3"); }
+{ B if (gone && X) r = 1; else r = 2; P("nc4"); }
+{ B if ((1 && X) == 1) r = 1; else r = 2; P("cr1"); }
+{ B r = ((1 && X) == 1) ? 1 : 2; P("cr2"); }
+{ B if ((X != 0) == 1) r = 1; else r = 2; P("cr3"); }
+{ B r = (1 && X) ? ((1 && X) ? 1 : 2) : 3; P("tn1"); }
+{ B r = gone ? ((1 && X) ? 1 : 2) : 3; P("tn2"); }
+{ B r = f(1) ? ((1 && X) ? 1 : 2) : 3; P("tn3"); }
+{ B if ((1 && X) ? gone : 0) r = 1; else r = 2; P("tn4"); }
+{ B if (gone ? (1 && X) : 0) r = 1; else r = 2; P("tn5"); }
+{ B if (COND) r = 1; else r = 2; P("mc1"); }
+{ B r = COND ? 1 : 2; P("mc2"); }
+{ B if (1 && (k++, X)) r = 1; else r = 2; P("se1"); }
+{ B if (1 && (1.0L / 3 * 3 - 1)) r = 1; else r = 2; P("ld1"); }
+{ B if (1 && (0.1L + 0.2L - 0.3L)) r = 1; else r = 2; P("ld2"); }
+{ B r = (1 && (1.0L / 3 * 3 - 1)) ? 1 : 2; P("ld3"); }
+{ B if (1 && (1.0f / 3 * 3 - 1)) r = 1; else r = 2; P("fl1"); }
+{ B double d = X; r = d != 0; P("val"); }
+{ B if (1 && X) { L2: r += 1; } else r += 10; if (k++ == 0) goto L2; P("lb2"); }
+{ B switch (1 && X) { case 1: if (gone) { r = 40; break; } r = 41; break; default: r = 43; } P("sw4"); }
+{ B if (f(1) && !((1 && X) || f(0))) r = 1; else r = 2; P("bn1"); }
+{ B r = (f(1) && (1 && X)) ? 1 : 2; P("ch1"); }
+{ B r = (f(1) && (1 && X)) ? f(1) : f(2); P("ch2"); }
+{ B if (__builtin_expect(1 && X, 1)) r = 1; else r = 2; P("ex1"); }
+{ B (!(1 && X)) ? (void)0 : (void)f(0); P("as1"); }
+{ B r = (1 && (0.1L + 0.2L - 0.3L)) ? 1 : 2; P("ld4"); }
+{ B r = (1 && (0.1f + 0.2f - 0.3f)) && f(1); P("fl2"); }
