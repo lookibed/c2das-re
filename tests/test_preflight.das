@@ -520,3 +520,25 @@ def test_ast_verify_gate(t : T?) {
     }
     rmdir_rec(dir)
 }
+
+[test(description = "the ast-verify gate verifies the translator's host in the stage the site script builds, where its bare requires of the converter's modules resolve; a broken copy of it fails", timeout = 900)]
+def test_ast_verify_gate_translator_stage(t : T?) {
+    t |> run("the host passes in the stage") @(t : T?) {
+        var out : string
+        t |> equal(ast_verify_gate("web/translator/main_web.das", "", out), 0, out)
+        t |> success(out |> contains("[PASS] ast-verify (1 changed files)"), out)
+    }
+    var dir_error : string
+    let dir = create_temp_directory("c2das_preflight_translator_stage", dir_error)
+    t |> equal(dir_error, "")
+    let host = path_join(dir, "web/translator/main_web.das")
+    mkdir_rec(path_join(dir, "web/translator"))
+    fwrite(host, fread("web/translator/main_web.das") + "\ndef private broken_by_the_gate_test : int \{\n    return no_such_name\n\}\n")
+    t |> run("a broken copy of the host fails in the stage, the compile error shown") @(t : T?) {
+        var out : string
+        t |> equal(ast_verify_gate(host, "", out), 1, out)
+        t |> success(out |> contains("[FAIL] ast-verify - {host} does not compile or cannot be verified (exit "), out)
+        t |> success(out |> contains("no_such_name"), out)
+    }
+    rmdir_rec(dir)
+}

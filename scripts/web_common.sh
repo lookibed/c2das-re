@@ -51,3 +51,30 @@ commit_pages() {
         echo "${WEB_SCRIPT:-web}: committed in $1 (push it to deploy)"
     fi
 }
+
+# lays the translator program's sources out in the stage `$1` (web/ARCHITECTURE.md section 8):
+# converter/*.das and main_web.das in src/converter/, the frontend where the converter requires it
+# (../frontend/) with its own headers (*.h only) and predefined-macro tables, and the frontend's lexer
+# and parser generators in modules/ (copies: the cross-compile writes a manifest beside every module it
+# loads). The architecture documents come too: the lint resolves the modules' citations against them.
+# `$2` names the host to stage (default web/translator/main_web.das). Sets `stage_flags` to the -load_module flags of the generators a daslang run in the stage needs.
+stage_translator() {
+    local m f h
+    mkdir -p "$1/src/converter" "$1/src/frontend/predefined"
+    for f in converter/*.das converter/ARCHITECTURE*.md; do cp "$f" "$1/src/converter/"; done
+    cp "${2:-web/translator/main_web.das}" "$1/src/converter/main_web.das"
+    for f in frontend/*.das frontend/ARCHITECTURE*.md; do cp "$f" "$1/src/frontend/"; done
+    cp frontend/predefined/*.defs "$1/src/frontend/predefined/"
+    (cd frontend && find include -name '*.h') | while read -r h; do
+        mkdir -p "$1/src/frontend/$(dirname "$h")"
+        cp "frontend/$h" "$1/src/frontend/$h"
+    done
+    stage_flags=()
+    for m in dasFlex dasBison; do
+        git -C "fetch/$m" ls-files | while read -r f; do
+            mkdir -p "$1/modules/$m/$(dirname "$f")"
+            cp "fetch/$m/$f" "$1/modules/$m/$f"
+        done
+        stage_flags+=(-load_module "$1/modules/$m")
+    done
+}
