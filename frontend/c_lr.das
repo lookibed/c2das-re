@@ -2475,11 +2475,18 @@ def private item_closed(var lx : CLrLexer) {
 //! The next token for the driver: the entry's lead terminal first; a typedef name by the table now,
 //! a type name's bracket opened where the brackets ask for one, the compound statement a statement
 //! expression's block read by the statement grammar; the levels the RD parser enters at the token
-//! counted first; false at the end of input, past the nesting bound, or when a read-whole construct
-//! (an attribute) failed, its error the RD parser's.
+//! counted first; false at the end of input, past the nesting bound, when a read-whole construct
+//! (an attribute) failed, its error the RD parser's, or once an action's node passed the expression
+//! depth (`c_expr_depth_kept`).
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-lexer")]
 def c_lr_scan(var lx : CLrLexer) : bool {  // nolint:STYLE037,STYLE038 - one chain per token whose facts each step hands on; a split is a call per token on the parse's hottest path
     while (true) {
+        if (lx.cp.failed) {
+            lx.cp.pos = lx.cp.last
+            lx.failed = true
+            lx.err = lx.cp.err
+            return false
+        }
         if (lx.item_due) {
             item_closed(lx)
         }
@@ -2651,6 +2658,7 @@ def c_lr_node(var cp : CParser; kind : CNode; tok : int; op : int = 0; a : int =
             last = max(last, cp.ast.nodes[c].last)
         }
     }
+    c_expr_depth_kept(cp, kind, tok, a, b, c)
     cp.ast.nodes |> push(unsafe(CNodeRec(uninitialized kind = kind, op = op, a = a, b = b, c = c, d = -1, next = -1, tok = tok, last = last)))  // nolint:STYLE024 - the uninitialized form needs unsafe (error 31031); the rule does not see it
     return length(cp.ast.nodes) - 1
 }
