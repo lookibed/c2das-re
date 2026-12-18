@@ -107,5 +107,8 @@ def test_float_folds_c(t : T?) {
     t |> run("a const integer local whose initializer clang folds in a FENV_ROUND direction - a conversion of a floating `?:` to unsigned among them - reads as the fold beside its double twin, an inexact one under FENV_ACCESS ON computed at run time, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_int_reads")
     }
+    t |> run("an integer condition clang folds in the FENV_ROUND direction - an if's or a switch's whole, a ?: value's, the left operand of && and ||, a right one in a branch folding to its identity - takes the folded path; a while, do or for condition, a ! value, a floating condition, a label in the dropped arm, a side effect, FENV_ACCESS ON and FE_DYNAMIC leave it to run time, to nearest, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_conditions")
+    }
     rmdir_rec(work_root)
 }

@@ -259,7 +259,7 @@ variable-length array to clang.
 
 Clang's code generation writes the folded value of a static object's initializer and of an
 automatic array's or record's whose items all fold, in memory, a compound literal's it is copied from too (`c_aggregate_literal`); the native -O0 build computes every
-other automatic expression at run time, to nearest unless the program calls `fesetround`. An automatic
+other automatic expression at run time, to nearest unless the program calls `fesetround`, but the conditions and logical operands its code generation folds (`ARCHITECTURE_CONSTS.md#c-consts-condition-folds`). An automatic
 `const`, not `volatile`, scalar whose initializer folds holds its run-time value in its storage, and
 each direct read of it (no address, pointer, `memcpy` or `*&`) is the fold (`c_constant_automatic`). In an automatic object's initializer (`CTypes.folds_automatic`) a comma whose left operand folds without a side effect is its right operand's fold, and a read of a compound literal - the literal, its member, its union's initialized member, its element at a constant index - is its item's fold (`c_literal_read`). An
 initializer with a side effect does not fold, nor under `FENV_ACCESS ON` one with an inexact floating
