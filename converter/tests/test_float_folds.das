@@ -263,3 +263,18 @@ def test_fp_kept_text(t : T?) {
     }
     rmdir_rec(work_root)
 }
+
+[test]
+def test_copysign_quiet_compares(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_copysign_cmp", dir_error)
+    t |> equal(dir_error, "")
+    t |> run("`__builtin_copysign`, `f` and `l` give the first operand's magnitude the second's sign, a zero's and a NaN's included; the quiet comparisons `__builtin_isgreater`, `isgreaterequal`, `isless`, `islessequal`, `islessgreater` and `isunordered` are 0 or 1 with a NaN operand, run-time and constant operands of each floating type, mixed operands converted; a call of constant operands is clang's fold, a negated NaN's sign and each FENV_ROUND direction its, no inexact one under FENV_ACCESS ON, as natively on the four tiers (Dumper C: `test_float_folds_c.das`)") @(t : T?) {
+        tiers_native(t, work_root, "builtin_copysign_cmp")
+    }
+    t |> run("a copysign or quiet-comparison call clang folds over a `long double` operand is refused: the unit's x87 parse folds it at 64 bits of precision") @(t : T?) {
+        let res <- convert("{FIXTURES}/builtin_copysign_cmp_ld.c", path_join(work_root, "builtin_copysign_cmp_ld_a"), "linux")
+        t |> equal(res.error, "dumper: {FIXTURES}/builtin_copysign_cmp_ld.c:10:28: a `__builtin_copysignl` call clang folds over a `long double` operand (clang folds it at the x87 width) is not lowered yet")
+    }
+    rmdir_rec(work_root)
+}

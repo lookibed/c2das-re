@@ -44,7 +44,10 @@ chartered here.
   own `clz`, `ctz` and `popcnt`, one overload per operand width (C's `l` and `ll` spellings
   select it through the argument's type), `c_clrsb` counting every bit but the sign for 0 and -1
   since das's `clz` of zero is not the width (`probes/test_scalars.das`); `c_bswap16/32/64`;
-  `c_signbit` reading the sign bit of a `float` or `double`; `c_unreachable`, which ends the run
+  `c_signbit` reading the sign bit of a `float` or `double`; `c_copysign`, the magnitude bits of
+  its first operand with the sign bit of its second, so a zero's and a NaN's sign are C's;
+  `c_isgreater` to `c_isunordered`, the quiet comparisons as 0 or 1 over das's comparisons, which
+  raise no trap on a NaN; `c_unreachable`, which ends the run
   as `c_abort` does; `c_prefetch`, `[sideeffects]` so das keeps the call and its arguments'
   effects (`probes/test_functions.das`); and `c_add_overflow`, `c_sub_overflow` and
   `c_mul_overflow`, GCC's checked arithmetic, generic over the types of the two operands and of

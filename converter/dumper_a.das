@@ -326,6 +326,13 @@ struct Dumper {
     trait_splits : table<string>
     trait_by_instance : table<string; int64>
     trait_instances : InstanceSet
+    // clang's fold of each call of a copysign or quiet-comparison builtin by its key
+    // (`register_fp_call_fold`); the keys whose instances fold apart, each instance's fold, and the
+    // instances
+    fp_call_by_loc : table<string; ContextValue>
+    fp_call_splits : table<string>
+    fp_call_by_instance : table<string; ContextValue>
+    fp_call_instances : InstanceSet
     // clang's value of each case label's ends and of a plain label's source before its conversion
     // to the controlling type, by its site (its function and the key of its first token) and its
     // ordinal among the site's labels in tree order, and how many labels each site holds
@@ -1077,6 +1084,8 @@ def private number_instances(var d : Dumper; js : JsonValue?) {
         number_instance(d, d.offsetof_instances, js)
     } elif (kind == "CallExpr" && child_count(js) > 0 && callee_is_builtin((js?["inner"] as _array)[0], CONSTANT_P)) {
         number_instance(d, d.constant_p_instances, js)
+    } elif (kind == "CallExpr" && !empty(fp_builtin_callee(js))) {
+        number_instance(d, d.fp_call_instances, js)
     } elif (kind == "EnumDecl" && child_count(js) > 0) {
         number_instance(d, d.enum_instances, js)
     } elif (kind == "RecordDecl" && (js?["completeDefinition"] ?? false)) {
@@ -3808,6 +3817,7 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
         walk_records(d, kid)
     } elif (kind == CXCursorKind.CallExpr) {
         register_constant_p(d, kid)
+        register_fp_call_fold(d, kid)
         // a call of a program's own declaration of the name has no value clang's evaluator
         // folds, so only the builtin's registers one
         if (string(clang_getCursorSpelling(kid)) == CLASSIFY_TYPE) {
@@ -5049,6 +5059,7 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
         order_instances(d.trait_instances, d.list_items)
         order_instances(d.offsetof_instances, d.list_items)
         order_instances(d.constant_p_instances, d.list_items)
+        order_instances(d.fp_call_instances, d.list_items)
         order_instances(d.enum_instances, d.list_items)
         order_instances(d.record_instances, d.list_items)
         share_enum_tags(d)
@@ -6667,7 +6678,101 @@ def private dump_call(var d : Dumper; js : JsonValue?; t : int; at : CirLoc) : C
         delete_expr(x)
         return null
     }
+    let fp_builtin = fp_builtin_callee(js)
+    if (!empty(fp_builtin)) {
+        return fp_call_fold(d, js, x, fp_builtin, at)
+    }
     return library_ret >= 0 ? new CirExpr(e = "cast", t = t, cast_kind = "IntegralCast", a = x) : x
+}
+
+// the copysign builtins and the quiet comparisons, whose call of constant operands clang's -O0
+// build stores as its evaluator's fold (`register_fp_call_fold`)
+let private FOLDED_FP_BUILTINS <- {"__builtin_copysign", "__builtin_copysignf", "__builtin_copysignl", "__builtin_isgreater", "__builtin_isgreaterequal", "__builtin_isless", "__builtin_islessequal", "__builtin_islessgreater", "__builtin_isunordered"}
+
+// a call clang's evaluator folds none of (`register_fp_call_fold`)
+let private FP_CALL_NONE = -1
+
+// a call clang folds over a `long double` node, whose fold the x87 parse gives at 64 bits of
+// precision where the dialect computes 53 (`register_fp_call_fold`)
+let private FP_CALL_LONG_DOUBLE = -2
+
+// the builtin of `FOLDED_FP_BUILTINS` call node `js` calls, "" for any other callee
+def private fp_builtin_callee(js : JsonValue?) : string {
+    if (child_count(js) == 0) {
+        return ""
+    }
+    let callee = (js?["inner"] as _array)[0]
+    let name = callee_name(callee)
+    return key_exists(FOLDED_FP_BUILTINS, name) && callee_kind(callee) == "FunctionDecl" ? name : ""
+}
+
+// clang's fold of call cursor `c` of a builtin of `FOLDED_FP_BUILTINS`, by its key and instance:
+// its evaluator's value where it folds one (the NaN sign its `APFloat` gives, the `FENV_ROUND`
+// direction, no inexact operation under `FENV_ACCESS ON`), `FP_CALL_LONG_DOUBLE` for one over a
+// `long double` node, else `FP_CALL_NONE`
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
+def private register_fp_call_fold(var d : Dumper; var c : CXCursor) {
+    let name = string(clang_getCursorSpelling(c))
+    if (!key_exists(FOLDED_FP_BUILTINS, name) || !calls_builtin(c, name) || d.unwritten_exprs > 0) {
+        return
+    }
+    let instance = instance_key(d, d.fp_call_instances, c)
+    var v = ContextValue(k = FP_CALL_NONE)
+    var res = clang_Cursor_Evaluate(c)
+    if (res != null) {
+        let kind = clang_EvalResult_getKind(res)
+        if (kind == CXEvalResultKind.Int) {
+            v = ContextValue(k = CV_INT, i = clang_EvalResult_getAsLongLong(res))
+        } elif (kind == CXEvalResultKind.Float) {
+            v = ContextValue(k = CV_FLOAT, f = clang_EvalResult_getAsDouble(res))
+        }
+        clang_EvalResult_dispose(res)
+    }
+    if (v.k != FP_CALL_NONE && reads_long_double(c)) {
+        v = ContextValue(k = FP_CALL_LONG_DOUBLE)
+    }
+    let key = cursor_key(d, c)
+    get(d.fp_call_by_loc, key) $(met) {
+        if (met.k != v.k || met.i != v.i || bits_of(met.f) != bits_of(v.f)) {
+            d.fp_call_splits |> insert(key)
+        }
+    }
+    d.fp_call_by_loc[key] = v
+    d.fp_call_by_instance[instance] = v
+}
+
+// call `x` of builtin `name` that node `js` dumps as clang's fold where its evaluator folds one
+// (`register_fp_call_fold`): the floating or integer literal; one over a `long double` node, or
+// whose operands are not the constants the dump knows, is refused; a call clang folds none of stays
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
+def private fp_call_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?; name : string; at : CirLoc) : CirExpr? {
+    let key = node_key(d, js)
+    var v = d.fp_call_by_loc?[key] ?? ContextValue(k = FP_CALL_NONE)
+    if (key_exists(d.fp_call_splits, key)) {
+        let instance = node_instance_key(d, d.fp_call_instances, "`{name}` call", js, at)
+        v = d.fp_call_by_instance?[instance] ?? ContextValue(k = FP_CALL_NONE)
+    }
+    if (!empty(d.error)) {
+        delete_expr(x)
+        return null
+    } elif (v.k == FP_CALL_NONE) {
+        return x
+    }
+    var budget = CONSTANT_OPERAND_NODES
+    var constant = true
+    for (arg in x.args) {
+        constant = constant && constant_operand(d, arg, budget)
+    }
+    if (v.k == FP_CALL_LONG_DOUBLE || !constant) {
+        let why = v.k == FP_CALL_LONG_DOUBLE ? "over a `long double` operand (clang folds it at the x87 width)" : "whose operands the dump does not read as constants"
+        fail(d, "a `{name}` call clang folds {why} is not lowered yet", at)
+        delete_expr(x)
+        return null
+    }
+    var lit = v.k == CV_FLOAT ? new CirExpr(e = "float_lit", t = x.t, v = hex_of(v.f)) : new CirExpr(e = "int_lit", t = x.t, v = "{v.i}")
+    lit.macro = x.macro
+    delete_expr(x)
+    return lit
 }
 
 // the name a callee references through its decay and parentheses, "" for any other callee
