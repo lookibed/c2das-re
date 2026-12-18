@@ -86,7 +86,7 @@ exception ledger in `ARCHITECTURE_EXCEPTIONS.md`.
 - `samples.das`, `ab_band.das`, `ab.das` - the sample count, the median, spread and outlier of a cell, and the A/B decision over a batch with its command line (`ARCHITECTURE_SAMPLES.md` sections 5, 6).
 - `perf_lanes.das` - the lanes and the sample arithmetic `run.das` shares with
   `ports/publish.das`: the native lane's build command (the pinned clang, `NATIVE_FLAGS`
-  `-O3 -w -funsigned-char`, a program's C files in order), the interpreter and JIT commands over a converted module, the `exe`
+  `-O3 -ffp-contract=off -w -funsigned-char`, a program's C files in order), the interpreter and JIT commands over a converted module, the `exe`
   and `aot` builds through `converter/tiers.das` (each standing only on the binary it leaves,
   named as the tier names it, an earlier run's removed first, with the build's line as the
   error, the run it ends with `guarded`), the sample guard and pin (`guarded`, `timed`, `run_error`), `samples.das` re-exported, the CPU model and the clang and daslang version
@@ -181,7 +181,7 @@ beside it; `interp-reinterpret` is `daslang` over a fourth under `--first-member
 `work/<kernel>/reinterpret/` (`converter/ARCHITECTURE_EMITTER_AGGREGATES.md`); `interp-inline` over a fifth under `--inline-helpers`, into `work/<kernel>/inline/` (`converter/ARCHITECTURE_EMITTER_CONTROL.md`); `interp-goto` over a sixth under `--switch-dispatch goto`, into `work/<kernel>/goto/` (`converter/ARCHITECTURE_EMITTER_CONTROL.md`, the jump table and the flat case groups); `interp-checks-off` over a seventh under `--checks off`, into `work/<kernel>/checks-off/`, every converted function carrying `unsafe_deref` and `hint(unsafe_range_check)`; `interp-past-end-inline` over an eighth under `--past-end inline`, into `work/<kernel>/past-end-inline/` (no kernel takes `&a[k]` with a plain-load index, so its text is the default's until one does); `interp-fn-macros-expand` over a ninth under `--fn-macros expand`, into `work/<kernel>/fn-macros-expand/`, every function-like macro's expansion spelled in place of its `[inline] def`'s call (`converter/ARCHITECTURE_EMITTER_MACROS.md`; no kernel expands a function-like macro of its own, so its text is the default's until one does); `interp-pointer-steps-off`, `interp-ranged-loops-off` and `interp-c-switch-off` over a tenth to twelfth under `--forms-off` of each form, into `work/<kernel>/<form>-off/` (`converter/ARCHITECTURE_EMITTER_TEXT.md`, the forms switched off), a kernel without the form keeping the default's text; `interp-table` over a thirteenth under `--switch-dispatch table`, into `work/<kernel>/table/` (`converter/ARCHITECTURE_EMITTER_CONTROL.md`, the flat dense switch; no kernel has a dense switch, so its text is the default's until one does); `exe` is the JIT-linked executable; `aot` is the `-ctx` context compiled with the seven-line host of
 `converter/tiers.das`, which links `dasCRuntime/src/*.cpp` into the host because the
 generated context declares `Module_CRT` and includes its header. The host compiles with the
-pinned clang's `clang++` at `-O3`, the native lane's compiler and level, so the two lanes
+pinned clang's `clang++` at `-O3 -ffp-contract=off`, the native lane's compiler, level and contraction (none), so the two lanes
 differ only in the program: under the system GCC 14 at `-O2` the inliner's struct temporaries
 stay in memory, where a two-field store read back as one eight-byte load stalls on
 store-to-load forwarding (`fixed_mandel` 5.1 times native, 0.9 under clang), and GCC turns

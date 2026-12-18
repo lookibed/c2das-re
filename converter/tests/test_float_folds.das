@@ -159,6 +159,9 @@ def test_float_folds(t : T?) {
     t |> run("a const enum local whose initializer clang folds in a FENV_ROUND direction reads as the fold, an inexact one under FENV_ACCESS ON computed at run time, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_enum_reads")
     }
+    t |> run("`a * b - c`, `a * b + c`, `c - a * b` and `x += a * b` round twice, double and float, a const array's element operand among them, as the native build, which never contracts, on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "fp_contract")
+    }
     rmdir_rec(work_root)
 }
 

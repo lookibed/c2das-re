@@ -16,8 +16,8 @@ require samples public
 //! daslang invocations and the same exe and AOT builds. A cell is the median of its samples
 //! (`samples.das`), each a `timed` process, pinned to one core when `$C2DAS_TIMING_CORE` asks.
 
-//! the native lane's flags: dasProfile's Release build gives its C++ kernels `-O3`
-let NATIVE_FLAGS <- ["-O3", "-w", "-funsigned-char"]
+//! the native lane's flags: dasProfile's Release build gives its C++ kernels `-O3`; no contraction, as the AOT lane
+let NATIVE_FLAGS <- ["-O3", "-ffp-contract=off", "-w", "-funsigned-char"]
 //! the seconds each step of an `exe` or `aot` build may take, and the run it ends with
 let BUILD_TIMEOUT = 3600.0
 
