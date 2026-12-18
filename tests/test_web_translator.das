@@ -287,3 +287,19 @@ def test_run_in_interpreter(t : T?) {
     rmdir_rec(work)
 }
 
+
+[test(description = "with a built site named by C2DAS_TRANSLATOR, run_translator.js checks its translator.wasm under node: every example byte-equal to its precomputed module, the refusals of a C error, a deep nesting and two over-deep sums with the instance alive, and the C-IR on request")]
+def test_translator_wasm(t : T?) {
+    if (!has_env_variable("C2DAS_TRANSLATOR")) {
+        t |> skip("no C2DAS_TRANSLATOR: the site is built by scripts/build_translator_site.sh --only translator")
+        return
+    }
+    if (!executable_on_path("node")) {
+        t |> skip("no node: the translator is checked where node runs")
+        return
+    }
+    var out : string
+    let rc = run_and_capture(["node", "web/translator/run_translator.js", get_env_variable("C2DAS_TRANSLATOR")], out, 600.0)
+    t |> equal(rc, 0, out)
+    t |> success(find(out, "FAIL") < 0, out)
+}
