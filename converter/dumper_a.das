@@ -6692,10 +6692,6 @@ let private FOLDED_FP_BUILTINS <- {"__builtin_copysign", "__builtin_copysignf", 
 // a call clang's evaluator folds none of (`register_fp_call_fold`)
 let private FP_CALL_NONE = -1
 
-// a call clang folds over a `long double` node, whose fold the x87 parse gives at 64 bits of
-// precision where the dialect computes 53 (`register_fp_call_fold`)
-let private FP_CALL_LONG_DOUBLE = -2
-
 // the builtin of `FOLDED_FP_BUILTINS` call node `js` calls, "" for any other callee
 def private fp_builtin_callee(js : JsonValue?) : string {
     if (child_count(js) == 0) {
@@ -6708,8 +6704,8 @@ def private fp_builtin_callee(js : JsonValue?) : string {
 
 // clang's fold of call cursor `c` of a builtin of `FOLDED_FP_BUILTINS`, by its key and instance:
 // its evaluator's value where it folds one (the NaN sign its `APFloat` gives, the `FENV_ROUND`
-// direction, no inexact operation under `FENV_ACCESS ON`), `FP_CALL_LONG_DOUBLE` for one over a
-// `long double` node, else `FP_CALL_NONE`
+// direction, no inexact operation under `FENV_ACCESS ON`; a `long double` operand's the `double`
+// one, as the parse lays the type out), else `FP_CALL_NONE`
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
 def private register_fp_call_fold(var d : Dumper; var c : CXCursor) {
     let name = string(clang_getCursorSpelling(c))
@@ -6728,9 +6724,6 @@ def private register_fp_call_fold(var d : Dumper; var c : CXCursor) {
         }
         clang_EvalResult_dispose(res)
     }
-    if (v.k != FP_CALL_NONE && reads_long_double(c)) {
-        v = ContextValue(k = FP_CALL_LONG_DOUBLE)
-    }
     let key = cursor_key(d, c)
     get(d.fp_call_by_loc, key) $(met) {
         if (met.k != v.k || met.i != v.i || bits_of(met.f) != bits_of(v.f)) {
@@ -6742,8 +6735,8 @@ def private register_fp_call_fold(var d : Dumper; var c : CXCursor) {
 }
 
 // call `x` of builtin `name` that node `js` dumps as clang's fold where its evaluator folds one
-// (`register_fp_call_fold`): the floating or integer literal; one over a `long double` node, or
-// whose operands are not the constants the dump knows, is refused; a call clang folds none of stays
+// (`register_fp_call_fold`): the floating or integer literal; one whose operands are not the
+// constants the dump knows is refused; a call clang folds none of stays
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#local-folds")]
 def private fp_call_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?; name : string; at : CirLoc) : CirExpr? {
     let key = node_key(d, js)
@@ -6763,9 +6756,8 @@ def private fp_call_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?; name
     for (arg in x.args) {
         constant = constant && constant_operand(d, arg, budget)
     }
-    if (v.k == FP_CALL_LONG_DOUBLE || !constant) {
-        let why = v.k == FP_CALL_LONG_DOUBLE ? "over a `long double` operand (clang folds it at the x87 width)" : "whose operands the dump does not read as constants"
-        fail(d, "a `{name}` call clang folds {why} is not lowered yet", at)
+    if (!constant) {
+        fail(d, "a `{name}` call clang folds whose operands the dump does not read as constants is not lowered yet", at)
         delete_expr(x)
         return null
     }

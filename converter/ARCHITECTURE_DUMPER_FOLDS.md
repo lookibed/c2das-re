@@ -118,8 +118,9 @@ A call of `__builtin_copysign`, `f`, `l` or a quiet comparison (`__builtin_isgre
 `__builtin_isunordered`) clang's evaluator folds, which the -O0 build stores as a constant in any
 function, constrained or not, is the literal of that fold (`register_fp_call_fold`, `fp_call_fold`):
 the NaN sign clang's `APFloat` gives, the `FENV_ROUND` direction, under `FENV_ACCESS ON` no inexact
-operation. One over a `long double` node is refused, as the unit's x87 parse folds it at 64 bits of
-precision, and so is one whose dumped operands are not the constants `constant_operand` reads.
+operation; over a `long double` operand it is the `double` twin's fold, the libclang pass laying
+the type out as `double`. One whose dumped operands are not the constants `constant_operand` reads
+is refused.
 
 ### An integer static initializer is clang's fold where das computes another value {#integer-folds}
 
