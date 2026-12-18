@@ -112,8 +112,9 @@ fi
 emcmake cmake -S daScript/web -B daScript/web/build64 -G Ninja -DCMAKE_BUILD_TYPE=Release \
     "-DDAS_WEB_OUTPUT_DIR=$work/daScript/web/output64" -DDAS_WASM_MEMORY64=ON -DDAS_WASM_PTHREADS=ON \
     -DCMAKE_CXX_FLAGS=-sMEMORY64=1 -DCMAKE_C_FLAGS=-sMEMORY64=1 -DDAS_HOST_DASLANG_OVERRIDE=/bin/true "${fetched[@]}" >/dev/null
-# the download step of an ExternalProject skips a tarball already in place with the declared hash
-[ -z "$deps" ] || { mkdir -p daScript/web/build64/daslang_src/meshoptimizer/src && cp -n deps/meshoptimizer/*.tar.gz daScript/web/build64/daslang_src/meshoptimizer/src/; }
+# the download step of an ExternalProject skips a tarball already in place with the declared hash;
+# copied over: a failed download leaves an empty file there
+[ -z "$deps" ] || { mkdir -p daScript/web/build64/daslang_src/meshoptimizer/src && cp deps/meshoptimizer/*.tar.gz daScript/web/build64/daslang_src/meshoptimizer/src/; }
 ninja -C daScript/web/build64 ${jobs:+-j "$jobs"} daslang_static
 mkdir -p out
 cp daScript/web/output64/daslang_static.js daScript/web/output64/daslang_static.wasm out/
