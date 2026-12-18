@@ -152,3 +152,27 @@
 { B if (COND) r = 1; else switch (k) { case 0: switch (n) { default: r = 2; } } P("j09"); }
 { B if (COND) r = 1; else while (k) { switch (k) { case 1: r = 2; } } P("j10"); }
 { B if (COND) r = 1; else for (;;) { switch (k) { default: r = 2; } break; } P("j11"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; if (1 && (carr[0] * 3 != 1)) r = 1; else r = 2; P("ag01"); }
+{ B static const double carr[2] = { 1.0 / 3, 2 }; if (1 && (carr[0] * 3 != 1)) r = 1; else r = 2; P("ag02"); }
+{ B if (1 && (gcarr[0] * 3 != 1)) r = 1; else r = 2; P("ag03"); }
+{ B const double carr[3] = { 1.0 / 3 }; if (1 && ((carr[2] + 1.0 / 3) * 3 != 1)) r = 1; else r = 2; P("ag04"); }
+{ B const double m2[2][2] = { { 0, 1.0 / 3 }, { 2, 3 } }; if (1 && (m2[0][1] * 3 != 1)) r = 1; else r = 2; P("ag05"); }
+{ B const struct { double d; int i; } cs = { 1.0 / 3, 5 }; if (cs.d * 3 != 1) r = 1; else r = 2; P("ag06"); }
+{ B const struct { int i; struct { double e; } in; } cs = { 5, { 1.0 / 3 } }; if (cs.in.e * 3 != 1) r = 1; else r = 2; P("ag07"); }
+{ B const struct { int i; double a[2]; } cs = { 5, { 2, 1.0 / 3 } }; if (cs.a[1] * 3 != 1) r = 1; else r = 2; P("ag08"); }
+{ B const struct { int b : 4; double d; } cs = { 3, 0 }; if ((cs.b + 1.0 / 3) * 3 != 10) r = 1; else r = 2; P("ag09"); }
+{ B const union { double d; long long l; } cu = { 1.0 / 3 }; if (cu.d * 3 != 1) r = 1; else r = 2; P("ag10"); }
+{ B const union { long long l; double d; } cu = { 5 }; if ((cu.d + 1.0 / 3) * 3 != 1) r = 1; else r = 2; P("ag11"); }
+{ B cdarr2 ta = { 1.0 / 3, 2 }; if (1 && (ta[0] * 3 != 1)) r = 1; else r = 2; P("ag12"); }
+{ B if (1 && (("ab"[1] - 98 + 1.0 / 3) * 3 != 1)) r = 1; else r = 2; P("ag13"); }
+{ B if (1 && ((const double[]){ 1.0 / 3, 2 }[0] * 3 != 1)) r = 1; else r = 2; P("ag14"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; int i = 0; if (1 && (carr[i] * 3 != 1)) r = 1; else r = 2; P("ag17"); }
+{ B double carr[2] = { 1.0 / 3, 2 }; if (1 && (carr[0] * 3 != 1)) r = 1; else r = 2; P("ag18"); }
+{ B const double carr[2] = { 1.0 / 3, f(1) }; if (1 && (carr[0] * 3 != 1)) r = 1; else r = 2; P("ag19"); }
+{ B const double carr[2] = { f(1), 1.0 / 3 }; if (1 && (carr[1] * 3 != 1)) r = 1; else r = 2; P("ag20"); }
+{ B volatile const double carr[2] = { 1.0 / 3, 2 }; if (1 && (carr[0] * 3 != 1)) r = 1; else r = 2; P("ag21"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; const double *pp = carr; if (1 && (pp[0] * 3 != 1)) r = 1; else r = 2; P("ag23"); }
+{ B const double carr[2] = { 0.25, 2 }; if (1 && ((carr[0] + 1.0 / 3) * 3 != 1)) r = 1; else r = 2; P("ag25"); }
+{ B const struct { double d; int i; } cs = { 1.0 / 3, (int)(1.0 / 3 * 3e17 / 1e15) }; r = (cs.d * 3 != 1) ? 1 : 2; n = cs.i; P("ag26"); }
+{ B const int iarr[2] = { 1, (int)(1.0 / 3 * 3e17 - 1e17) }; if (iarr[1]) r = 1; else r = 2; P("ag27"); }
+{ B const int ia[2] = { f(1), 5 }; if (1 && (ia[1] * (1.0 / 3) * 3 != 5)) r = 1; else r = 2; P("ag28"); }

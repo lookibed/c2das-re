@@ -206,7 +206,11 @@ evaluates - the left operand of `&&` or `||` folding to the operator's identity 
 operations make no NaN, or a pointer constant: an address of an object of static storage or of a
 function, a string literal, a null or integer pointer. The evaluator (`c_condition_value`) folds an
 integer expression without a side effect, reading `const` objects, pointers' truth and commas as it
-does for an array size, in the direction in force at the expression; a floating operation whose
+does for an array size, in the direction in force at the expression. A read gives a `const`
+scalar's fold, a string literal's byte, or a scalar item of a `const` array or record - by `.` and
+constant indexes, or through a pointer into an object of static storage - as its initializer folded
+in the direction in force there; an automatic aggregate whose initializer holds an item the
+evaluator does not fold gives none (`c_fold_const_object`). A floating operation whose
 result is a NaN (`0.0 / 0.0`, `inf - inf`, `0 * inf`) stops it, an infinite, overflowing or
 underflowing one folds; under `FENV_ACCESS ON` an inexact floating operation stops it, and an
 automatic `const` object whose initializer holds one is no constant to it (`c_fold_const_object`).
