@@ -302,7 +302,7 @@ def private declare_types(var p : CParser) {
 def private nested(text : string; count : int; inner, closer : string) : string => "{repeat(text, count)}{inner}{repeat(closer, count)}"
 
 // the inputs of `test_c_parse_expr.das`'s rows built by interpolation: the GNU `_Complex` loop, the
-// nesting bound, the 5000-term sum; and the inputs of the known differences no row of it covers
+// nesting bound and the expression depth, the 5000-term sum; and the inputs of the known differences no row of it covers
 def private built_rows() : array<string> {
     var rows <- [for (text in fixed_array("_Complex int", "int _Complex", "_Complex signed char", "unsigned _Complex char", "short int _Complex",
             "_Complex unsigned short", "_Complex signed short", "long _Complex int", "signed long long _Complex", "_Complex long long",
@@ -317,7 +317,9 @@ def private built_rows() : array<string> {
         "(int {repeat("(int ", 3000)})x", "{repeat("sizeof ", 3000)}x", "(typeof({repeat("typeof(", 3000)}", "{repeat("a[", 3000)}",
         "{repeat("++(T)\{", 3000)}", "{repeat("sizeof(typeof(", 3000)}", "{repeat("__builtin_offsetof(T, a[", 3000)}",
         "(int {repeat("(*", 3000)}", "{repeat("a ?: ", 3000)}c",
-        "a{repeat(" + a", 4999)}",
+        "a{repeat(" + a", 4999)}", "a{repeat(" + a", 511)}", "a{repeat(" && a", 512)}", "a{repeat(", a", 512)}", "p{repeat("->n", 512)}",
+        "s{repeat(".m", 511)}", "s{repeat(".m", 512)}", "p{repeat("[0]", 512)}", "f{repeat("()", 512)}", "p{repeat("->n", 255)}{repeat(" + a", 257)}",
+        nested("(a||a&&a|a^a&a==a<a<<a+a*", 46, "x", ")"), nested("(a||a&&a|a^a&a==a<a<<a+a*", 47, "x", ")"), nested("a[(", 127, "x", ")]"), nested("f((", 127, "x", "))"),
         "__builtin_offsetof(T, T)", "__builtin_offsetof(struct S, T.a)", "f(\{ x; \})", "f(a, \{ x; \})", "(T)\{T: 1\}", "(T)\{T: 1, .a = 2, U: 3\}",
         "f(int)", "f(a, int)", "(x)(T)", "a ? b : (T)\{c\}[d = e]", "(T)\{1\}[a, b]", "++(T)\{1\}[x]", "sizeof (T)\{1\}[x]", "a, int[", "f((T)\{1\})", "(T)\{(T)\{1\}\}",
         "(int [static 3])x", "(int [const])x", "(int [static])x", "(int [static *])x", "(int [*])x", "(int *const volatile *)p", "sizeof(int [2][3])",
@@ -400,7 +402,7 @@ def test_lr_equals_rd(t : T?) {
     compare(t, texts, "rows")
 }
 
-[test(description = "the inputs test_c_parse_expr.das builds - the GNU `_Complex` combinations, every nesting-bound row, the 5000-term sum - and the known differences: the LR grammar's result equals the RD parser's")]
+[test(description = "the inputs test_c_parse_expr.das builds - the GNU `_Complex` combinations, every nesting-bound and expression-depth row, the 5000-term sum - and the known differences: the LR grammar's result equals the RD parser's")]
 def test_lr_built_rows(t : T?) {
     var inscope texts <- built_rows()
     compare(t, texts, "built")
@@ -452,13 +454,14 @@ def test_lr_cursor_after_error(t : T?) {
     t |> success(p.lexer.cp.failed && p.lexer.cp.pos == p.lexer.cp.last, "the cursor stays at the end after an error")
 }
 
-[test(description = "one LR parse of a 2000-term expression allocates no string and at most two heap blocks, the RD parser's bound in test_c_parse_expr.das")]
+[test(description = "one LR parse of a call of 2001 arguments allocates no string and at most two heap blocks, the RD parser's bound in test_c_parse_expr.das")]
 def test_lr_allocations(t : T?) {
     let text = build_string() $(var w) {
-        w |> write("x")
+        w |> write("f(x")
         for (i in range(2000)) {
-            w |> write(" + a[{i}] * (T)b->c")
+            w |> write(", a[{i}] * (T)b->c")
         }
+        w |> write(")")
     }
     var p : CLrParser
     c_parser_open_text(p.lexer.cp, text, "t.c")
