@@ -966,6 +966,26 @@ def test_asm_goto_read_before_refusal(t : T?) {
     }
 }
 
+// units where an expression 513 nodes deep (`C_MAX_EXPR_DEPTH` + 1) stands before or after a held
+// asm goto refusal or a read error in a loop hint's count expression, with the error each gives first
+def private depth_priority_rows() : array<tuple<string; string>> {
+    let deep = "a{repeat(" + a", 512)}"
+    let refusal = "an expression deeper than 512 levels is not converted (a converter limit: clang accepts it)"
+    return <- [
+        ("int f(int a) \{ asm goto (\"nop\" : : : : l); l: return {deep}; \}\n", "main.c:1:20: asm goto is not parsed"),
+        ("int f(int a) \{ int s = {deep}; asm goto (\"nop\" : : : : l); l: return s; \}\n", "main.c:1:2070: {refusal}"),
+        ("int f(int a) \{\n#pragma clang loop unroll_count(1e + 1)\n    for (;;) a = {deep};\n    return a;\n\}\n", "main.c:2:34: exponent has no digits"),
+        ("int f(int a) \{\n    a = {deep};\n#pragma clang loop unroll_count(1e + 1)\n    for (;;) a++;\n    return a;\n\}\n", "main.c:2:2055: {refusal}")]
+}
+
+[test(description = "the expression depth refusal and an error held from earlier: an asm goto's refusal held before the deep expression is the error, and the depth refusal before an asm goto is; a loop hint count expression's read error ends the tokens, so the deep expression after it is never read and the hint's error stands, while a deep expression before the hint is refused first")]
+def test_expression_depth_after_held_error(t : T?) {
+    var inscope rows <- depth_priority_rows()
+    for (row in rows) {
+        t |> equal(source_error(row._0), row._1, slice(row._0, 0, 60))
+    }
+}
+
 [test(description = "a bad byte where a member, label, parameter or asm operand name, a field designator, an asm or static_assert string literal, a type, or an attribute's or a declarator's parenthesis stands gets clang's text for that site (clang 22 -fsyntax-only)")]
 def test_bad_byte_site_texts(t : T?) {
     let cases = fixed_array(
