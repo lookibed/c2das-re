@@ -357,3 +357,82 @@ def test_build_web_pages_other_repo(t : T?) {
     t |> success(fexist(path_join(other_repo, "stale.txt")), "c2das-re's site is untouched")
     rmdir_rec(work)
 }
+
+// runs build_wasm_host.sh with `args` under the environment assignments `env`, without EMSDK and with
+// no disk floor unless `env` sets them, its stdout and stderr in `out`
+def private wasm_host(env, args : string; var out : string&) : int => run_and_capture(["sh", "-c", "env -u EMSDK WASM_HOST_MIN_FREE_GB=0 {env} bash scripts/build_wasm_host.sh {args} 2>&1"], out, 120.0)
+
+[test(description = "build_wasm_host.sh --help names every download, and the script refuses a missing folder, one inside this repository or a daScript checkout, one at another commit or with other files, a disk under the floor and a missing emsdk, before writing")]
+def test_build_wasm_host_refusals(t : T?) {
+    var dir_error : string
+    let work = create_temp_directory("c2das_wasm_host", dir_error)
+    t |> equal(dir_error, "")
+    let fresh = path_join(work, "host")
+    t |> run("--help names the clone and every download of daScript's configure") @(t : T?) {
+        var out : string
+        let rc = wasm_host("", "--help", out)
+        t |> equal(rc, 0, out)
+        for (name in ["github.com/GaijinEntertainment/daScript", "LLVM prebuilt", "glfw", "meshoptimizer", "libhv", "miniaudio", "WASM_HOST_MIN_FREE_GB"]) {
+            t |> success(find(out, name) >= 0, "--help names {name}: {out}")
+        }
+    }
+    t |> run("no folder") @(t : T?) {
+        var out : string
+        let rc = wasm_host("", "--jobs 2", out)
+        t |> equal(rc, 1, out)
+        t |> success(find(out, "<folder> is required") >= 0, out)
+    }
+    t |> run("a folder inside this repository") @(t : T?) {
+        var out : string
+        let rc = wasm_host("", "out/wasm_host_refused", out)
+        t |> equal(rc, 1, out)
+        t |> success(find(out, "is inside this repository") >= 0, out)
+        t |> success(!fexist("out/wasm_host_refused"), "the refusal wrote nothing")
+    }
+    t |> run("a folder inside a daScript checkout") @(t : T?) {
+        let das = path_join(work, "daScript")
+        mkdir_rec(path_join(das, "include/daScript"))
+        fwrite(path_join(das, "include/daScript/daScript.h"), "")
+        var out : string
+        let made = run_and_capture(["sh", "-c", "git init -q '{das}' 2>&1"], out, 60.0)
+        t |> equal(made, 0, out)
+        let rc = wasm_host("", "'{das}/host'", out)
+        t |> equal(rc, 1, out)
+        t |> success(find(out, "is inside the daScript checkout") >= 0, out)
+    }
+    t |> run("a folder holding a checkout at another commit, or other files") @(t : T?) {
+        let other = path_join(work, "other")
+        mkdir_rec(other)
+        var out : string
+        let made = run_and_capture(["sh", "-c", "cd '{other}' && git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x 2>&1"], out, 60.0)
+        t |> equal(made, 0, out)
+        let rc = wasm_host("", "'{other}'", out)
+        t |> equal(rc, 1, out)
+        t |> success(find(out, "VERSIONS.md pins") >= 0 && find(out, "give a new folder") >= 0, out)
+        let files = path_join(work, "files")
+        mkdir_rec(files)
+        fwrite(path_join(files, "keep.txt"), "x")
+        let rc_files = wasm_host("", "'{files}'", out)
+        t |> equal(rc_files, 1, out)
+        t |> success(find(out, "holds files and no daScript checkout") >= 0, out)
+    }
+    t |> run("free disk under the floor") @(t : T?) {
+        var out : string
+        let rc = wasm_host("WASM_HOST_MIN_FREE_GB=999999999", "'{fresh}'", out)
+        t |> equal(rc, 1, out)
+        t |> success(find(out, "the build needs 999999999 GB") >= 0, out)
+    }
+    t |> run("no emsdk, and an emsdk folder without emsdk_env.sh") @(t : T?) {
+        var out : string
+        let rc = wasm_host("", "'{fresh}'", out)
+        t |> equal(rc, 1, out)
+        t |> success(find(out, "no emsdk: pass --emsdk") >= 0, out)
+        let empty_emsdk = path_join(work, "emsdk")
+        mkdir_rec(empty_emsdk)
+        let rc_empty = wasm_host("", "'{fresh}' --emsdk '{empty_emsdk}'", out)
+        t |> equal(rc_empty, 1, out)
+        t |> success(find(out, "holds no emsdk_env.sh") >= 0, out)
+    }
+    t |> success(!fexist(fresh), "no refusal created the folder")
+    rmdir_rec(work)
+}
