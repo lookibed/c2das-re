@@ -14,17 +14,17 @@ require _preprocessed_headers
 //! new recursive forms, and a unit of preprocessed headers and a program parsed with no allocation
 //! per token.
 
-// a parser over `text` with `T` a typedef name
-def private opened(var p : CParser; text : string) {
-    c_parser_open_text(p, text, "t.c")
+// a parser over `text`, read for the msvc target when `msvc`, with `T` a typedef name
+def private opened(var p : CParser; text : string; msvc : bool = false) {
+    c_parser_open_text(p, text, "t.c", msvc)
     c_declare(p, c_symbol(p.unit, "T"), CBinding.TYPEDEF)
 }
 
-// the external declarations of the unit `text`, each tree and a blank between them, or
-// `error: <message>`; `T` is a typedef name before the first
-def private unit(text : string) : string {
+// the external declarations of the unit `text`, read for the msvc target when `msvc`, each tree and a blank
+// between them, or `error: <message>`; `T` is a typedef name before the first
+def private unit(text : string; msvc : bool = false) : string {
     var p : CParser
-    opened(p, text)
+    opened(p, text, msvc)
     let u = c_unit(p)
     return "error: {p.err}" if (p.failed)
     var parts : array<string>
@@ -247,6 +247,41 @@ def test_body_scope(t : T?) {
     t |> equal(unit("void f(int T) \{\} void g(int x) \{ sizeof(T); \}"),
                "(func_def 0 [(spec void)] (init_decl (d_function 0 (d_name f) [(param [(spec int)] (d_name T))]) - -) [] (compound [])) (func_def 0 [(spec void)] (init_decl (d_function 0 (d_name g) [(param [(spec int)] (d_name x))]) - -) [] (compound [(expr_stmt (sizeof_type (type_name [(typedef_name T)] -)))]))")
     t |> equal(unit("int T(void) \{ return 0; \} int y = T;"), "error: t.c:1:5: redefinition of 'T' as different kind of symbol")
+}
+
+[test(description = "a block's second declaration of a name its scope binds as a parameter or a block object is clang's error by the pair of storage classes at the second name; a block `extern` or function declaration repeated - a function's type also through a typedef name or `__typeof__` - and a file-scope repeat stay accepted (clang 22.1.8 -std=gnu17); for the msvc target a block `static` after a block `extern` is `non-extern` text (`--target=x86_64-pc-windows-msvc`)")]
+def test_block_redefinition(t : T?) {
+    let cases = fixed_array(
+        ("void f(int x) \{ int x; \}", "error: t.c:1:21: redefinition of 'x'"),
+        ("void f(int x) \{ extern int x; \}", "error: t.c:1:28: extern declaration of 'x' follows non-extern declaration"),
+        ("int f(void) \{ extern int a; int a; return a; \}", "error: t.c:1:33: non-extern declaration of 'a' follows extern declaration"),
+        ("int f(void) \{ static int a; int a; return a; \}", "error: t.c:1:33: non-static declaration of 'a' follows static declaration"),
+        ("int f(void) \{ extern int a; static int a; return a; \}", "error: t.c:1:40: static declaration of 'a' follows non-static declaration"),
+        ("int f(void) \{ int a; int a(void); return 0; \}", "error: t.c:1:26: redefinition of 'a' as different kind of symbol"),
+        ("void f(int x) \{ int x @ \}", "error: t.c:1:21: redefinition of 'x'"),
+        ("typedef int F(void); void g(void) \{ F f; int f; \}", "error: t.c:1:46: redefinition of 'f' as different kind of symbol"),
+        ("typedef int F(void); void g(void) \{ int f; F f; \}", "error: t.c:1:46: redefinition of 'f' as different kind of symbol"),
+        ("typedef int F(void); void g(int f) \{ F f; \}", "error: t.c:1:40: redefinition of 'f' as different kind of symbol"),
+        ("int h(void); void g(void) \{ __typeof__(h) k; int k; \}", "error: t.c:1:50: redefinition of 'k' as different kind of symbol"),
+        ("typedef int F(void); void g(void) \{ F f; F f @ \}", "error: t.c:1:45: expected ';' at end of declaration"),
+        ("int (*fp)(void); void g(void) \{ typedef int k; __typeof__(*fp) k; \}", "error: t.c:1:64: redefinition of 'k' as different kind of symbol"))
+    for (c in cases) {
+        t |> equal(unit(c._0), c._1, c._0)
+    }
+    let msvc_cases = fixed_array(
+        ("int f(void) \{ extern int a; static int a = 1; return 0; \}", "error: t.c:1:40: non-extern declaration of 'a' follows extern declaration"),
+        ("int f(void) \{ extern int a; static int a; return 0; \}", "error: t.c:1:40: non-extern declaration of 'a' follows extern declaration"))
+    for (c in msvc_cases) {
+        t |> equal(unit(c._0, true), c._1, c._0)
+    }
+    let accepted = fixed_array("int f(void) \{ extern int a; extern int a; int g(void); int g(void); return a; \}", "static int a; static int a;",
+        "typedef int F(void); void g(void) \{ F f; F f; \}", "typedef int F(void); void g(void) \{ F f; int f(void); \}",
+        "typedef int F(void); void g(void) \{ extern F f; F f; \}", "typedef int F(void); void g(void) \{ F f; extern F f; \}",
+        "int h(void); void g(void) \{ __typeof__(h) k; __typeof__(h) k; \}", "typedef int F(void); void g(void) \{ F (f); F f; \}",
+        "int (*fp)(void); void g(void) \{ __typeof__(*fp) k; __typeof__(*fp) k; \}")
+    for (text in accepted) {
+        t |> success(!starts_with(unit(text), "error:"), text)
+    }
 }
 
 [test(description = "a parameter named twice in one prototype scope, named as an earlier parameter's enumerator, or named twice in an identifier list is clang's redefinition error at the second name; a parameter with no type specifier reports the missing type first")]
