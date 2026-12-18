@@ -112,34 +112,15 @@ crt_module() {
     printf '%s\n' "$pointed" > "$1/modules/dasCRuntime/.das_package"
 }
 
-# the translator: the converter's modules with the host beside them (copies: the cross-compile
-# writes a manifest beside every module it loads)
+# the translator: the converter's modules with the host beside them
 tstage="$out/stage/translator"
-mkdir -p "$tstage/src/converter"
-# the folder's architecture documents too: the lint resolves the modules' citations against them
-for f in converter/*.das converter/ARCHITECTURE*.md; do cp "$f" "$tstage/src/converter/"; done
-cp web/translator/main_web.das "$tstage/src/converter/"
-# the frontend where the converter requires it (../frontend/), with its own headers (*.h only) and
-# its predefined-macro tables, embedded at this absolute path (translator.das_package's FRONTEND)
-mkdir -p "$tstage/src/frontend/predefined"
-for f in frontend/*.das frontend/ARCHITECTURE*.md; do cp "$f" "$tstage/src/frontend/"; done
-cp frontend/predefined/*.defs "$tstage/src/frontend/predefined/"
-(cd frontend && find include -name '*.h') | while read -r h; do
-    mkdir -p "$tstage/src/frontend/$(dirname "$h")"
-    cp "frontend/$h" "$tstage/src/frontend/$h"
-done
+stage_translator "$tstage"
+# the frontend's headers and tables embedded at the stage's absolute path (translator.das_package's FRONTEND)
 package=$(cat web/translator/translator.das_package)
 pointed="${package//'FRONTEND = "src/frontend"'/"FRONTEND = \"$tstage/src/frontend\""}"
 [ "$pointed" != "$package" ] || die "translator.das_package names no FRONTEND"
 printf '%s\n' "$pointed" > "$tstage/.das_package"
 crt_module "$tstage"
-# the frontend's lexer and parser generators, run at the cross-compile: the release finds modules/<name>
-for m in dasFlex dasBison; do
-    git -C "fetch/$m" ls-files | while read -r f; do
-        mkdir -p "$tstage/modules/$m/$(dirname "$f")"
-        cp "fetch/$m/$f" "$tstage/modules/$m/$f"
-    done
-done
 
 # the Lua console: c2das-ports' Lua with its host beside it, and this tree's c_runtime module
 apps="translator"
@@ -158,7 +139,7 @@ fi
 # the translator's host passes the wasm host's lint (the Lua console's lint would compile the
 # converted Lua under lint's stricter policies, which generated code does not meet), at the
 # warning log level: the frontend's generators log at info
-lint=$(DAS_LOG_LEVEL=warning "$host/bin/daslang" -load_module "$tstage/modules/dasCRuntime" -load_module "$tstage/modules/dasFlex" -load_module "$tstage/modules/dasBison" \
+lint=$(DAS_LOG_LEVEL=warning "$host/bin/daslang" -load_module "$tstage/modules/dasCRuntime" "${stage_flags[@]}" \
     "$host/utils/lint/main.das" -- "$tstage/src/converter/main_web.das" --quiet 2>&1) \
     || { echo "$lint"; die "lint findings in the translator host"; }
 [ -z "$lint" ] || echo "$lint" | grep -q " 0 issue(s)" || { echo "$lint"; die "lint findings in the translator host"; }
