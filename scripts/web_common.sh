@@ -26,7 +26,7 @@ check_host() {
     local have
     read_pin
     have=$(git -C "$1" rev-parse HEAD 2>/dev/null) || die "$1 is not a daScript checkout"
-    [ "$have" = "$pin" ] || die "the wasm host $1 is at $have, VERSIONS.md pins $pin; rebuild it with web/build_wasm_host.sh"
+    [ "$have" = "$pin" ] || die "the wasm host $1 is at $have, VERSIONS.md pins $pin; build one at the pin with scripts/build_wasm_host.sh"
     ldd "$1/bin/daslang" | grep -q 'libc++\.so' || die "$1/bin/daslang does not link libc++: not a wasm host"
 }
 

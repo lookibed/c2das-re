@@ -46,14 +46,27 @@ program runs under in a browser and the page around it.
 - `scripts/build_web.sh` (repository root) - the build: checks, staging, release, the site, and with
   `--pages` the `gh-pages` checkout (`--from <site>` fills it from a site built before, without a
   build). `tests/test_build_web.das` holds its refusals and the `--pages` path.
+- `scripts/build_wasm_host.sh` (repository root) - builds the wasm host both builds take (section 2).
 
 ## 2. The build
 
 The wasm is cross-compiled by daslang's libc++ + C++-exceptions host (`VERSIONS.md`, the
-emscripten line), built by daScript's `web/build_wasm_host.sh` at the pin's own commit; the build
-refuses a host at another commit, one that does not link libc++, and an emscripten other than
-5.0.7. The pin itself has no dasGlfw, so `scripts/preflight.sh` does not list this folder: the
-build runs the host's das-fmt `--verify` and lint over `main_web.das` before it releases.
+emscripten line), a daScript checkout at the pin's own commit; the build refuses a host at another
+commit, one that does not link libc++, and an emscripten other than 5.0.7. The pin itself has no
+dasGlfw, so `scripts/preflight.sh` does not list this folder: the build runs the host's das-fmt
+`--verify` and lint over `main_web.das` before it releases.
+
+`scripts/build_wasm_host.sh <folder>` builds that host: it clones daScript from GitHub at the pin,
+builds the host daslang with daScript's `web/build_wasm_host.sh` (clang-18 and libc++, the flags
+daScript's pages workflow uses), configures `web/build64` as daScript's
+`web/build_site_wasm.cmake` does (memory64, pthreads, this host as the cross-compiler) for the
+wasm64 archives of `daspkg build --wasm`, and adds the `libDaScript` and `libUriParser` targets,
+whose archives the translator page links and `build --wasm` does not build. daScript's CMake
+configure downloads the LLVM prebuilt from daScript's releases, glfw, meshoptimizer, libhv and
+miniaudio. Every file it writes, emscripten's cache and its temporary files included, stays in
+`<folder>`; it refuses, before any write, a folder inside this repository or a daScript checkout,
+one holding another commit or other files, free disk under 9 GB (`WASM_HOST_MIN_FREE_GB`), and a
+missing emsdk or one without emscripten 5.0.7. `tests/test_build_web.das` holds its refusals.
 
 The staged project (`<out>/stage/puredoom`) holds copies, never links: `src/` is
 `puredoom-readable/processed/doom` of the ports checkout with `main_web.das` beside it,

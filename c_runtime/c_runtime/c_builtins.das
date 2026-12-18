@@ -60,6 +60,35 @@ def c_signbit(x : double) : int => int(unsafe(reinterpret<uint64>(x)) >> 63ul)
 
 def c_signbit(x : float) : int => int(unsafe(reinterpret<uint>(x)) >> 31u)
 
+//! `__builtin_copysignf` and `__builtin_copysignl`: the magnitude of `x` with the sign bit of `y`,
+//! bit for bit, so a zero's and a NaN's sign and a NaN's payload are C's.
+def c_copysign(x, y : double) : double {
+    unsafe {
+        return reinterpret<double>((reinterpret<uint64>(x) & 0x7FFFFFFFFFFFFFFFul) | (reinterpret<uint64>(y) & 0x8000000000000000ul))
+    }
+}
+
+def c_copysign(x, y : float) : float {
+    unsafe {
+        return reinterpret<float>((reinterpret<uint>(x) & 0x7FFFFFFFu) | (reinterpret<uint>(y) & 0x80000000u))
+    }
+}
+
+//! The quiet comparisons `__builtin_isgreater`, `isgreaterequal`, `isless`, `islessequal`,
+//! `islessgreater` and `isunordered` of two operands of one floating type (clang converts them
+//! to it): 1 or 0, a NaN operand false for the first five and true for `isunordered`.
+def c_isgreater(a, b : auto(TT)) : int => a > b ? 1 : 0
+
+def c_isgreaterequal(a, b : auto(TT)) : int => a >= b ? 1 : 0
+
+def c_isless(a, b : auto(TT)) : int => a < b ? 1 : 0
+
+def c_islessequal(a, b : auto(TT)) : int => a <= b ? 1 : 0
+
+def c_islessgreater(a, b : auto(TT)) : int => a < b || a > b ? 1 : 0
+
+def c_isunordered(a, b : auto(TT)) : int => a != a || b != b ? 1 : 0
+
 //! `__builtin_unreachable`: reaching it is undefined in C; the run ends as `abort` ends it.
 def c_unreachable {
     c_abort()

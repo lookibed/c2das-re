@@ -767,11 +767,11 @@ def private initializer_state(r : CIr; x : CirExpr?; statics : int) : Fold {
 }
 
 // whether `x` holds a floating operation or conversion clang's code generation folds: any floating
-// node but a literal alone
+// node but a literal alone, under a `__builtin_expect`'s value too
 def private holds_floating_op(r : CIr; x : CirExpr?) : bool {
     return false if (x == null || x.e == "float_lit")
     return true if (is_float(r, x.t) || (x.a != null && x.e == "cast" && is_float(r, x.a.t)))
-    return holds_floating_op(r, x.a) || holds_floating_op(r, x.b) || holds_floating_op(r, x.c)
+    return holds_floating_op(r, x.a) || holds_floating_op(r, x.b) || holds_floating_op(r, x.c) || (c_is_expect(x) && holds_floating_op(r, x.args[0]))
 }
 
 // scalar item `x` replaced by its value folded in the rounding direction in force, where clang's
@@ -872,12 +872,109 @@ def c_fold_constants(var r : CIr; var x : CirExpr?&) {
     }
 }
 
+//! The value of condition or logical operand `x` into `v` where clang's code generation asks its
+//! evaluator for one under a directed rounding (`ConstantFoldsToSimpleInteger`): an integer one folds
+//! without a side effect, as the evaluator reads `const` objects, pointers and commas, and under
+//! `FENV_ACCESS ON` holds no inexact floating operation (`ARCHITECTURE_CONSTS.md#c-consts-condition-folds`).
+[arch(at="ARCHITECTURE_CONSTS.md#c-consts-condition-folds")]
+def c_condition_value(var r : CIr; x : CirExpr?; var v : int64&) : bool {
+    return false if (x == null || c_round_mode(r) == C_ROUND_NEAREST || (r.fp.fenv_access && inexact_operation(r, x)) || nan_operation(r, x))
+    let consts = r.folds_consts
+    let automatic = r.folds_automatic
+    r.folds_consts = true
+    r.folds_automatic = true
+    let folds = c_fold(r, x, v)
+    r.folds_consts = consts
+    r.folds_automatic = automatic
+    return folds
+}
+
+//! Condition or logical operand `x` replaced by the literal of its value `v` of its type where it
+//! holds a floating operation, whose fold das's arithmetic to nearest does not compute.
+def c_condition_folded(r : CIr; var x : CirExpr?&; v : int64) {
+    return if (!holds_floating_op(r, x))
+    let u = unq(r, x.t)
+    var lit = new CirExpr(e = "int_lit", t = u, v = int_lit_text(v, int(c_size_of(r, u)) * 8, r.pool[u].is_signed))
+    c_take_marks(lit, x)
+    delete_expr(x)
+    x = lit
+}
+
+//! Expression `x` of a function's code with each operand clang's code generation folds
+//! (`c_condition_value`) replaced by its value: a value's `?:` condition and `&&` or `||` left
+//! operand; in a branch (`branch`, an `if`'s condition that does not fold whole) the `&&` or `||`
+//! operand folding to the operator's identity, the left one first, and a `!` operand's, a `?:`'s
+//! operands' branches (`ARCHITECTURE_CONSTS.md#c-consts-condition-folds`).
+[arch(at="ARCHITECTURE_CONSTS.md#c-consts-condition-folds")]
+def c_fold_conditions(var r : CIr; var x : CirExpr?&; branch : bool) {
+    return if (x == null || c_round_mode(r) == C_ROUND_NEAREST)
+    var v = 0l
+    if (x.e == "bin" && (x.op == "land" || x.op == "lor")) {
+        // a branch drops an operand folding to the identity, 1 for `&&` and 0 for `||`; a value any left one
+        let identity = x.op == "land"
+        if (c_condition_value(r, x.a, v) && (!branch || (v != 0l) == identity)) {
+            c_condition_folded(r, x.a, v)
+        } elif (branch && c_condition_value(r, x.b, v) && (v != 0l) == identity) {
+            c_condition_folded(r, x.b, v)
+        }
+        c_fold_conditions(r, x.a, true)
+        c_fold_conditions(r, x.b, branch)
+        return
+    } elif (x.e == "cond") {
+        if (!branch && c_condition_value(r, x.c, v)) {
+            c_condition_folded(r, x.c, v)
+        }
+        // a value whose arms are both constants selects on its condition's value, else it branches
+        c_fold_conditions(r, x.c, branch || !(evaluated(r, x.a) && evaluated(r, x.b)))
+        c_fold_conditions(r, x.a, branch)
+        c_fold_conditions(r, x.b, branch)
+        return
+    } elif (branch && x.e == "un" && x.op == "not") {
+        c_fold_conditions(r, x.a, true)
+        return
+    }
+    c_fold_conditions(r, x.a, false)
+    c_fold_conditions(r, x.b, false)
+    c_fold_conditions(r, x.c, false)
+    c_fold_conditions(r, x.fn, false)
+    c_fold_conditions(r, x.base, false)
+    c_fold_conditions(r, x.i, false)
+    c_fold_conditions(r, x.init, false)
+    for (arg in x.args) {
+        c_fold_conditions(r, arg, false)
+    }
+    for (item in x.init_items) {
+        c_fold_conditions(r, item.v, false)
+    }
+}
+
+// whether `?:` arm `x` is a constant clang's code generation evaluates unconditionally: an arithmetic
+// one its evaluator folds with no NaN made, a pointer one it evaluates - an address of an object of
+// static storage, a function, a string literal, a null or integer pointer
+def private evaluated(var r : CIr; x : CirExpr?) : bool {
+    var v = 0l
+    var f : CFloatValue
+    return true if (c_condition_value(r, x, v) || (c_fold_float(r, x, f) && !nan_operation(r, x)))
+    let state = is_ptr(r, x.t) ? fold_state(r, x, AUTOMATIC) : Fold.unsure
+    return state == Fold.folds || state == Fold.address || state == Fold.literal
+}
+
+// whether `x` holds a floating operation whose result clang's evaluator makes a NaN, an invalid
+// operation it does not fold (`0.0 / 0.0`, `inf - inf`, `0 * inf`)
+def private nan_operation(var r : CIr; x : CirExpr?) : bool {
+    return false if (x == null)
+    return true if (nan_operation(r, x.a) || nan_operation(r, x.b) || nan_operation(r, x.c) || (c_is_expect(x) && nan_operation(r, x.args[0])))
+    var f : CFloatValue
+    return x.e == "bin" && is_float(r, x.t) && c_fold_float(r, x, f) && f.nan
+}
+
 //! The value of `const`, not `volatile`, object `sym` of pool type `t` initialized by `x`, recorded
 //! where clang's evaluator reads it, for an expression reading the object (`c_fold_float`, `c_fold`):
 //! an arithmetic object's folded value, an aggregate's or a pointer's initializer; an object of
 //! static storage's under its C-IR name too, for its redeclarations.
 def c_fold_const_object(var r : CIr; sym : int; t : int; x : CirExpr?) {
-    return if (x == null || !key_exists(r.ids, sym) || !c_const_object(r, t))
+    // under `FENV_ACCESS ON` the evaluator does not fold an automatic one's inexact initializer
+    return if (x == null || !key_exists(r.ids, sym) || !c_const_object(r, t) || (r.ids[sym].automatic && r.fp.fenv_access && inexact_operation(r, x)))
     var f : CFloatValue
     var i = 0l
     let k = kind_of(r, t)
@@ -951,7 +1048,7 @@ def private inexact_operation(var r : CIr; x : CirExpr?) : bool {
     for (item in x.init_items) {
         return true if (inexact_operation(r, item.v))
     }
-    return true if (inexact_operation(r, x.a) || inexact_operation(r, x.b) || inexact_operation(r, x.c))
+    return true if (inexact_operation(r, x.a) || inexact_operation(r, x.b) || inexact_operation(r, x.c) || (c_is_expect(x) && inexact_operation(r, x.args[0])))
     return false if (!is_float(r, x.t) || x.e == "float_lit")
     let fp = r.fp
     var up, down : CFloatValue

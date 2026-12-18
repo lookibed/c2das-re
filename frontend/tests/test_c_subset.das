@@ -113,20 +113,25 @@ def test_builtins(t : T?) {
                "v:long long ; f:fn()() ; return binadd<unsigned long long>(call<unsigned long long>(FunctionToPointerDecay<fn(unsigned long long)*>(__builtin_bswap64); IntegralCast<unsigned long long>(LValueToRValue<long long>(v))), call<unsigned long long>(FunctionToPointerDecay<fn(char*)*>(__builtin_strlen); NoOp<char*>(ArrayToPointerDecay<char*>(str<char[2]>))))")
 }
 
-[test(description = "the builtins clang checks itself (__builtin_signbit, the overflow builtins) take their arguments as values with no other conversion, a _Bool result among the integers as clang takes it; __builtin_choose_expr is the operand its folded condition chooses; a builtin the table lacks stays refused")]
+[test(description = "the builtins clang checks itself (__builtin_signbit, the overflow builtins) take their arguments as values with no other conversion, a quiet comparison's two the usual arithmetic conversions, a _Bool result among the integers as clang takes it; __builtin_choose_expr is the operand its folded condition chooses; a builtin the table lacks stays refused")]
 def test_builtin_forms(t : T?) {
     t |> equal(subset_of("float x; unsigned char c; int f(void) \{ return __builtin_signbit(x) + __builtin_mul_overflow(c, 2, &c); \}"),
                "x:float ; c:unsigned char ; f:fn()() ; return binadd<int>(call<int>(FunctionToPointerDecay<fn()*>(__builtin_signbit); LValueToRValue<float>(x)), IntegralCast<int>(call<_Bool>(FunctionToPointerDecay<fn()*>(__builtin_mul_overflow); LValueToRValue<unsigned char>(c), 2, addr<unsigned char*>(c))))")
     t |> equal(subset_of("int f(int x) \{ _Bool r; return __builtin_add_overflow(x, x, &r); \}"),
                "f:fn(int)(x:int) ; r:_Bool=- ; return IntegralCast<int>(call<_Bool>(FunctionToPointerDecay<fn()*>(__builtin_add_overflow); LValueToRValue<int>(x), LValueToRValue<int>(x), addr<_Bool*>(r)))")
+    t |> equal(subset_of("float x; int f(int i) \{ return __builtin_isless(x, i); \}"),
+               "x:float ; f:fn(int)(i:int) ; return call<int>(FunctionToPointerDecay<fn()*>(__builtin_isless); LValueToRValue<float>(x), IntegralToFloating<float>(LValueToRValue<int>(i)))")
     t |> equal(subset_of("int f(void) \{ return __builtin_choose_expr(0, 1.0, 2); \}"), "f:fn()() ; return 2")
     t |> equal(subset_of("int f(void) \{ return __builtin_choose_expr(f(), 1, 2); \}"), "error: t.c:1:22: a `__builtin_choose_expr` whose condition the builder cannot fold is not typed yet")
     t |> equal(subset_of("int f(void) \{ return __builtin_ia32_pause(); \}"), "error: t.c:1:22: the identifier '__builtin_ia32_pause', which names no variable or function the builder knows, is not typed yet")
 }
 
-[test(description = "the operands clang checks of the builtins it checks itself: __builtin_signbit one floating value, the overflow builtins two integers and a pointer to a non-const integer")]
+[test(description = "the operands clang checks of the builtins it checks itself: __builtin_signbit one floating value, a quiet comparison two whose common type is floating, the overflow builtins two integers and a pointer to a non-const integer")]
 def test_builtin_operands(t : T?) {
     t |> equal(subset_of("int f(int x) \{ return __builtin_signbit(x); \}"), "error: t.c:1:23: a call of '__builtin_signbit' with operands clang rejects is invalid C, which clang rejects")
+    t |> equal(subset_of("int f(int x) \{ return __builtin_isless(x, x); \}"), "error: t.c:1:23: a call of '__builtin_isless' with operands clang rejects is invalid C, which clang rejects")
+    t |> equal(subset_of("int f(double *p) \{ return __builtin_isunordered(p, 1.0); \}"), "error: t.c:1:27: a call of '__builtin_isunordered' with operands clang rejects is invalid C, which clang rejects")
+    t |> equal(subset_of("int f(double x) \{ return __builtin_isgreater(x); \}"), "error: t.c:1:26: a call of '__builtin_isgreater' with operands clang rejects is invalid C, which clang rejects")
     t |> equal(subset_of("int f(int x) \{ return __builtin_add_overflow(x, x); \}"), "error: t.c:1:23: a call of '__builtin_add_overflow' with operands clang rejects is invalid C, which clang rejects")
     t |> equal(subset_of("int f(int x) \{ return __builtin_add_overflow(x, x, 3); \}"), "error: t.c:1:23: a call of '__builtin_add_overflow' with operands clang rejects is invalid C, which clang rejects")
     t |> equal(subset_of("const int c; int f(int x) \{ return __builtin_mul_overflow(x, x, &c); \}"), "error: t.c:1:36: a call of '__builtin_mul_overflow' with operands clang rejects is invalid C, which clang rejects")

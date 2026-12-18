@@ -259,7 +259,7 @@ variable-length array to clang.
 
 Clang's code generation writes the folded value of a static object's initializer and of an
 automatic array's or record's whose items all fold, in memory, a compound literal's it is copied from too (`c_aggregate_literal`); the native -O0 build computes every
-other automatic expression at run time, to nearest unless the program calls `fesetround`. An automatic
+other automatic expression at run time, to nearest unless the program calls `fesetround`, but the conditions and logical operands its code generation folds (`ARCHITECTURE_CONSTS.md#c-consts-condition-folds`). An automatic
 `const`, not `volatile`, scalar whose initializer folds holds its run-time value in its storage, and
 each direct read of it (no address, pointer, `memcpy` or `*&`) is the fold (`c_constant_automatic`). In an automatic object's initializer (`CTypes.folds_automatic`) a comma whose left operand folds without a side effect is its right operand's fold, and a read of a compound literal - the literal, its member, its union's initialized member, its element at a constant index - is its item's fold (`c_literal_read`). An
 initializer with a side effect does not fold, nor under `FENV_ACCESS ON` one with an inexact floating
@@ -268,7 +268,7 @@ each item of a static or constant aggregate that holds a floating operation by i
 does not compute (`c_reads_fold`: a directed rounding's other value, never a NaN, section 117) keeps its initializer, and `c_rvalue` writes each direct read of it as the fold
 (`CTypes.read_folds`). A conversion of a static's floating constant to an integer type that does not hold it is clamped to the type's range, as clang writes it, and so is one inside an automatic `const` scalar's fold (`CTypes.folds_saturated`), as clang's evaluator folds it. Each replacement is a new
 node of the item's own, so no folded value reaches another node, and it carries no macro mark: the
-expansion prints expanded.
+expansion prints expanded. A call of `__builtin_copysign`, `f`, `l` or a quiet comparison (`__builtin_isgreater` to `__builtin_isunordered`) whose two operands fold, under `FENV_ACCESS ON` none inexact, is the literal of its fold, as clang's -O0 build stores it (`folded_fp_builtin`); its operands are read past the negations section 117 adds (`clang_fold`).
 
 ## 117. NaN signs {#c-exprs-nan-signs}
 
