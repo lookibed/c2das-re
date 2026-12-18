@@ -464,6 +464,14 @@ def test_expression_depth(t : T?) {
         t |> equal(parsed(too_deep._0), "error: t.c:1:{too_deep._1}: {refusal}")
     }
     t |> equal(parsed("a{repeat(" + a", 4999)}"), "error: t.c:1:2047: {refusal}")
+    t |> run("an error raised inside the operand of the node that passes the bound comes first, though its token is later: the nesting refusal and the read's error at the end; the parser stops at its first error, so no node is made from a token past it") @(t : T?) {
+        t |> equal(parsed("a{repeat(" + a", 511)} + {nested("(", 256, "x", ")")}"), "error: t.c:1:2305: nesting deeper than 256 levels is not parsed")
+        t |> equal(parsed("a{repeat(" + a", 511)} + 1e"), "error: t.c:1:2050: exponent has no digits")
+    }
+    t |> run("the bound passed before a later error: the depth refusal comes first") @(t : T?) {
+        t |> equal(parsed("a{repeat(" + a", 512)} + {nested("(", 256, "x", ")")}"), "error: t.c:1:2047: {refusal}")
+        t |> equal(parsed("a{repeat(" + a", 512)} + 1e"), "error: t.c:1:2047: {refusal}")
+    }
     t |> success(parsed("(T)\{{repeat("1, ", 100000)}1\}") |> starts_with("(compound_literal"))
     t |> success(parsed(repeat("\"a\" ", 20000)) |> starts_with("(string"))
     t |> success(parsed("f({repeat("a, ", 20000)}a)") |> starts_with("(call"))
