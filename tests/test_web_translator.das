@@ -288,8 +288,8 @@ def test_run_in_interpreter(t : T?) {
 }
 
 
-[test(description = "with a built site named by C2DAS_TRANSLATOR, run_translator.js checks its translator.wasm under node: every example byte-equal to its precomputed module, the refusals of a C error, a deep nesting and two over-deep sums with the instance alive, and the C-IR on request")]
-def test_translator_wasm(t : T?) {
+// a node script run on the site C2DAS_TRANSLATOR names: rc 0 and no FAIL line; skipped without the site or node
+def private node_check(t : T?; script : string) {
     if (!has_env_variable("C2DAS_TRANSLATOR")) {
         t |> skip("no C2DAS_TRANSLATOR: the site is built by scripts/build_translator_site.sh --only translator")
         return
@@ -299,7 +299,17 @@ def test_translator_wasm(t : T?) {
         return
     }
     var out : string
-    let rc = run_and_capture(["node", "web/translator/run_translator.js", get_env_variable("C2DAS_TRANSLATOR")], out, 600.0)
+    let rc = run_and_capture(["node", script, get_env_variable("C2DAS_TRANSLATOR")], out, 600.0)
     t |> equal(rc, 0, out)
     t |> success(find(out, "FAIL") < 0, out)
+}
+
+[test(description = "with a built site named by C2DAS_TRANSLATOR, run_translator.js checks its translator.wasm under node: every example byte-equal to its precomputed module, the refusals of a C error, a deep nesting and two over-deep sums with the instance alive, and the C-IR on request")]
+def test_translator_wasm(t : T?) {
+    node_check(t, "web/translator/run_translator.js")
+}
+
+[test(description = "with a built site named by C2DAS_TRANSLATOR, run_page_requests.js drives the page's request logic (site/requests.js) against its translator.wasm under node: the debounce, the newest request replacing a waiting one, the refusal's line, the C-IR on request and the diff baseline")]
+def test_page_requests(t : T?) {
+    node_check(t, "web/translator/run_page_requests.js")
 }

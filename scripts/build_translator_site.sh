@@ -145,7 +145,8 @@ lint=$(DAS_LOG_LEVEL=warning "$host/bin/daslang" -load_module "$tstage/modules/d
 [ -z "$lint" ] || echo "$lint" | grep -q " 0 issue(s)" || { echo "$lint"; die "lint findings in the translator host"; }
 
 for app in $apps; do
-    (cd "$host" && bin/daslang utils/daspkg/main.das -- release wasm --root "$out/stage/$app" --out "$out/release" --wasm-lib-dir "$out/wasmlib")
+    # from the output folder: daslang's module cache lands under the working directory, never the host's
+    (cd "$out" && "$host/bin/daslang" "$host/utils/daspkg/main.das" -- release wasm --root "$out/stage/$app" --out "$out/release" --wasm-lib-dir "$out/wasmlib")
     cp "$out/release/$app/$app.js" "$out/release/$app/$app.wasm" "$site/"
 done
 if [ -n "$only" ]; then
