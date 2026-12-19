@@ -122,7 +122,7 @@ def test_dump_over_own_headers(t : T?) {
     rmdir_rec(dir)
 }
 
-[test(description = "the frontend flags: the target, the dumper's own, `-undef`, the table as -D, then `-nostdinc` and the own headers as the one system folder; a missing folder is named")]
+[test(description = "the frontend flags: the target, the dumper's own, `-undef`, `-mlong-double-64` under linux alone, the table as -D, then `-nostdinc` and the own headers as the one system folder; a missing folder is named")]
 def test_frontend_flags(t : T?) {
     for (dialect in DIALECTS) {
         let target = target_by_name(dialect)
@@ -133,6 +133,9 @@ def test_frontend_flags(t : T?) {
         var inscope entries <- read_predefined(predefined_path(dialect), table_error)
         var inscope expected <- ["-target", target.triple]
         expected |> push_from(DUMPER_FLAGS, ["-undef"])
+        if (dialect == "linux") {
+            expected |> push("-mlong-double-64")
+        }
         expected |> push_from([for (entry in entries); "-D{entry}"], ["-nostdinc", "-isystem", get_full_file_name(own_include_dir())])
         t |> equal(join(flags, "\n"), join(expected, "\n"))
     }
