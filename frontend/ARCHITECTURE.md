@@ -163,8 +163,8 @@ so both dumpers preprocess one input. They hold no name the preprocessor itself 
 `clang -E -dM` does not list and `-undef` does not drop: `__FILE__`, `__LINE__`, `__COUNTER__`,
 `__DATE__`, `__TIME__`, `__FLT_EVAL_METHOD__`, `__has_include` and its kin. Their content follows
 one rule: **a table never disagrees with clang.** Every entry has the
-value the pinned clang predefines for that name under the dialect's triple with `-funsigned-char`
-and no `-std` (so the language is clang's default, gnu17: `__STDC_VERSION__` is `201710L`), and
+value the pinned clang predefines for that name under the dialect's triple with `-funsigned-char`, under `linux`
+`-mlong-double-64` (`long double` is a `double`) and no `-std` (so the language is clang's default, gnu17: `__STDC_VERSION__` is `201710L`), and
 every name clang predefines there is an entry unless a class below excludes it. The one entry
 clang does not define is `__STDC_NO_VLA__=1` (C11 6.10.8.3; `CONVERTER_ENTRIES`), the converter's own statement that it
 lowers no variable-length array, so a program testing it (wasm3's `M3_HAS_VLA`) takes its

@@ -29,7 +29,7 @@ format       fast   das-fmt --verify over every .das folder (mirrors daScript's 
 lint         fast   lint of every .das folder, zero findings under .lint_config; each corpus a %c_import~ module imports from (c-testsuite) fetched first
 shortcut     fast   scripts/shortcut_check.sh over the diff from the merge base: every added refusal arm of a converter/frontend/compare test, known-difference or skip list line and UNKNOWN of a .md or .txt carries its citation (`spec: <file>:<line>`, `queue row N`, `clang refuses`; `probe:` for an UNKNOWN) on it or within the 3 lines above
 compile      fast   -compile-only of every .das outside fixtures/, each corpus a %c_import~ module imports from fetched first
-ast-verify   fast   -dry-run --ast-verify of every changed .das (a verify line or a crash fails), each corpus a %c_import~ module imports from fetched first
+ast-verify   fast   -dry-run --ast-verify of every changed .das, web/translator/main_web.das in the translator's staged layout (a verify line or a crash fails), each corpus a %c_import~ module imports from fetched first
 md-ascii     fast   no em-dash, arrow or ellipsis added to a rule document (docs/ is exempt: authored elsewhere)
 review-md    fast   the REVIEW.das gates of every folder the diff touches
 pp-oracle    fast   the token oracle's fast set, `compare/pp/run.das -- --pp6 --fast` (the fixtures, the own headers, c-testsuite, fetched by its fetch.sh, and the oracle's fixture lists): no unit differs from clang -E but those compare/pp/known_differences.txt lists with their difference and cause, each printed with its cause
@@ -122,6 +122,21 @@ gate_compile() {
 # PREFLIGHT_AST_VERIFY replaces the verifier command and PREFLIGHT_CHANGED_DAS the changed files (a space
 # between words, between files), for a test of the gate
 read -ra ast_verify <<< "${PREFLIGHT_AST_VERIFY-das -dry-run --ast-verify}"
+# the translator's host requires the converter's modules by bare name: it is verified in the stage
+# scripts/build_translator_site.sh builds (scripts/web_common.sh's stage_translator), every other file
+# in place (a host at another root, for a test of the gate, too); sets `out` and `rc`
+verify_one() {
+    local stage
+    case "$1" in
+        web/translator/main_web.das | */web/translator/main_web.das)
+            stage=$(mktemp -d) && [ -d "$stage" ] || { out="no scratch folder for the translator's stage"; rc=1; return; }
+            (WEB_SCRIPT=preflight; . scripts/web_common.sh; stage_translator "$stage" "$1") \
+                && { out=$("${ast_verify[@]}" "$stage/src/converter/main_web.das" 2>&1); rc=$?; } \
+                || { out="the translator's stage cannot be built"; rc=1; }
+            rm -rf "${stage:?}" ;;
+        *) out=$("${ast_verify[@]}" "$1" 2>&1); rc=$? ;;
+    esac
+}
 gate_ast_verify() {
     local n=0 f out rc
     fetch_imports ast-verify || return 1
@@ -129,7 +144,7 @@ gate_ast_verify() {
         [ -n "$f" ] && [ -f "$f" ] || continue
         case "$f" in */fixtures/*) continue ;; esac
         # a finding is a compile error, so the exit code alone cannot tell it from a module that does not compile
-        out=$("${ast_verify[@]}" "$f" 2>&1); rc=$?
+        verify_one "$f"
         echo "$out" | grep -q "AST verify" && { echo "$out" | grep "AST verify" | head -5; fail ast-verify "$f"; return 1; }
         [ $rc = 0 ] || { echo "$out" | head -10; fail ast-verify "$f does not compile or cannot be verified (exit $rc), its first lines above"; return 1; }
         n=$((n + 1))

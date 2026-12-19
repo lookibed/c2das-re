@@ -1,7 +1,7 @@
 // The translator page (c2das-re web/ARCHITECTURE.md section 8). examples.json holds each example's C,
-// the C-IR clang gave at build time, the module under the defaults and the converted program's
-// output; translator.wasm (c2das-re's converter/cir_emit.das, compiled to wasm64) spells the module
-// again for the knobs, and lua.wasm (c2das-ports' Lua, compiled to wasm64) runs the console's Lua.
+// its module under the defaults and the converted program's output; translator.wasm (Dumper C and
+// converter/cir_emit.das, compiled to wasm64) converts the C pane's text under the knobs through the
+// requests of requests.js, and lua.wasm (c2das-ports' Lua, compiled to wasm64) runs the console's Lua.
 // Both programs poll a request file in their in-memory file system each animation frame. A request
 // unanswered within DEADLINE_MS of visible time (a hidden tab runs no frames) is reported and frees
 // the controls for the next one; only a program that aborts stops the page.
@@ -11,10 +11,13 @@
   var KNOBS = ['switch_dispatch', 'checks', 'loops', 'param_writes', 'first_member', 'past_end', 'fn_macros', 'inline_helpers', 'solid_context'];
   var DEFAULTS = { switch_dispatch: 'chain', checks: 'safe', loops: 'range', param_writes: 'in-place', first_member: 'addr', past_end: 'call', fn_macros: 'fold', inline_helpers: false, solid_context: true };
   var PRESETS = { readable: {}, fast: { checks: 'off' } };
-  var DEADLINE_MS = 20000;
-  var data = null, current = null, translator = null, busy = false, pending = false, dead = null;
+  var DEADLINE_MS = 20000, EDIT_MS = 300;
+  var R = window.c2dasRequests;
+  var data = null, current = null, translator = null, queue = null, dead = null;
+  // baselines: conversions at the default knobs by example and text; cirs: C-IR by the same key
+  var baselines = {}, cirs = {}, marked = null, cirTab = false;
 
-  var cEditor = CodeMirror($('csrc'), { mode: 'c-lite', theme: 'forge', readOnly: true, lineNumbers: true });
+  var cEditor = CodeMirror($('csrc'), { mode: 'c-lite', theme: 'forge', lineNumbers: true });
   var dasView = CodeMirror($('tab-das'), { mode: 'daslang', theme: 'forge', readOnly: true, lineNumbers: true });
   var luaEditor = CodeMirror($('lua-src'), { mode: 'lua-lite', theme: 'forge', lineNumbers: true, indentUnit: 4 });
 
@@ -29,13 +32,11 @@
     if (el.type === 'checkbox') el.checked = !!value; else el.value = value;
   }
 
-  // the example's own sidecar with every knob written over it
-  function sidecar() {
-    var side = JSON.parse(JSON.stringify(current.sidecar || {}));
-    KNOBS.forEach(function (k) { side[k] = knobValue(k); });
-    return JSON.stringify(side);
-  }
+  function knobs() { var o = {}; KNOBS.forEach(function (k) { o[k] = knobValue(k); }); return o; }
   function atDefaults() { return KNOBS.every(function (k) { return knobValue(k) === DEFAULTS[k]; }); }
+  function request() {
+    return R.nextRequest({ example: current, text: cEditor.getValue(), knobs: knobs(), defaults: DEFAULTS, cache: baselines, wantCir: cirTab });
+  }
 
   // a line diff of a against b, the lines LCS keeps as context
   function diffLines(a, b) {
@@ -55,7 +56,9 @@
     var pre = $('tab-diff');
     pre.textContent = '';
     if (atDefaults()) { pre.textContent = 'The knobs are at their defaults: this is the module c2das-re writes by default.'; return; }
-    var d = diffLines(current.das, text);
+    var base = R.baseline(current, cEditor.getValue(), baselines);
+    if (base == null) { pre.textContent = 'This C has no module at the default knobs to compare with.'; return; }
+    var d = diffLines(base, text);
     var head = document.createElement('span');
     head.className = 'ctx';
     head.textContent = d.changed + ' lines differ from the defaults\n\n';
@@ -74,60 +77,60 @@
     if (note) { $('tab-diff').textContent = note; } else { showDiff(text); }
   }
 
-  // one request to translator.wasm: the C-IR and the sidecar into /io, the module or the error back
-  function convert() {
+  function showCir(text) {
+    var cir = cirs[R.baselineKey(current, text)];
+    $('tab-cir').textContent = cir ? JSON.stringify(JSON.parse(cir), null, 1) : 'converting for the C-IR...';
+  }
+  // the line a refusal names in /io/<file> marked in the C pane, the last mark cleared
+  function markError(err) {
+    if (marked !== null) { cEditor.removeLineClass(marked, 'background', 'cm-error-line'); marked = null; }
+    var at = err ? R.errorPosition(err, current.file) : null;
+    if (at) marked = cEditor.addLineClass(at.line - 1, 'background', 'cm-error-line');
+  }
+
+  function answered(req, ans, ms) {
+    if (req.file !== current.file) return;
+    // each cache holds the texts of a few edits at most: typing would grow it without end
+    if (Object.keys(baselines).length > 64) baselines = {};
+    if (Object.keys(cirs).length > 64) cirs = {};
+    if (ans.cir !== null) cirs[R.baselineKey(current, req.text)] = ans.cir;
+    // null: the text is refused at the defaults, so there is no baseline to wait for
+    if (req.atDefaults) baselines[R.baselineKey(current, req.text)] = ans.das;
+    if (req.baseline) { convert(); return; }
+    if (req.text !== cEditor.getValue()) return;
+    markError(ans.err);
+    if (ans.err !== null) {
+      status(ans.err, true);
+      showModule('', 'No module: ' + ans.err);
+      $('timing').textContent = '';
+    } else {
+      showModule(ans.das);
+      status('ready');
+      $('timing').textContent = ms.toFixed(0) + ' ms, ' + ans.das.split('\n').length + ' lines';
+      $('timing').title = 'translated in ' + ms.toFixed(0) + ' ms in the page, ' + (parseInt(ans.done, 10) / 1000).toFixed(0) + ' ms of it in the translator';
+    }
+    if (cirTab) showCir(req.text);
+  }
+
+  // a request to translator.wasm for the C pane's text under the knobs; `edit` waits EDIT_MS of quiet typing
+  function convert(edit) {
     if (dead) { status(dead, true); return; }
-    if (!translator || !current) return;
-    if (busy) { pending = true; return; }
-    busy = true;
-    var FS = translator.FS, t0 = performance.now();
-    ['done', 'out.das', 'out.err'].forEach(function (f) { try { FS.unlink('/io/' + f); } catch (e) {} });
-    FS.writeFile('/io/in.cir.json', current.cir);
-    FS.writeFile('/io/sidecar.c2das', sidecar());
-    FS.writeFile('/io/go', '');
-    status('translating...');
-    (function poll() {
-      if (dead) { busy = false; return; }
-      var done = null;
-      try { done = FS.readFile('/io/done', { encoding: 'utf8' }); } catch (e) {
-        if (document.hidden) t0 = performance.now();
-        if (performance.now() - t0 > DEADLINE_MS) {
-          busy = false;
-          pending = false;
-          status('the translator did not answer in ' + DEADLINE_MS / 1000 + ' s; change a knob to try again', true);
-          return;
-        }
-        return void setTimeout(poll, 4);
-      }
-      var ms = performance.now() - t0, err = null, text = null;
-      try { err = FS.readFile('/io/out.err', { encoding: 'utf8' }); } catch (e) {}
-      try { text = FS.readFile('/io/out.das', { encoding: 'utf8' }); } catch (e) {}
-      busy = false;
-      // a newer request waits: this answer is for knobs or an example no longer shown
-      if (pending) { pending = false; convert(); return; }
-      if (err) {
-        status(err, true);
-        showModule('', 'No module: ' + err);
-        $('timing').textContent = '';
-      } else {
-        showModule(text);
-        status('ready');
-        $('timing').textContent = ms.toFixed(0) + ' ms, ' + text.split('\n').length + ' lines';
-        $('timing').title = 'translated in ' + ms.toFixed(0) + ' ms in the page, ' + (parseInt(done, 10) / 1000).toFixed(0) + ' ms of it in the translator';
-      }
-    })();
+    if (!queue || !current) return;
+    if (edit) queue.later(request); else queue.submit(request());
   }
 
   function selectExample(id) {
     current = data.examples.filter(function (e) { return e.id === id; })[0];
+    loading = true;
     cEditor.setValue(current.c);
+    loading = false;
+    markError(null);
     $('cfile').textContent = '(' + current.file + ')';
     $('about').textContent = current.about;
-    $('tab-cir').textContent = JSON.stringify(JSON.parse(current.cir), null, 1);
     $('recorded').textContent = 'Recorded when the page was built (the default knobs, daslang\'s native interpreter):\n\n' + current.output;
     $('run-out').textContent = '';
     if (running) runEnd($('run'));
-    if (!busy) showModule(current.das);
+    showModule(current.das);
     convert();
   }
 
@@ -143,9 +146,17 @@
       Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (o) { o.classList.toggle('on', o === b); });
       ['das', 'diff', 'cir', 'output'].forEach(function (t) { $('tab-' + t).hidden = t !== b.dataset.tab; });
       if (b.dataset.tab === 'das') dasView.refresh();
+      cirTab = b.dataset.tab === 'cir';
+      if (cirTab && current) {
+        showCir(cEditor.getValue());
+        if (!cirs[R.baselineKey(current, cEditor.getValue())]) convert();
+      }
     });
   });
-  KNOBS.forEach(function (k) { knobEls(k)[0].addEventListener('change', convert); });
+  KNOBS.forEach(function (k) { knobEls(k)[0].addEventListener('change', function () { convert(); }); });
+  // an edit keeps the example's file name (its stem prefixes static functions)
+  var loading = false;
+  cEditor.on('change', function () { if (!loading) convert(true); });
   $('preset').addEventListener('change', function () { applyPreset(this.value); });
   $('example').addEventListener('change', function () { selectExample(this.value); });
 
@@ -290,7 +301,13 @@
       m.FS.mkdirTree('/io');
       translator = m;
       window.translator = m;
-      status('ready');
+      queue = R.createQueue({ FS: m.FS, now: function () { return performance.now(); },
+        setTimeout: setTimeout.bind(window), clearTimeout: clearTimeout.bind(window),
+        hidden: function () { return document.hidden; }, debounceMs: EDIT_MS, deadlineMs: DEADLINE_MS,
+        onSend: function () { status('translating...'); }, onAnswer: answered,
+        onTimeout: function () { status(dead || 'the translator did not answer in ' + DEADLINE_MS / 1000 + ' s; change a knob or the C to try again', true); } });
+      // the warm-up (owner decision 5): this first conversion, of the example shown, takes the cold
+      // start, so the user's first edit or knob change is a warm request
       convert();
     }, function (e) { status(String(e.message || e), true); });
 })();

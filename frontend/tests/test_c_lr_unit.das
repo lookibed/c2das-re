@@ -1216,6 +1216,20 @@ def test_lr_unit_equals_rd(t : T?) {
     to_log(LOG_INFO, "S8-COUNT unit {counts.x + counts.y}/{total} accepted={counts.x} refused={counts.y} differ={counts.z}\n")
 }
 
+[test(description = "the rows of test_c_parse_unit.das's test_expression_depth_after_held_error - an expression 513 nodes deep before and after a held asm goto refusal and a loop hint count's read error: the LR unit entry's error and side tables equal the RD parser's")]
+def test_lr_depth_after_held_error(t : T?) {
+    let deep = "a{repeat(" + a", 512)}"
+    let rows = fixed_array("int f(int a) \{ asm goto (\"nop\" : : : : l); l: return {deep}; \}\n",
+        "int f(int a) \{ int s = {deep}; asm goto (\"nop\" : : : : l); l: return s; \}\n",
+        "int f(int a) \{\n#pragma clang loop unroll_count(1e + 1)\n    for (;;) a = {deep};\n    return a;\n\}\n",
+        "int f(int a) \{\n    a = {deep};\n#pragma clang loop unroll_count(1e + 1)\n    for (;;) a++;\n    return a;\n\}\n")
+    var counts = int3(0)
+    for (text in rows) {
+        compare_row(t, text, source_unit(text, false), source_unit(text, true), counts)
+    }
+    t |> equal(counts, int3(0, 4, 0))
+}
+
 // typedef names shadowed and redeclared, each unit with clang 22.1.8's verdict (true: clang refuses
 // it): an object, a function, a parameter or an enumerator named as a typedef in every declarator
 // position - pointer, array, function, parenthesized, a parameter's parameter - and its scope's end;

@@ -9,9 +9,10 @@ require ../../converter/pipeline.das
 require ../../converter/tiers.das
 
 //! The translator page's examples (web/ARCHITECTURE.md section 8), converted at build time by the
-//! native pipeline: for each C example of `examples.json`, its source, the C-IR the page converts
-//! live, the module under the default knobs, and the converted program's output under the
-//! interpreter (the page's recorded run), which must exit 0; the Lua snippets pass through. Written
+//! native pipeline through Dumper C, the frontend the page runs: for each C example of
+//! `examples.json`, its source, the module under the default knobs (the page's diff baseline, and
+//! what the page's own conversion of the source gives), and the converted program's output under
+//! the interpreter (the page's recorded run), which must exit 0; the Lua snippets pass through. Written
 //! as one JSON file. An example's optional `sidecar` names a sidecar file beside the manifest.
 //! usage: daslang web/translator/precompute.das -- <examples.json> <out.json> <work dir>
 
@@ -46,7 +47,7 @@ def main : int {
         let side_name = ex?["sidecar"] ?? ""
         let sidecar = empty(side_name) ? "" : path_join(examples_dir, side_name)
         let out_dir = path_join(args[2], id)
-        let res <- convert(c_path, out_dir, "linux", "", sidecar)
+        let res <- convert(c_path, out_dir, "linux", "", sidecar, dumper = "c")
         if (!res.ok) {
             to_log(LOG_ERROR, "precompute: {c_path}: {res.error}\n")
             return 1
@@ -59,10 +60,10 @@ def main : int {
         }
         let sidecar_text = empty(sidecar) ? "\{\}" : fread(sidecar)
         var inscope fields = ["\"id\": {quoted(id)}", "\"title\": {quoted(ex?["title"] ?? id)}", "\"about\": {quoted(ex?["about"] ?? "")}",
-            "\"file\": {quoted(file)}", "\"c\": {quoted(fread(c_path))}", "\"cir\": {quoted(res.cir_text)}",
+            "\"file\": {quoted(file)}", "\"c\": {quoted(fread(c_path))}",
             "\"das\": {quoted(res.das_text)}", "\"sidecar\": {sidecar_text}", "\"output\": {quoted(output)}"]
         entries |> push("\{{join(fields, ", ")}\}")
-        to_log(LOG_INFO, "precompute: {id}: {length(res.cir_text)} bytes of C-IR, exit {rc}\n")
+        to_log(LOG_INFO, "precompute: {id}: {length(res.das_text)} bytes of das, exit {rc}\n")
     }
     let snippets = manifest?["lua"]
     var lua : array<string>
