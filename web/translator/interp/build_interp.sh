@@ -9,7 +9,9 @@
 #   the commits. Local sources instead of the network, each only read:
 #   --emsdk          an emsdk folder with emscripten 5.0.7 installed, sourced only (no install or
 #                    activate); the emscripten config and cache are made in <work dir>
-#   --daScript-from  a git repository whose HEAD is the pin, cloned into <work dir>/daScript
+#   --daScript-from  a git repository whose HEAD is the pin, cloned into <work dir>/daScript by a
+#                    local `git clone`; a host whose git asks a reason for a clone takes it from the
+#                    environment the caller sets (SPACE_REASON on the build box)
 #   --deps           the sources of the build's five downloads, copied into <work dir>/deps:
 #                    miniaudio/, freetype/, md4c/ and imgui/ (the configure's, modules/dasAudio and
 #                    dasImgui name them) and meshoptimizer/<commit>.tar.gz (dasMeshOptimizer's, at build)
@@ -17,7 +19,7 @@
 set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)"
 die() { echo "build_interp: $*" >&2; exit 1; }
-usage() { sed -n '2,16p' "$0" >&2; exit 2; }
+usage() { sed -n '2,18p' "$0" >&2; exit 2; }
 
 work="" emsdk="" from="" deps="" jobs=""
 while [ $# -gt 0 ]; do
