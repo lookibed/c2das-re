@@ -27,14 +27,14 @@ program runs under in a browser and the page around it.
   `quake_entry.das`; `quake/shell.html` its page; `quake/.das_package` its release;
   `quake/expected_frames.das` writes the reference frames out of the Rust repository's cases;
   `quake/frame_digest.das` folds the frame hashes (`tests/test_web_quake.das` tests both).
-- `translator/main_web.das` - the translator page's program (section 8): `converter/cir_emit.das`
-  behind a request in the in-memory file system; `translator/lua_web.das` the Lua console's program;
+- `translator/main_web.das` - the translator page's program (section 8): Dumper C and
+  `converter/cir_emit.das` behind a request in the in-memory file system; `translator/lua_web.das` the Lua console's program;
   `translator/precompute.das` converts the examples at build time; `translator/examples/` the
   examples' C and their manifest; `translator/site/` the page (`run-frame.html` the frame of one Run,
   section 9); `translator/*.das_package` the two releases; `translator/pages.yml` c2das-re's deploy
   workflow; `translator/bundle.das` packs `c_runtime` for Run; `translator/interp/` builds Run's
   interpreter (`build_interp.sh`, and `crt_module.cmake`, the crt's in-tree wrapper) and runs the
-  examples in it under node (`run_examples.js`).
+  examples in it under node (`run_examples.js`); `translator/run_translator.js` checks the built program.
 - `scripts/build_translator_site.sh` (repository root) - the translator page's build;
   `scripts/web_common.sh` the checks both builds share (emscripten, the host on the pin, a gh-pages
   checkout of the build's own repository, the commit). `tests/test_web_translator.das` runs
@@ -226,18 +226,29 @@ which the generated code does not meet, so it never reaches the host.
 
 ## 8. The translator page
 
-c2das-re's own GitHub Pages site runs the translator in the browser. clang cannot run there (Dumper
-A spawns it and reads libclang through `cbind`, a native module), so the page holds each example's
-C-IR, written at build time by the native pipeline (`translator/precompute.das`, the examples of
-`translator/examples/examples.json`, each a whole program whose run must exit 0), and runs
-everything after the C-IR live: `converter/cir_emit.das`, the CLI's own
-path, compiled to wasm64 as `translator.wasm`. Its program has no window; each animation frame it
-looks for `/io/go` in its in-memory file system and converts `/io/in.cir.json` under
-`/io/sidecar.c2das` into `/io/out.das` or `/io/out.err`, then `/io/done`. The page writes the
-example's own sidecar with every knob over it (switch dispatch, checks, loops, parameter writes,
-first member, past end, function macros, inline helpers, solid context; the presets are the
-defaults and the ports' fast variant, `checks` off) and shows the module, its diff against the
-defaults, the C-IR, and the converted program's output, recorded when the page was built.
+c2das-re's own GitHub Pages site runs the translator in the browser through Dumper C, the project's
+own pure-das frontend (clang and `cbind` cannot run there): `translator/main_web.das` requires
+`dumper_c`, `cir_emit` and `sidecar`, never `pipeline.das`, which pulls in Dumper A. Compiled to
+wasm64 as `translator.wasm`, it has no window; each animation frame it looks for `/io/go`. A request
+is the C unit at `/io/<file>`, its name in `/io/name` (the example's own: the stem prefixes static
+functions) and `/io/sidecar.c2das`. It runs Dumper C (RD: `C2DAS_PARSER` is unset) for linux and
+emits from the tree with `tu_to_das`, the CLI's path, no C-IR text between; it answers `/io/out.das`
+or `/io/out.err` (the converter's text, or `request: ...` for a name that is no plain `.c` name or a
+missing unit), then `/io/done`, and with `/io/want_cir` present also `/io/out.cir.json`. The emitter
+reads comments from the file the C-IR names, `/io/<file>`, as the CLI does.
+
+The frontend finds its headers (`frontend/include`, `.h` only) and macro tables
+(`frontend/predefined`) beside its compile-time file name, so they are embedded at the stage's
+absolute `src/frontend`, which `--out` spells into the wasm: the build refuses an `--out` under a
+user's home. daspkg applies `release_embed_file` to a module's package only, so the app's package
+passes `--embed-file`, its `FRONTEND` set by the build. The pthread pool is one worker (`=1` follows
+daspkg's 16 and wins). dasFlex and dasBison from `fetch/` are stage modules whose macros generate the
+lexer and LR tables at the cross-compile. The release links from `<out>/wasmlib`, not the host's lib.
+
+The examples (`translator/precompute.das` over `translator/examples/examples.json`, each a whole
+program whose run must exit 0) are converted at build time with `--dumper c`: their C, the module at
+the default knobs (the diff baseline, and what the page's conversion of that C gives) and the
+program's output. `--only translator` builds the wasm and the examples alone and refuses `--pages`.
 
 The Lua console is `lua.wasm`: c2das-ports' `lua/readable` with `translator/lua_web.das` beside it,
 which runs `/io/script.lua` in a fresh Lua state on `/io/lua.go` and answers `/io/lua.done`; the
@@ -282,8 +293,8 @@ run's stdout, stderr, exit code and time, above the output recorded at build tim
 refuses an interpreter whose crt commit is not one of this repository or whose `dasCRuntime/src`
 differs from this tree's, since `c_runtime.json` is bundled from this tree.
 
-`translator/interp/run_examples.js` runs the examples in the interpreter under node as Run does, one
-runtime per example; `tests/test_web_translator.das` runs it over a converted example when
-`C2DAS_INTERP` names an interpreter folder, and skips otherwise. The page's own frame protocol is
-checked in a browser by hand (headless Edge), not by a committed test.
+Under node, `translator/interp/run_examples.js` runs examples in the interpreter as Run does, and
+`translator/run_translator.js` checks a built site's `translator.wasm` in one instance (examples, refusals,
+C-IR); `tests/test_web_translator.das` runs each when `C2DAS_INTERP` / `C2DAS_TRANSLATOR` names its
+folder, else skips. The page's frame protocol is checked by hand in headless Edge, not by a test.
 

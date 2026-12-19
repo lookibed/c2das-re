@@ -2,10 +2,17 @@ options gen2
 require daslib/daspkg
 
 // the translator's release (web/ARCHITECTURE.md section 8): scripts/build_translator_site.sh stages
-// converter/*.das and main_web.das into src/converter/, frontend/c_defines.das into src/frontend/,
-// and copies this file as the stage's .das_package. The converter uses daslib/ast at run time, so the link takes the whole compiler
-// archive and uriparser beside daspkg's runtime archive; the page loads the program through
-// createTranslator, beside the Lua console's module.
+// converter/*.das and main_web.das into src/converter/, frontend/*.das with the own headers and the
+// predefined-macro tables into src/frontend/, dasFlex and dasBison into modules/, and copies this
+// file as the stage's .das_package with FRONTEND set to the stage's absolute src/frontend. The
+// converter uses daslib/ast at run time, so the link takes the whole compiler archive and uriparser
+// beside daspkg's runtime archive; the page loads the program through createTranslator, beside the
+// Lua console's module.
+
+// the frontend reads its headers and tables beside its own compile-time file name, so they are
+// embedded at that absolute path (daspkg applies release_embed_file to a module's package only)
+let FRONTEND = "src/frontend"
+
 [export]
 def package() {
     package_name("translator")
@@ -19,4 +26,9 @@ def release() {
     release_emcc_arg("-sMAXIMUM_MEMORY=2GB")
     release_emcc_arg("-sMODULARIZE=1")
     release_emcc_arg("-sEXPORT_NAME=createTranslator")
+    // one request at a time on the main thread: one worker instead of daspkg's 16
+    release_emcc_arg("-sPTHREAD_POOL_SIZE=1")
+    for (folder in fixed_array("include", "predefined")) {
+        release_emcc_arg("--embed-file {FRONTEND}/{folder}@{FRONTEND}/{folder}")
+    }
 }
