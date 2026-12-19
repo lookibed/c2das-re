@@ -260,6 +260,59 @@ def test_build_interp_refusals(t : T?) {
     rmdir_rec(work)
 }
 
+// runs build_interp.sh on the work folder `work` with `args`, its stdout and stderr in `out`
+def private build_interp(work, args : string; var out : string&) : int => run_and_capture(["sh", "-c", "bash web/translator/interp/build_interp.sh '{work}' {args} 2>&1"], out, 30.0)
+
+[test(description = "build_interp.sh refuses bad local sources - an emsdk without emsdk_env.sh or without 5.0.7, a --daScript-from off the pin, a --deps missing one of the five, a bad --jobs - before it writes")]
+def test_build_interp_local_refusals(t : T?) {
+    var dir_error : string
+    let tmp = create_temp_directory("c2das_translator_interp_local", dir_error)
+    t |> equal(dir_error, "")
+    let work = path_join(tmp, "work")
+    t |> run("an option without its value, and --jobs 0") @(t : T?) {
+        var out : string
+        t |> equal(build_interp(work, "--deps", out), 2, out)
+        t |> success(find(out, "usage:") >= 0, out)
+        t |> equal(build_interp(work, "--jobs 0", out), 1, out)
+        t |> success(find(out, "--jobs takes a positive number") >= 0, out)
+    }
+    t |> run("an emsdk folder without emsdk_env.sh, and one without emscripten 5.0.7") @(t : T?) {
+        let emsdk = path_join(tmp, "emsdk")
+        mkdir_rec(path_join(emsdk, "upstream/emscripten"))
+        var out : string
+        t |> equal(build_interp(work, "--emsdk '{emsdk}'", out), 1, out)
+        t |> success(find(out, "holds no emsdk_env.sh") >= 0, out)
+        fwrite(path_join(emsdk, "emsdk_env.sh"), "")
+        fwrite(path_join(emsdk, "upstream/emscripten/emscripten-version.txt"), "\"5.0.6\"\n")
+        t |> equal(build_interp(work, "--emsdk '{emsdk}'", out), 1, out)
+        t |> success(find(out, "has no emscripten 5.0.7 installed") >= 0, out)
+    }
+    t |> run("a --daScript-from repository whose HEAD is not the pin") @(t : T?) {
+        let other = path_join(tmp, "other")
+        var out : string
+        let rc_init = run_and_capture(["sh", "-c", "git init -q '{other}' && git -C '{other}' -c user.name=t -c user.email=t@t commit -q --allow-empty -m other"], out, 30.0)
+        t |> equal(rc_init, 0, out)
+        t |> equal(build_interp(work, "--daScript-from '{other}'", out), 1, out)
+        t |> success(find(out, "is not at the pin") >= 0, out)
+    }
+    t |> run("a --deps folder missing imgui/, then the meshoptimizer tarball") @(t : T?) {
+        let deps = path_join(tmp, "deps")
+        for (d in ["miniaudio", "freetype", "md4c"]) {
+            mkdir_rec(path_join(deps, d))
+            fwrite(path_join(deps, "{d}/x"), "")
+        }
+        var out : string
+        t |> equal(build_interp(work, "--deps '{deps}'", out), 1, out)
+        t |> success(find(out, "holds no imgui/") >= 0, out)
+        mkdir_rec(path_join(deps, "imgui"))
+        fwrite(path_join(deps, "imgui/x"), "")
+        t |> equal(build_interp(work, "--deps '{deps}'", out), 1, out)
+        t |> success(find(out, "holds no meshoptimizer/*.tar.gz") >= 0, out)
+    }
+    t |> success(!fexist(work), "no refusal created the work folder")
+    rmdir_rec(tmp)
+}
+
 [test(description = "with an interpreter named by C2DAS_INTERP, an example converted here runs in it as the page's Run runs it, with the output of the native interpreter")]
 def test_run_in_interpreter(t : T?) {
     if (!has_env_variable("C2DAS_INTERP")) {

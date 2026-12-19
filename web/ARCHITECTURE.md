@@ -271,8 +271,8 @@ end the console's program with no answer. `--pages` refuses a checkout whose ori
 
 The page's Run button runs the module it shows, under any knobs, in daScript's playground interpreter,
 `daslang_static`, as wasm in the page (owner, addendum 37: the interpreter for any code, no
-per-example build). `translator/interp/build_interp.sh` builds it once, on a machine with room (the
-owner named HOME-PC): daScript at `VERSIONS.md`'s pin, configured as daScript's own
+per-example build). `translator/interp/build_interp.sh` builds it once, from the network or from
+local copies (`--emsdk`, `--daScript-from`, `--deps`): daScript at `VERSIONS.md`'s pin, configured as daScript's own
 `web/build_site_wasm.cmake` configures `web/build64` (memory64, threads; the converted code's layout
 checks need 8-byte pointers), with this tree's `dasCRuntime/src` copied in as the in-tree module
 `modules/dasCRuntime` (`crt_module.cmake`), so `require crt` resolves to the linked module. Its

@@ -1,6 +1,6 @@
 // Drives the page's request logic (site/requests.js, the code app.js runs) under node against one built
 // translator.js instance, with node's timers in place of the page's: an edit converts once after the
-// debounce; two quick edits convert the last text once; requests sent while one runs leave only the
+// debounce and sends nothing before it (the page's status says translating on the send); two quick edits convert the last text once; requests sent while one runs leave only the
 // newest, whose answer alone arrives; a refusal names the line the C pane marks and shows no earlier
 // module; the C-IR comes back only when asked; the diff baseline is the precomputed module for an
 // untouched example and a conversion at the defaults for an edited text.
@@ -62,6 +62,7 @@ require(path.resolve(site, 'translator.js'))({ print: () => {}, printErr: () => 
   const second = hello.c + '\nint c6_second(void) { return 2; }\n';
   queue.later(() => R.nextRequest(st(first, DEFAULTS, false)));
   await new Promise(r => setTimeout(r, 100));
+  check('an edit sends nothing before the debounce fires', sent.length === 0, `sent ${sent.length}`);
   queue.later(() => R.nextRequest(st(second, DEFAULTS, false)));
   await settle(1500);
   check('two quick edits convert the last text once', sent.length === 1 && answers.length === 1 &&
