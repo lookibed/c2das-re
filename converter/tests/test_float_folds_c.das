@@ -113,7 +113,18 @@ def test_float_folds_c(t : T?) {
     t |> run("a const integer local whose initializer clang folds in a FENV_ROUND direction - a conversion of a floating `?:` to unsigned among them - reads as the fold beside its double twin, an inexact one under FENV_ACCESS ON computed at run time, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_int_reads")
     }
-    t |> run("an integer condition clang folds in the FENV_ROUND direction - an if's or a switch's whole, a ?: value's, the left operand of && and ||, a right one in a branch folding to its identity - takes the folded path; a while, do or for condition, a ! value, a floating condition, a label in the dropped arm, a side effect, FENV_ACCESS ON and FE_DYNAMIC leave it to run time, to nearest, as natively on the four tiers") @(t : T?) {
+    t |> run("an integer constant expression with a long double operand - an enumerator, an array bound, a case label - the layout of the type as an array bound and in an expression, and a long double literal under each FENV_ROUND direction, FENV_ACCESS ON or not, are the -mlong-double-64 native build's on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_ld64")
+    }
+    t |> run("the predefined long double macros held against the type's size - a _Static_assert, __builtin_choose_expr, an enumerator, a static - read as values and tested in an `#if` are the -mlong-double-64 native build's on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_ld_macros")
+    }
+    t |> run("a union holding a long double, chosen by the predefined macros, is refused: Dumper C lays it out as the 80-bit 16/16") @(t : T?) {
+        // TEMPORARY: fix queue row 83 (Dumper C's x87 layout), then tiers_native as Dumper A's row
+        let res <- convert("{FIXTURES}/float_folds_ld_union.c", path_join(work_root, "float_folds_ld_union_c"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", "c")
+        t |> success(find(res.error, "float_folds_ld_union.c:13:5: union `anon_") >= 0 && find(res.error, "of size 16 and alignment 16 is not laid out naturally") >= 0, res.error)
+    }
+    t |> run("an integer condition clang folds in the FENV_ROUND direction - an if's or a switch's whole, a ?: value's, the left operand of && and ||, a right one in a branch folding to its identity - takes the folded path - a switch's where clang cuts its body to the reached statements, with a break in a skipped case, a loop or nested switch in the taken one, fall-through, a default, no label at all; an if's past a case or default of a switch nested in the dropped arm; a while, do or for condition, a ! value, a floating condition, a label in the dropped arm, a switch whose taken case holds a break under an if, skips a declaration, falls out past one, or meets a label after its break, a side effect, FENV_ACCESS ON and FE_DYNAMIC leave it to run time, to nearest, as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_conditions")
     }
     t |> run("`a * b - c`, `a * b + c`, `c - a * b` and `x += a * b` round twice, double and float, a const array's element operand among them, as the native build, which never contracts, on the four tiers") @(t : T?) {

@@ -212,10 +212,11 @@ difference no cause names.
 ## 6. The clang flags {#flags}
 
 A unit is preprocessed by `clang -E` under Dumper A's flags for the `linux` dialect
-(`dumper_frontend_flags` of `converter/dumper_a.das`: its triple, `-undef` and the predefined-macro
-table as `-D`, `-funsigned-char`, `-w`, `-nostdinc` and the own headers), into `<work>/<unit>.i`,
+(`dumper_frontend_flags` of `converter/dumper_a.das`: its triple, `-undef`, `-mlong-double-64`, the
+predefined-macro table as `-D`, `-funsigned-char`, `-w`, `-nostdinc` and the own headers), into `<work>/<unit>.i`,
 line markers kept. Clang then dumps that output as JSON (`-Xclang -ast-dump=json -fsyntax-only`)
-under the triple, `-undef` and `DUMPER_FLAGS`, so no macro is left to expand, and the parser reads
+under the triple, `-undef`, `DUMPER_FLAGS` and `LINUX_LONG_DOUBLE`, so no macro is left to expand
+and `long double` has the size it has in the `-E` run, and the parser reads
 the same file.
 
 ## 7. Named causes {#causes}

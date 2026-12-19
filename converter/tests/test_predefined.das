@@ -41,8 +41,13 @@ def private excluded_as(name : string) : string {
 
 // the dumper's flags of `dialect` that are neither a macro nor a path, then `more`
 def private plain_flags(dialect : string; more : array<string> = array<string>()) : array<string> {
-    var flags <- ["-target", target_by_name(dialect).triple]
-    flags |> push_from(DUMPER_FLAGS, more)
+    let target = target_by_name(dialect)
+    var flags <- ["-target", target.triple]
+    flags |> push_from(DUMPER_FLAGS)
+    if (!is_msvc(target)) {
+        flags |> push(LINUX_LONG_DOUBLE)
+    }
+    flags |> push_from(more)
     return <- flags
 }
 

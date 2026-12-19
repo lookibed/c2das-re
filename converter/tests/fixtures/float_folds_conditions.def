@@ -102,3 +102,53 @@
 { B switch (1 && X) { case 0: r = 10; break; case 1 ... 2: r = 11; break; } P("rg1"); }
 { B switch (1 && X) { case 2 ... 3: r = 12; break; case 1: r = 11; break; case 0: r = 10; break; } P("rg2"); }
 { B switch (1 && X) { case 0: r = 10; break; case 2 ... 3: r = 12; break; } P("rg3"); }
+{ B switch (COND) { case 0: if (gone) break; r = 10; break; case 1: r = 11; break; } P("q01"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: for (n = 0; ; n++) if (n > 2) break; r = 11; break; } P("q02"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: switch (k) { case 0: r = 11; break; default: r = 12; } break; } P("q03"); }
+{ B switch (COND) { case 1: r = 11; break; case 0: ; int t = 5; r = t; break; } P("q04"); }
+{ B switch (COND) case 1: r = 11; P("q05"); }
+{ B switch (COND) { case 0: while (gone) break; r = 10; break; case 1: r = 11; break; } P("q06"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: if (gone) break; r = 11; break; } P("q07"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: { r = 11; break; } } P("q08"); }
+{ B switch (COND) { case 1: r = 11; case 2: r += 100; break; case 0: r = 10; } P("q09"); }
+{ B switch (COND + 5) { case 0: r = 10; break; default: r = 12; break; case 5: r = 15; } P("q10"); }
+{ B switch (COND + 5) { case 5: r = 15; break; case 0: r = 10; } P("q11"); }
+{ B switch (COND + 5) { case 5: r = 15; break; case 0: r = 10; q12l: r += 1; } P("q12"); }
+{ B switch (COND) { case 0: ; int t; t = 10; r = t; break; case 1: r = 11; break; } P("q14"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: ; int t = 11; r = t; break; } P("q15"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: ; int t = 11; r = t; } P("q16"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: q17l: r = 11; break; } P("q17"); }
+{ B switch (COND) { case 0: q18l: r = 10; break; case 1: r = 11; break; } P("q18"); }
+{ B switch (COND) { case 1: r = 11; break; case 0: q19l: r = 10; } P("q19"); }
+{ B for (n = 0; n < 2; n++) { switch (COND) { case 0: r += 10; break; case 1: r += 11; continue; } r += 1000; } P("q20"); }
+{ B if (!gone) goto q21l; switch (COND) { case 0: q21l: r += 10; break; case 1: r += 11; break; } P("q21"); }
+{ B switch (COND) { case 0: r = 10; break; { case 1: r = 11; } break; } P("q22"); }
+{ B switch (COND) { case 0: r = 10; break; while (n < 1) { case 1: r = 11; n++; } } P("q23"); }
+{ B switch (COND) { case 0: r = 10; break; if (gone) { case 1: r = 11; } } P("q24"); }
+{ B switch (COND) { case 0: switch (k) { case 0: r = 10; } break; case 1: r = 11; break; } P("q25"); }
+{ B switch (COND) { case 0: switch (k) { case 0: q26l: r = 10; } break; case 1: r = 11; break; } P("q26"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: { int t = 11; r = t; } } P("q27"); }
+{ B switch (COND) { default: r = 12; break; case 1: r = 11; break; } P("q28"); }
+{ B switch (COND + 5) { case 0: r = 10; break; default: r = 12; case 7: r += 1; break; } P("q29"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: do { if (gone) break; } while (0); r = 11; break; } P("q30"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: r = 11; break; int t; } P("q31"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: r = 11; q33l: r += 1; break; } P("q33"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: r = 11; ({ if (gone) break; }); r = 12; } P("q35"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: ; } P("q36"); }
+{ B switch (COND) { case 0: r = 10; break; { int t = 0; case 1: t = 11; r = t; } break; } P("q37"); }
+{ B switch (COND) { case 0: { int t = 10; r = t; } break; case 1: r = 11; break; } P("q38"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: r = 11; break; case 2: { q39l: r = 12; } } P("q39"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: r = 11; break; typedef int T; } P("q42"); }
+{ B switch (COND) { typedef int T; case 0: r = 10; break; case 1: r = 11; break; } P("q43"); }
+{ B switch (COND) { case 0: r = 10; break; case 1: r = 11; } P("q44"); }
+{ B switch (COND + 5) { case 0: r = 10; break; } P("q45"); }
+{ B switch (COND + 5) { case 0: r = 10; break; { q46l: r += 1; } } P("q46"); }
+{ B if (COND) r = 1; else switch (k) { case 0: r = 2; break; } P("j01"); }
+{ B if (!COND) switch (k) { default: r = 2; } else r = 1; P("j02"); }
+{ B switch (k) { case 0: if (COND) r = 1; else { case 1: r = 2; } } P("j03"); }
+{ B switch (k + 1) { case 0: if (!COND) { default: r = 2; } else r = 1; } P("j04"); }
+{ B if (COND) r = 1; else { j05l: r = 2; } P("j05"); }
+{ B if (COND) r = 1; else switch (k) { case 0: j06l: r = 2; } P("j06"); }
+{ B if (COND) r = 1; else switch (k) { case 0: switch (n) { default: r = 2; } } P("j09"); }
+{ B if (COND) r = 1; else while (k) { switch (k) { case 1: r = 2; } } P("j10"); }
+{ B if (COND) r = 1; else for (;;) { switch (k) { default: r = 2; } break; } P("j11"); }
