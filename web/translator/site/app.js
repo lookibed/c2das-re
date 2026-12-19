@@ -116,7 +116,6 @@
   function convert(edit) {
     if (dead) { status(dead, true); return; }
     if (!queue || !current) return;
-    status('translating...');
     if (edit) queue.later(request); else queue.submit(request());
   }
 
@@ -305,7 +304,7 @@
       queue = R.createQueue({ FS: m.FS, now: function () { return performance.now(); },
         setTimeout: setTimeout.bind(window), clearTimeout: clearTimeout.bind(window),
         hidden: function () { return document.hidden; }, debounceMs: EDIT_MS, deadlineMs: DEADLINE_MS,
-        onAnswer: answered,
+        onSend: function () { status('translating...'); }, onAnswer: answered,
         onTimeout: function () { status(dead || 'the translator did not answer in ' + DEADLINE_MS / 1000 + ' s; change a knob or the C to try again', true); } });
       // the warm-up (owner decision 5): this first conversion, of the example shown, takes the cold
       // start, so the user's first edit or knob change is a warm request
