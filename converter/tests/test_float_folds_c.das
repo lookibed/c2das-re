@@ -127,5 +127,8 @@ def test_float_folds_c(t : T?) {
     t |> run("an integer condition clang folds in the FENV_ROUND direction - an if's or a switch's whole, a ?: value's, the left operand of && and ||, a right one in a branch folding to its identity - takes the folded path - a switch's where clang cuts its body to the reached statements, with a break in a skipped case, a loop or nested switch in the taken one, fall-through, a default, no label at all; an if's past a case or default of a switch nested in the dropped arm; a while, do or for condition, a ! value, a floating condition, a label in the dropped arm, a switch whose taken case holds a break under an if, skips a declaration, falls out past one, or meets a label after its break, a side effect, FENV_ACCESS ON and FE_DYNAMIC leave it to run time, to nearest, as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_conditions")
     }
+    t |> run("`a * b - c`, `a * b + c`, `c - a * b` and `x += a * b` round twice, double and float, a const array's element operand among them, as the native build, which never contracts, on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "fp_contract")
+    }
     rmdir_rec(work_root)
 }

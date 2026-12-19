@@ -116,7 +116,7 @@ The lanes are perf's (`perf/ARCHITECTURE.md` section 2), built by `perf/perf_lan
 module `perf/run.das` builds its kernels' lanes with:
 
 - `native`: the C files the harness's program manifest `work/<runs>.program.json` lists, in its
-  order, built by the pinned clang at `-O3 -w -funsigned-char` (with `-lm`). A missing or refused
+  order, built by the pinned clang at `-O3 -ffp-contract=off -w -funsigned-char` (with `-lm`). A missing or refused
   manifest is the lane's reason. An earlier build is reused while `<binary>.key` holds the command,
   each `.c` and `.h` file of the C files' folders with its size and text hash, and the binary's
   size and mtime (`native_build_key`), as the exe and AOT lanes reuse theirs
