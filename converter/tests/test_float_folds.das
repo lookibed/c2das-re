@@ -150,14 +150,24 @@ def test_float_folds(t : T?) {
     t |> run("const integer locals of conversions and shifts clang folds, a `_Bool` from a floating constant among them in a unit spelling FENV_ROUND, convert and read as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_int")
     }
-    t |> run("a function's long double const scalars and constant aggregates fold as the double they are in each FENV_ROUND direction, a sizeof of the type 8, an inexact one under FENV_ACCESS ON computed at run time as its double twin, a long double comparison under FE_UPWARD folded to a `_Bool` read, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
+    t |> run("a function's long double const scalars and constant aggregates fold as the double they are in each FENV_ROUND direction, a sizeof of the type 8, an inexact one under FENV_ACCESS ON computed at run time as its double twin, a comparison of long double literals under FE_UPWARD folded to a `_Bool` read among them, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_long_double")
     }
     t |> run("a const integer local whose initializer clang folds in a FENV_ROUND direction - a conversion of a floating `?:` to unsigned among them - reads as the fold beside its double twin, an inexact one under FENV_ACCESS ON computed at run time, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_int_reads")
     }
+    t |> run("an integer constant expression with a long double operand - an enumerator, an array bound, a case label - the layout of the type as an array bound and in an expression, and a long double literal under each FENV_ROUND direction, FENV_ACCESS ON or not, are the -mlong-double-64 native build's on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_ld64")
+    }
+    t |> run("the predefined long double macros held against the type's size - a _Static_assert, __builtin_choose_expr, an enumerator, a static - read as values and tested in an `#if`, and a union chosen by them, are the -mlong-double-64 native build's on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_ld_macros")
+        tiers_native(t, work_root, "float_folds_ld_union")
+    }
     t |> run("a const enum local whose initializer clang folds in a FENV_ROUND direction reads as the fold, an inexact one under FENV_ACCESS ON computed at run time, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_enum_reads")
+    }
+    t |> run("`a * b - c`, `a * b + c`, `c - a * b` and `x += a * b` round twice, double and float, a const array's element operand among them, as the native build, which never contracts, on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "fp_contract")
     }
     rmdir_rec(work_root)
 }
@@ -253,6 +263,20 @@ def test_fp_kept_text(t : T?) {
             t |> equal(run_tier(res.das_path, tier, path_join(work_root, "hosted_{tier}"), out, CONVERTED_MODULES), 0, out)
             t |> equal(program_lines(out), native.output, tier)
         }
+    }
+    rmdir_rec(work_root)
+}
+
+[test]
+def test_copysign_quiet_compares(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_copysign_cmp", dir_error)
+    t |> equal(dir_error, "")
+    t |> run("`__builtin_copysign`, `f` and `l` give the first operand's magnitude the second's sign, a zero's and a NaN's included; the quiet comparisons `__builtin_isgreater`, `isgreaterequal`, `isless`, `islessequal`, `islessgreater` and `isunordered` are 0 or 1 with a NaN operand, run-time and constant operands of each floating type, mixed operands converted; a call of constant operands is clang's fold, a negated NaN's sign and each FENV_ROUND direction its, no inexact one under FENV_ACCESS ON, as natively on the four tiers (Dumper C: `test_float_folds_c.das`)") @(t : T?) {
+        tiers_native(t, work_root, "builtin_copysign_cmp")
+    }
+    t |> run("a copysign or quiet-comparison call clang folds over a `long double` operand is the `double` fold, a negated NaN's sign and each FENV_ROUND direction its, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "builtin_copysign_cmp_ld")
     }
     rmdir_rec(work_root)
 }

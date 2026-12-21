@@ -795,6 +795,166 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("void f(int T) \{ void g(int T); \}\n", "S30-b15 accepted", ""),
     ("typedef int T; void f(T x) \{ int T; \}\n", "S30-b16 accepted", ""),
     ("void f(enum \{ A \} x) \{ int y = A; \}\n", "S30-b17 accepted", ""),
+    ("int g(a) int a; \{ int a; return a; \}\n", "NL-c01 1:23: redefinition of 'a'", "error: t.c:1:23: redefinition of 'a'"),
+    ("int g(g) int g; \{ int g = 1; return g; \}\n", "NL-c02 1:23: redefinition of 'g'", "error: t.c:1:23: redefinition of 'g'"),
+    ("void f(int x) \{ int x; \}\n", "NL-c03 1:21: redefinition of 'x'", "error: t.c:1:21: redefinition of 'x'"),
+    ("int f(void) \{ int a; int a; return a; \}\n", "NL-c04 1:26: redefinition of 'a'", "error: t.c:1:26: redefinition of 'a'"),
+    ("int (*f(int a))(int b) \{ int a; return 0; \}\n", "NL-c10 1:30: redefinition of 'a'", "error: t.c:1:30: redefinition of 'a'"),
+    ("void f(int x) \{ extern int x; \}\n", "NL-c11 1:28: extern declaration of 'x' follows non-extern declaration", "error: t.c:1:28: extern declaration of 'x' follows non-extern declaration"),
+    ("void f(int x) \{ static int x; \}\n", "NL-c12 1:28: redefinition of 'x'", "error: t.c:1:28: redefinition of 'x'"),
+    ("void f(int x) \{ int x(void); \}\n", "NL-c13 1:21: redefinition of 'x' as different kind of symbol", "error: t.c:1:21: redefinition of 'x' as different kind of symbol"),
+    ("typedef int T; void f(T T) \{ int T; \}\n", "NL-c16 1:34: redefinition of 'T'", "error: t.c:1:34: redefinition of 'T'"),
+    ("typedef int T; int g(a) T a; \{ int a; return a; \}\n", "NL-c17 1:36: redefinition of 'a'", "error: t.c:1:36: redefinition of 'a'"),
+    ("int f(void) \{ extern int a; int a; return a; \}\n", "NL-c19 1:33: non-extern declaration of 'a' follows extern declaration", "error: t.c:1:33: non-extern declaration of 'a' follows extern declaration"),
+    ("int f(void) \{ int a; extern int a; return a; \}\n", "NL-c20 1:33: extern declaration of 'a' follows non-extern declaration", "error: t.c:1:33: extern declaration of 'a' follows non-extern declaration"),
+    ("int f(int f) \{ int f; return 0; \}\n", "NL-c23 1:20: redefinition of 'f'", "error: t.c:1:20: redefinition of 'f'"),
+    ("void f(int x, int y) \{ int y; \}\n", "NL-c24 1:28: redefinition of 'y'", "error: t.c:1:28: redefinition of 'y'"),
+    ("void f(int x) \{ int a, x; \}\n", "NL-c25 1:24: redefinition of 'x'", "error: t.c:1:24: redefinition of 'x'"),
+    ("void f(int x) \{ int x = x; \}\n", "NL-c29 1:21: redefinition of 'x'", "error: t.c:1:21: redefinition of 'x'"),
+    ("void f(int x) \{ register int x; \}\n", "NL-c30 1:30: redefinition of 'x'", "error: t.c:1:30: redefinition of 'x'"),
+    ("int f(void) \{ static int a; static int a; return a; \}\n", "NL-c31 1:40: redefinition of 'a'", "error: t.c:1:40: redefinition of 'a'"),
+    ("void f(void) \{ for (int i = 0, i = 1; ;) ; \}\n", "NL-c33 1:32: redefinition of 'i'", "error: t.c:1:32: redefinition of 'i'"),
+    ("int f(void) \{ extern int a; int a(void); return 0; \}\n", "NL-c34 1:33: redefinition of 'a' as different kind of symbol", "error: t.c:1:33: redefinition of 'a' as different kind of symbol"),
+    ("int f(void) \{ int a; int a(void); return 0; \}\n", "NL-c35 1:26: redefinition of 'a' as different kind of symbol", "error: t.c:1:26: redefinition of 'a' as different kind of symbol"),
+    ("void f(int x) \{ _Static_assert(1, \"\"); int x; \}\n", "NL-c40 1:44: redefinition of 'x'", "error: t.c:1:44: redefinition of 'x'"),
+    ("void f(int *x) \{ int *x; \}\n", "NL-c45 1:23: redefinition of 'x'", "error: t.c:1:23: redefinition of 'x'"),
+    ("void f(int x[3]) \{ int *x; \}\n", "NL-c46 1:25: redefinition of 'x'", "error: t.c:1:25: redefinition of 'x'"),
+    ("int f(void) \{ int a; int a; return a; \} int y = ;\n", "NL-o2 1:26: redefinition of 'a'", "error: t.c:1:26: redefinition of 'a'"),
+    ("int f(void) \{ static int a; extern int a; return a; \}\n", "NL-s02 1:40: non-static declaration of 'a' follows static declaration", "error: t.c:1:40: non-static declaration of 'a' follows static declaration"),
+    ("int f(void) \{ extern int a; static int a; return a; \}\n", "NL-s03 1:40: static declaration of 'a' follows non-static declaration", "error: t.c:1:40: static declaration of 'a' follows non-static declaration"),
+    ("int f(void) \{ int g(void); int g; return 0; \}\n", "NL-s10 1:32: redefinition of 'g' as different kind of symbol", "error: t.c:1:32: redefinition of 'g' as different kind of symbol"),
+    ("int f(void) \{ int g(void); extern int g; return 0; \}\n", "NL-s11 1:39: redefinition of 'g' as different kind of symbol", "error: t.c:1:39: redefinition of 'g' as different kind of symbol"),
+    ("int f(int x) \{ switch (x) \{ case 1: ; int a; case 2: ; int a; \} return 0; \}\n", "NL-s16 1:60: redefinition of 'a'", "error: t.c:1:60: redefinition of 'a'"),
+    ("void f(int g(void)) \{ int g(void); \}\n", "NL-s19 1:27: redefinition of 'g' as different kind of symbol", "error: t.c:1:27: redefinition of 'g' as different kind of symbol"),
+    ("int x; int f(void) \{ int x; extern int x; return 0; \}\n", "NL-s26 1:40: extern declaration of 'x' follows non-extern declaration", "error: t.c:1:40: extern declaration of 'x' follows non-extern declaration"),
+    ("void c(int *); int f(void) \{ int a __attribute__((cleanup(c))) = 0; int a; return 0; \}\n", "NL-s27 1:73: redefinition of 'a'", "error: t.c:1:73: redefinition of 'a'"),
+    ("int f(int x) \{ extern int x(void); return 0; \}\n", "NL-s31 1:27: redefinition of 'x' as different kind of symbol", "error: t.c:1:27: redefinition of 'x' as different kind of symbol"),
+    ("int f(void) \{ int (a); int a; return 0; \}\n", "NL-s32 1:28: redefinition of 'a'", "error: t.c:1:28: redefinition of 'a'"),
+    ("int f(void) \{ static int a; int a; return a; \}\n", "NL-s34 1:33: non-static declaration of 'a' follows static declaration", "error: t.c:1:33: non-static declaration of 'a' follows static declaration"),
+    ("int f(void) \{ int a; static int a; return a; \}\n", "NL-s35 1:33: redefinition of 'a'", "error: t.c:1:33: redefinition of 'a'"),
+    ("void f(int n, int a[n]) \{ int n; \}\n", "NL-s37 1:31: redefinition of 'n'", "error: t.c:1:31: redefinition of 'n'"),
+    ("int f(void) \{ int a; __typeof__(a) a; return 0; \}\n", "NL-s38 1:36: redefinition of 'a'", "error: t.c:1:36: redefinition of 'a'"),
+    ("int f(void) \{ extern int a; int a = 1; return a; \}\n", "NL-s43 1:33: non-extern declaration of 'a' follows extern declaration", "error: t.c:1:33: non-extern declaration of 'a' follows extern declaration"),
+    ("int f(void) \{ _Thread_local static int a; extern _Thread_local int a; return 0; \}\n", "NL-s44 1:68: non-static declaration of 'a' follows static declaration", "error: t.c:1:68: non-static declaration of 'a' follows static declaration"),
+    ("int f(int x, ...) \{ int x; return 0; \}\n", "NL-s46 1:25: redefinition of 'x'", "error: t.c:1:25: redefinition of 'x'"),
+    ("int f(void) \{ static int a; static int a = 1; return a; \}\n", "NL-s47 1:40: redefinition of 'a'", "error: t.c:1:40: redefinition of 'a'"),
+    ("int f(void) \{ extern int a; extern int a; int a; return a; \}\n", "NL-s48 1:47: non-extern declaration of 'a' follows extern declaration", "error: t.c:1:47: non-extern declaration of 'a' follows extern declaration"),
+    ("void f(int x) \{ int y; extern int x; \}\n", "NL-s49 1:35: extern declaration of 'x' follows non-extern declaration", "error: t.c:1:35: extern declaration of 'x' follows non-extern declaration"),
+    ("void f(int x) \{ int x @ \}\n", "NL-d1 1:21: redefinition of 'x'", "error: t.c:1:21: redefinition of 'x'"),
+    ("void f(int x) \{ int x int \}\n", "NL-d2 1:21: redefinition of 'x'", "error: t.c:1:21: redefinition of 'x'"),
+    ("void f(int x) \{ struct S \{ int a; \} int x @ \}\n", "NL-e1 1:36: expected ';' after struct", "error: t.c:1:36: expected ';' after struct"),
+    ("int f(void) \{ int a; int a(void) @ \}\n", "NL-e2 1:26: redefinition of 'a' as different kind of symbol", "error: t.c:1:26: redefinition of 'a' as different kind of symbol"),
+    ("int f(void) \{ static int a; int a int b; \}\n", "NL-e3 1:33: non-static declaration of 'a' follows static declaration", "error: t.c:1:33: non-static declaration of 'a' follows static declaration"),
+    ("int f(void) \{ extern int a; int (a)(void) @ \}\n", "NL-e4 1:34: redefinition of 'a' as different kind of symbol", "error: t.c:1:34: redefinition of 'a' as different kind of symbol"),
+    ("void f(int x) \{ int x[2]; \}\n", "NL-c36 1:21: redefinition of 'x' with a different type: 'int[2]' vs 'int'", "error: t.c:1:21: redefinition of 'x'"),
+    ("void f(int x) \{ long x; \}\n", "NL-c41 1:22: redefinition of 'x' with a different type: 'long' vs 'int'", "error: t.c:1:22: redefinition of 'x'"),
+    ("int f(void) \{ int a; long a; return 0; \}\n", "NL-c42 1:27: redefinition of 'a' with a different type: 'long' vs 'int'", "error: t.c:1:27: redefinition of 'a'"),
+    ("int g(a) int a; \{ char a; return 0; \}\n", "NL-c43 1:24: redefinition of 'a' with a different type: 'char' vs 'int'", "error: t.c:1:24: redefinition of 'a'"),
+    ("void f(int x) \{ const int x = 1; \}\n", "NL-c44 1:27: redefinition of 'x' with a different type: 'const int' vs 'int'", "error: t.c:1:27: redefinition of 'x'"),
+    ("void f(int g(void)) \{ int g; \}\n", "NL-s18 1:27: redefinition of 'g' with a different type: 'int' vs 'int (*)(void)'", "error: t.c:1:27: redefinition of 'g'"),
+    ("void f(int x) \{ struct S \{ int a; \} x int; \}\n", "NL-d3 1:37: redefinition of 'x' with a different type: 'struct S' vs 'int'", "error: t.c:1:37: redefinition of 'x'"),
+    ("void f(int x) \{ \{ int x; \} \}\n", "NL-c05 accepted", ""),
+    ("void f(int x) \{ for (int x = 0; x < 1; x++) ; \}\n", "NL-c06 accepted", ""),
+    ("void f(int x) \{ (void)(\{ int x = 1; x; \}); \}\n", "NL-c07 accepted", ""),
+    ("void f(void (*cb)(int x)) \{ int x; \}\n", "NL-c08 accepted", ""),
+    ("int (*f(int a))(int b) \{ int b; return 0; \}\n", "NL-c09 accepted", ""),
+    ("int f(void) \{ extern int a; extern int a; return a; \}\n", "NL-c18 accepted", ""),
+    ("void f(int x) \{ if (x) \{ int x; \} \}\n", "NL-c21 accepted", ""),
+    ("void f(int x) \{ struct x \{ int m; \} s; x: ; \}\n", "NL-c22 accepted", ""),
+    ("int g(a) int a; \{ \{ int a; \} return a; \}\n", "NL-c27 accepted", ""),
+    ("void f(int x) \{ void g(int x); \}\n", "NL-c28 accepted", ""),
+    ("int f(void) \{ int g(void); int g(void); return 0; \}\n", "NL-c37 accepted", ""),
+    ("int f(void) \{ typedef int T; typedef int T; return 0; \}\n", "NL-c38 accepted", ""),
+    ("static int a; int f(void) \{ extern int a; extern int a; return a; \}\n", "NL-s01 accepted", ""),
+    ("int f(void) \{ for (int i = 0;;) \{ int i; \} \}\n", "NL-s04 accepted", ""),
+    ("int f(void) \{ for (int i = 0; i < 1; i++) ; for (int i = 0; i < 1; i++) ; return 0; \}\n", "NL-s06 accepted", ""),
+    ("int f(void) \{ int i; for (int i = 0; i < 1; i++) ; return i; \}\n", "NL-s07 accepted", ""),
+    ("int f(void) \{ struct \{ int a; \} s; int a; return s.a + a; \}\n", "NL-s14 accepted", ""),
+    ("int f(void) \{ struct a \{ int a; \} a; return 0; \}\n", "NL-s15 accepted", ""),
+    ("int f(int x) \{ switch (x) \{ int a; case 1: \{ int a; \} \} return 0; \}\n", "NL-s17 accepted", ""),
+    ("void f(int x) \{ typedef void (*F)(int x); int (*p)(int x); \}\n", "NL-s20 accepted", ""),
+    ("static int a; static int a; int b; int b; extern int b;\n", "NL-s21 accepted", ""),
+    ("int f(void) \{ int a; \{ extern int a; \} return a; \}\n", "NL-s25 accepted", ""),
+    ("int f(void) \{ enum E \{ A \}; enum E e; int E = 0; return E + e; \}\n", "NL-s29 accepted", ""),
+    ("int f(void) \{ int a; int b = sizeof(struct \{ int a; \}); return a + b; \}\n", "NL-s33 accepted", ""),
+    ("int f(void) \{ extern int g(void); int g(void); static int h; return 0; \}\n", "NL-s36 accepted", ""),
+    ("int f(void) \{ int a = (\{ int a = 1; a; \}); return a; \}\n", "NL-s40 accepted", ""),
+    ("int f(void) \{ void g(); void g(int); return 0; \}\n", "NL-s41 accepted", ""),
+    ("int f(void) \{ extern int a[]; extern int a[3]; return 0; \}\n", "NL-s42 accepted", ""),
+    ("int f(void) \{ int g(void); \{ int g; \} return 0; \}\n", "NL-s45 accepted", ""),
+    ("int f(void) \{ extern int a; extern int a; int b; static int a; return 0; \}\n", "NL-n66 1:61: static declaration of 'a' follows non-static declaration", "error: t.c:1:61: static declaration of 'a' follows non-static declaration"),
+    ("int f(void) \{ extern int a; static int a = 1; return 0; \}\n", "NL-m27 1:40: static declaration of 'a' follows non-static declaration", "error: t.c:1:40: static declaration of 'a' follows non-static declaration"),
+    ("int f(void) \{ static _Thread_local int a; static int a; return 0; \}\n", "NL-m44 1:54: redefinition of 'a'", "error: t.c:1:54: redefinition of 'a'"),
+    ("int f(void) \{ int A; enum \{ A \}; return 0; \}\n", "NL-n15 1:29: redefinition of 'A'", "error: t.c:1:29: redefinition of 'A'"),
+    ("int f(void) \{ enum \{ A \}; int A; return 0; \}\n", "NL-n14 1:31: redefinition of 'A' as different kind of symbol", "error: t.c:1:31: redefinition of 'A' as different kind of symbol"),
+    ("int f(void) \{ enum \{ A \}; enum \{ A \}; return 0; \}\n", "NL-n16 1:34: redefinition of enumerator 'A'", "error: t.c:1:34: redefinition of enumerator 'A'"),
+    ("int f(void) \{ typedef int T; int T; return 0; \}\n", "NL-n11 1:34: redefinition of 'T' as different kind of symbol", "error: t.c:1:34: redefinition of 'T' as different kind of symbol"),
+    ("int f(void) \{ int a, a; return 0; \}\n", "NL-n01 1:22: redefinition of 'a'", "error: t.c:1:22: redefinition of 'a'"),
+    ("int f(void) \{ static int a, a; return 0; \}\n", "NL-n05 1:29: redefinition of 'a'", "error: t.c:1:29: redefinition of 'a'"),
+    ("int f(void) \{ int a, a(void); return 0; \}\n", "NL-n08 1:22: redefinition of 'a' as different kind of symbol", "error: t.c:1:22: redefinition of 'a' as different kind of symbol"),
+    ("void f(void) \{ int x; int (*p)(int x) = 0; int x; \}\n", "NL-n44 1:48: redefinition of 'x'", "error: t.c:1:48: redefinition of 'x'"),
+    ("int f(void) \{ for (static int i, i;;) ; \}\n", "NL-m02 1:34: redefinition of 'i'", "error: t.c:1:34: redefinition of 'i'"),
+    ("int f(int x) \{ switch (x) \{ case 1: ; int y; break; default: ; int y; \} return 0; \}\n", "NL-n24 1:68: redefinition of 'y'", "error: t.c:1:68: redefinition of 'y'"),
+    ("int f(void) \{ int a; L: int a; return 0; \}\n", "NL-n25 1:29: redefinition of 'a'", "error: t.c:1:29: redefinition of 'a'"),
+    ("int f(void) \{ int a; int b = (\{ int a = 1; a; \}), a; return b; \}\n", "NL-n20 1:51: redefinition of 'a'", "error: t.c:1:51: redefinition of 'a'"),
+    ("int f(int x) \{ int y = (\{ int x = 1; x; \}); int x; return y; \}\n", "NL-n21 1:49: redefinition of 'x'", "error: t.c:1:49: redefinition of 'x'"),
+    ("int f(void) \{ int a; \{ int b; \} int a; return 0; \}\n", "NL-n37 1:37: redefinition of 'a'", "error: t.c:1:37: redefinition of 'a'"),
+    ("int f(void) \{ int a; \{ extern int a; \} int a; return 0; \}\n", "NL-n38 1:44: redefinition of 'a'", "error: t.c:1:44: redefinition of 'a'"),
+    ("int f(void) \{ extern int a; \{ extern int a; int a; \} return 0; \}\n", "NL-m22 1:49: non-extern declaration of 'a' follows extern declaration", "error: t.c:1:49: non-extern declaration of 'a' follows extern declaration"),
+    ("int f(void) \{ extern int a; \{ static int a; extern int a; \} return 0; \}\n", "NL-m87 1:56: non-static declaration of 'a' follows static declaration", "error: t.c:1:56: non-static declaration of 'a' follows static declaration"),
+    ("int f(int x) \{ extern int y; \{ int x; extern int y; \} int y; return 0; \}\n", "NL-m88 1:59: non-extern declaration of 'y' follows extern declaration", "error: t.c:1:59: non-extern declaration of 'y' follows extern declaration"),
+    ("int f(void) \{ int a; extern int a = 1; return 0; \}\n", "NL-n59 1:33: extern declaration of 'a' follows non-extern declaration", "error: t.c:1:33: extern declaration of 'a' follows non-extern declaration"),
+    ("int f(void) \{ int a; int ; int a; return 0; \}\n", "NL-n72 1:32: redefinition of 'a'", "error: t.c:1:32: redefinition of 'a'"),
+    ("int f(void) \{ int a; int a \}\n", "NL-n67 1:26: redefinition of 'a'", "error: t.c:1:26: redefinition of 'a'"),
+    ("int f(void) \{ int a; int a\n", "NL-n71 1:26: redefinition of 'a'", "error: t.c:1:26: redefinition of 'a'"),
+    ("int f(void) \{ int a; extern int b; int b; int a; return 0; \}\n", "NL-m59 1:40: non-extern declaration of 'b' follows extern declaration", "error: t.c:1:40: non-extern declaration of 'b' follows extern declaration"),
+    ("int f(void)\n\{\n  int a;\n  int\n    a;\n  return 0;\n\}\n", "NL-n76 5:5: redefinition of 'a'", "error: t.c:5:5: redefinition of 'a'"),
+    ("typedef int T; int f(void) \{ T T, U; return 0; \}\n", "NL-m53 accepted", ""),
+    ("int f(void) \{ extern int a, a; return a; \}\n", "NL-n03 accepted", ""),
+    ("int f(void) \{ typedef int a, a; return 0; \}\n", "NL-n10 accepted", ""),
+    ("int f(void) \{ int g(int a), a; return 0; \}\n", "NL-n45 accepted", ""),
+    ("int f(void) \{ int a, g(int a); return 0; \}\n", "NL-n46 accepted", ""),
+    ("int f(void) \{ for (extern int i, i;;) ; \}\n", "NL-m01 accepted", ""),
+    ("int f(void) \{ for (int i;;) \{ extern int i; \} \}\n", "NL-m03 accepted", ""),
+    ("int f(void) \{ for (extern int i;;) ; \}\n", "NL-n32 accepted", ""),
+    ("int f(int x) \{ switch (x) \{ int x; case 1: ; \} return 0; \}\n", "NL-n23 accepted", ""),
+    ("int f(void) \{ \{ extern int a; \} int a; return a; \}\n", "NL-n39 accepted", ""),
+    ("int f(void) \{ typedef int T; \{ typedef long T; \} typedef int T; return 0; \}\n", "NL-m50 accepted", ""),
+    ("int f(void) \{ typedef int T; \{ int T; \} T y = 0; return y; \}\n", "NL-n13 accepted", ""),
+    ("static int a; int f(void) \{ int a; \{ extern int a; \} return a; \}\n", "NL-n49 accepted", ""),
+    ("int f(void) \{ static int a; \{ extern int a; \} return a; \}\n", "NL-n60 accepted", ""),
+    ("int f(void) \{ int f; return f; \}\n", "NL-n62 accepted", ""),
+    ("int f(void) \{ int a = (\{ int b = 0; b; \}), b; return a + b; \}\n", "NL-m21 accepted", ""),
+    ("typedef int F(void); void g(void) \{ F f; F f; \}\n", "NL-a23 accepted", ""),
+    ("typedef int F(void); void g(void) \{ F f; int f(void); \}\n", "NL-a24 accepted", ""),
+    ("typedef int F(void); void g(void) \{ extern F f; F f; \}\n", "NL-a25 accepted", ""),
+    ("int h(void); void g(void) \{ __typeof__(h) k; __typeof__(h) k; \}\n", "NL-a26 accepted", ""),
+    ("typedef int F(void); void g(void) \{ F f; extern F f; \}\n", "NL-a47 accepted", ""),
+    ("typedef int F(void); void g(void) \{ F (f); F f; \}\n", "NL-b11 accepted", ""),
+    ("typedef int F(void); typedef F G; void g(void) \{ G f; G f; \}\n", "NL-p08 accepted", ""),
+    ("int h(void); void g(void) \{ __typeof__((h)) k; typeof(h) k; \}\n", "NL-p09 accepted", ""),
+    ("int h(void) \{ return 0; \} void g(void) \{ __typeof__(h) k; __typeof__(h) k; \}\n", "NL-p25 accepted", ""),
+    ("int h(a) int a; \{ return a; \} void g(void) \{ __typeof__(h) k; __typeof__(h) k; \}\n", "NL-p26 accepted", ""),
+    ("typedef int F(void); void g(void) \{ __typeof__(F) k; __typeof__(F) k; \}\n", "NL-p07 accepted", ""),
+    ("void g(void) \{ __typeof__(int (void)) k; __typeof__(int (void)) k; \}\n", "NL-p36 accepted", ""),
+    ("typedef int F(void); void g(void) \{ F f; __typeof__(f) k; __typeof__(f) k; \}\n", "NL-p37 accepted", ""),
+    ("typedef int F(void); void g(void) \{ F extern f; F f; \}\n", "NL-p60 accepted", ""),
+    ("typedef int F(void); void g(void) \{ F f; int f; \}\n", "NL-r31 1:46: redefinition of 'f' as different kind of symbol", "error: t.c:1:46: redefinition of 'f' as different kind of symbol"),
+    ("typedef int F(void); void g(void) \{ int f; F f; \}\n", "NL-b09 1:46: redefinition of 'f' as different kind of symbol", "error: t.c:1:46: redefinition of 'f' as different kind of symbol"),
+    ("typedef int F(void); void g(int f) \{ F f; \}\n", "NL-b10 1:40: redefinition of 'f' as different kind of symbol", "error: t.c:1:40: redefinition of 'f' as different kind of symbol"),
+    ("int h(void); void g(void) \{ __typeof__(h) k; int k; \}\n", "NL-b30 1:50: redefinition of 'k' as different kind of symbol", "error: t.c:1:50: redefinition of 'k' as different kind of symbol"),
+    ("typedef int F(void); void g(void) \{ F f; F f @ \}\n", "NL-b07 1:45: expected ';' at end of declaration", "error: t.c:1:45: expected ';' at end of declaration"),
+    ("typedef int F(void); void g(void) \{ F f; F *f; \}\n", "NL-p02 1:45: redefinition of 'f' as different kind of symbol", "error: t.c:1:45: redefinition of 'f' as different kind of symbol"),
+    ("typedef int F(void); void g(void) \{ F f; F *f @ \}\n", "NL-p41 1:45: redefinition of 'f' as different kind of symbol", "error: t.c:1:45: redefinition of 'f' as different kind of symbol"),
+    ("typedef int F(void); typedef F *P; void g(void) \{ P p; P p; \}\n", "NL-p39 1:58: redefinition of 'p'", "error: t.c:1:58: redefinition of 'p'"),
+    ("int h(void); void g(void) \{ int h; __typeof__(h) k; __typeof__(h) k; \}\n", "NL-p13 1:67: redefinition of 'k'", "error: t.c:1:67: redefinition of 'k'"),
+    ("void g(void) \{ __typeof__(1 + 1) k; __typeof__(1 + 1) k; \}\n", "NL-p06 accepted (clang 1:55: redefinition of 'k' - typeof of an expression the parser cannot type)", ""),
+    ("int (*fp)(void); void g(void) \{ __typeof__(*fp) k; __typeof__(*fp) k; \}\n", "NL-t01 accepted", ""),
+    ("int (*fp)(void); void g(void) \{ __typeof__(*fp) k; int k; \}\n", "NL-t02 accepted (clang 1:56: redefinition of 'k' as different kind of symbol - typeof of an expression the parser cannot type)", ""),
+    ("int (*fp)(void); typedef __typeof__(*fp) T; void g(void) \{ T k; T k; \}\n", "NL-t16 accepted", ""),
+    ("int (*fp)(void); void g(void) \{ __typeof__(*fp) h; __typeof__(h) k; __typeof__(h) k; \}\n", "NL-t17 accepted", ""),
+    ("int (*fp)(void); void g(void) \{ typedef int k; __typeof__(*fp) k; \}\n", "NL-t06 1:64: redefinition of 'k' as different kind of symbol", "error: t.c:1:64: redefinition of 'k' as different kind of symbol"),
+    ("int x; void g(void) \{ __typeof__(x) k; __typeof__(x) k; \}\n", "NL-t12 1:54: redefinition of 'k'", "error: t.c:1:54: redefinition of 'k'"),
     ("struct S \{ const : 3; int y; \};\n", "S30-m1 1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:18: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
     ("struct S \{ int x; const : 3, y : 2; \};\n", "S30-m2 1:25: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:25: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
     ("struct S \{ volatile : 1; \};\n", "S30-m3 1:21: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int", "error: t.c:1:21: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int"),
@@ -954,14 +1114,14 @@ let private CLANG_UNIT_ROWS = fixed_array(
     ("void w(foo\n", "S30-i15 1:8: unknown type name 'foo'", "error: t.c:1:8: expected a parameter declaration, got 'foo'"),
     ("int f(a\n", "S30-i16 1:7: unknown type name 'a'", "error: t.c:1:7: expected a parameter declaration, got 'a'"))
 
-// the unit `text` named `t.c` with no typedef name declared before it
-def private bare_unit(text : string; lr : bool) : string {
+// the unit `text` named `t.c`, read for the msvc target when `msvc`, with no typedef name declared before it
+def private bare_unit(text : string; lr : bool; msvc : bool = false) : string {
     var p : CLrParser
-    c_parser_open_text(p.lexer.cp, text, "t.c")
+    c_parser_open_text(p.lexer.cp, text, "t.c", msvc)
     return unit_dump(p, lr)
 }
 
-[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, an old-style declaration list's enumerators its body does not see, a block item of attributes alone before an ordinary name and its look-alikes elsewhere, a parameter list whose first name no `,` or `)` follows (an unknown type name, not an identifier list), a `typeof` with no `(`, a tag's body the end of input ends, names redeclared after an inner scope closed, enumerator redefinitions, `_Atomic(` types, parameters' refused words, untyped parameters and block items, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)`, `]`, builtin's `,` or expression, read as text and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
+[test(description = "units with clang's verdict in the row - a typedef cut at the end, `__extension__` before a typedef name and compound literals after a statement, old-style declarators followed by a token no body starts with, `_Alignas(` cut in a first declaration, a storage class in a declarator group inside a function body, an old-style declaration's refused specifier words, `__extension__` ending an old-style declaration list, an asm label or `=` after an old-style declarator, an unnamed bit-field with no type specifier, a bad byte where a declarator starts in a member or in a statement expression inside one, a definition's redefinition beside a parameter's `[*]` and an old-style declaration list's errors, an old-style declaration list's enumerators its body does not see, a block item of attributes alone before an ordinary name and its look-alikes elsewhere, a parameter list whose first name no `,` or `)` follows (an unknown type name, not an identifier list), a `typeof` with no `(`, a tag's body the end of input ends, names redeclared after an inner scope closed, enumerator redefinitions, `_Atomic(` types, parameters' refused words, untyped parameters and block items, a function body's declaration of a name its parameters bind (the body's outermost block is the parameter scope) and inner scopes that shadow it, a missing `;` after each construct clang names, a token where clang wants a function's body, a label's missing `:` and a missing `)`, `]`, builtin's `,` or expression, read as text, for the msvc target and through the preprocessor: both parsers give the row's error at clang's place, or take the unit with equal trees")]
 def test_lr_unit_clang_rows(t : T?) {
     for (row in CLANG_UNIT_ROWS) {
         let rd = bare_unit(row._0, false)
@@ -973,6 +1133,11 @@ def test_lr_unit_clang_rows(t : T?) {
             t |> success(starts_with(rd, "{row._2}\n"), "{row._1}: {slice(rd, 0, 200)}")
         }
     }
+    for (row in CLANG_MSVC_ROWS) {
+        let rd = bare_unit(row._0, false, true)
+        t |> equal(bare_unit(row._0, true, true), rd, row._1)
+        t |> success(starts_with(rd, "{row._2}\n"), "{row._1}: {slice(rd, 0, 200)}")
+    }
     for (row in CLANG_SOURCE_ROWS) {
         let rd = source_unit(row._0, false)
         t |> equal(source_unit(row._0, true), rd, row._1)
@@ -980,11 +1145,18 @@ def test_lr_unit_clang_rows(t : T?) {
     }
 }
 
+// units clang 22.1.8 `--target=x86_64-pc-windows-msvc` refuses, read for the msvc target
+let private CLANG_MSVC_ROWS = fixed_array(
+    ("int f(void) \{ extern int a; static int a = 1; return 0; \}\n", "MS-v27 1:40: non-extern declaration of 'a' follows extern declaration", "error: t.c:1:40: non-extern declaration of 'a' follows extern declaration"),
+    ("int f(void) \{ extern int a; static int a; return 0; \}\n", "MS-v28 1:40: non-extern declaration of 'a' follows extern declaration", "error: t.c:1:40: non-extern declaration of 'a' follows extern declaration"))
+
 // units clang 22.1.8 refuses as CLANG_UNIT_ROWS do, read through the preprocessor: a `;` missing after a macro
 // expansion, at the end of the expansion or of its call, or inside one where it made the next token too (S29-s), and a
 // label's `:`, a builtin's `,` or a type name after `sizeof` from one, or a tag's body
 // that one ends (S29-l, S29-k, S29-x, S29-g)
 let private CLANG_SOURCE_ROWS = fixed_array(
+    ("#define A a\nint f(void) \{ int a; int A; return 0; \}\n", "NL-n79 2:26: redefinition of 'a'", "error: main.c:2:26: redefinition of 'a'"),
+    ("#define DECL int a;\nint f(void) \{ DECL DECL return 0; \}\n", "NL-m36 2:20: redefinition of 'a'", "error: main.c:2:20: redefinition of 'a'"),
     ("#define E 1\nint x = E int y;\n", "S29-s35 2:10: expected ';' after top level declarator", "error: main.c:2:10: expected ';' after top level declarator"),
     ("#define D int x\nD int y;\n", "S29-s36 2:2: expected ';' after top level declarator", "error: main.c:2:2: expected ';' after top level declarator"),
     ("#define D int x int y\nD;\n", "S29-s37 2:1: expected ';' after top level declarator", "error: main.c:2:1: expected ';' after top level declarator"),
@@ -1042,6 +1214,20 @@ def test_lr_unit_equals_rd(t : T?) {
     }
     let total = length(TEXT_ROWS) + length(built) + length(SOURCE_ROWS) + length(DEFINITION_ROWS) + length(FILE_ROWS)
     to_log(LOG_INFO, "S8-COUNT unit {counts.x + counts.y}/{total} accepted={counts.x} refused={counts.y} differ={counts.z}\n")
+}
+
+[test(description = "the rows of test_c_parse_unit.das's test_expression_depth_after_held_error - an expression 513 nodes deep before and after a held asm goto refusal and a loop hint count's read error: the LR unit entry's error and side tables equal the RD parser's")]
+def test_lr_depth_after_held_error(t : T?) {
+    let deep = "a{repeat(" + a", 512)}"
+    let rows = fixed_array("int f(int a) \{ asm goto (\"nop\" : : : : l); l: return {deep}; \}\n",
+        "int f(int a) \{ int s = {deep}; asm goto (\"nop\" : : : : l); l: return s; \}\n",
+        "int f(int a) \{\n#pragma clang loop unroll_count(1e + 1)\n    for (;;) a = {deep};\n    return a;\n\}\n",
+        "int f(int a) \{\n    a = {deep};\n#pragma clang loop unroll_count(1e + 1)\n    for (;;) a++;\n    return a;\n\}\n")
+    var counts = int3(0)
+    for (text in rows) {
+        compare_row(t, text, source_unit(text, false), source_unit(text, true), counts)
+    }
+    t |> equal(counts, int3(0, 4, 0))
 }
 
 // typedef names shadowed and redeclared, each unit with clang 22.1.8's verdict (true: clang refuses
@@ -2272,7 +2458,7 @@ def private readings_digest(rows; reading : block<(text : string) : string>) : u
 // digest per input set
 let private READING_DIGESTS <- {
     "text" => 0xf0c6f6a9922bd409ul, "built" => 0x5834001762d66d5eul, "source" => 0xf08ecb7680e96211ul,
-    "definition" => 0xf79fd43ac23d4bdeul, "file" => 0x22036d03eeb7d4b3ul, "fixtures" => 0x2b4fd8131040b56dul,
+    "definition" => 0x1c3d64a7aa8f2448ul, "file" => 0x22036d03eeb7d4b3ul, "fixtures" => 0x2b4fd8131040b56dul,
     "program" => 0x97678e468ad26a29ul, "prefix" => 0x5ef8402b85f1acfaul, "seam" => 0x44a2f9be751171b7ul,
     "statements" => 0xaca8b300087d221eul, "expressions" => 0x55b51b5298997f77ul, "type names" => 0xc5be1c3dd1e704a8ul
 }

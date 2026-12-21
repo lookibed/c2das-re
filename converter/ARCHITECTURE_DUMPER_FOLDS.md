@@ -16,11 +16,10 @@ a static-storage variable with an initializer, in the initializer's cursor tree
 (`register_static_folds`), by the variable's instance (its location and how many variables there
 the walk met before, so a file included twice gives each inclusion its own), and the dump joins
 that tree to its own by position ([the join](#fold-join)). `long double` is `double`
-(`docs/c-ir-spec.md:65`), so its folds are `double`'s: a unit whose static initializers hold a
-`long double` node, or a `sizeof` or `_Alignof` (whose value the layout of `long double`
-sets: `sizeof(long double) << 40 >> 40` is 8), takes its folds from the parse with `-mlong-double-64`
-(`refold_static_folds`), never the 80-bit evaluation (`1.0L / 3.0L` upward is 0.33333333333333337, as the native build
-with `-mlong-double-64` gives).
+(`docs/c-ir-spec.md:65`), and every clang run of the unit lays it out so
+([the frontend flags](ARCHITECTURE_DUMPER_MACROS.md#predefined)), so its folds are `double`'s, never
+the 80-bit evaluation's: `1.0L / 3.0L` upward is 0.33333333333333337 and `sizeof(long double) << 40
+>> 40` is 8, as the native build with `-mlong-double-64` gives.
 
 The dump of a static initializer evaluates each node's C-IR as the program will, in the default
 mode (`default_value`: literals, `sizeof`, negation, the four operations and comparisons of
@@ -40,8 +39,7 @@ clang folds a static initializer alike with or without it; the unit's preprocess
 -E -dD` under the unit's flags), where clang's preprocessor writes every pragma as a line
 `#pragma STDC FENV_ACCESS ...` of its own, whatever spelled it (a directive across line
 continuations or tabs, a `_Pragma`, a macro stringizing one) and no other line so, is parsed again
-with each such line's `FENV_ACCESS` blanked and `long double` laid out as `double`
-(`refold_static_folds`); the `-E` run names the files as every clang pass of the unit does
+with each such line's `FENV_ACCESS` blanked (`refold_static_folds`); the `-E` run names the files as every clang pass of the unit does
 (`ARCHITECTURE_DUMPER_MACROS.md#file-macro`), and a line marker's name is read back as the
 converter reads clang's names (`clang_name`). Its fold trees are taken into the unit's by the order the two walks meet
 the program files' static-storage variables, where both meet as many and every node pair agrees in
@@ -111,13 +109,18 @@ initializer's](#static-folds) (`dump_local_initializer`), and dumps it as spelle
 a fold has none. Under `FENV_ACCESS ON` the evaluator folds no inexact operation and does fold an
 invalid one, as the build does: such a variable needs no parse with the pragma blanked, which [the
 refold](#static-folds) does for statics alone. An initializer holding a `long double` node, or a
-`sizeof` or `_Alignof` whose operand lays one out (`reads_long_double`), folds as its `double` twin
-does, both whether and to what: the parse with `long double` as `double` ([the refold](#static-folds))
-decides it, of the text as written where a pragma `FENV_ACCESS` is spelled, so an inexact operation
-there computes at run time (`const long double c = 1.0L / 3.0L` reads `0x1.5555555555556p-2` under
-`FE_UPWARD`, and `9007199254740992.0L + 1.0L` is computed under `FENV_ACCESS ON`). The two walks meet
-the program files' automatic `const` scalars and aggregates in one order, which pairs the trees;
-walks that part fail closed (`join_local_refolds`).
+`sizeof` or `_Alignof` of one, folds as its `double` twin does, both whether and to what, the
+libclang pass laying the type out as `double` ([the frontend flags](ARCHITECTURE_DUMPER_MACROS.md#predefined)):
+`const long double c = 1.0L / 3.0L` reads `0x1.5555555555556p-2` under `FE_UPWARD`, and
+`9007199254740992.0L + 1.0L` is computed under `FENV_ACCESS ON`.
+
+A call of `__builtin_copysign`, `f`, `l` or a quiet comparison (`__builtin_isgreater` to
+`__builtin_isunordered`) clang's evaluator folds, which the -O0 build stores as a constant in any
+function, constrained or not, is the literal of that fold (`register_fp_call_fold`, `fp_call_fold`):
+the NaN sign clang's `APFloat` gives, the `FENV_ROUND` direction, under `FENV_ACCESS ON` no inexact
+operation; over a `long double` operand it is the `double` twin's fold, the libclang pass laying
+the type out as `double`. One whose dumped operands are not the constants `constant_operand` reads
+is refused.
 
 ### An integer static initializer is clang's fold where das computes another value {#integer-folds}
 

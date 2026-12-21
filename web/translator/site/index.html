@@ -24,9 +24,10 @@
   <section class="hero">
     <h1>C to daslang, in your browser</h1>
     <p>c2das-re translates C into readable <a href="https://daslang.io">daslang</a>. Here its translator runs as WebAssembly:
-      each example's C is read by clang into c2das-re's C-IR when the page is built, and everything after that — the emitter,
+      the C is read by c2das-re's own C frontend, written in daslang, and everything after that — the emitter,
       the layout law, the readability forms, the knobs below — runs live in the page, compiled from c2das-re's own daslang to wasm64.
-      Change a knob and the module is spelled again. The Lua console runs Lua 5.4, translated from C by c2das-re and compiled to wasm.</p>
+      Edit the C or change a knob and the module is converted again. One C file per conversion, no headers of your own: the
+      frontend's embedded system headers only. The Lua console runs Lua 5.4, translated from C by c2das-re and compiled to wasm.</p>
   </section>
 
   <div class="toolbar">
@@ -47,7 +48,7 @@
 
   <div class="panes">
     <div class="pane">
-      <div class="pane-head"><span>C <span id="cfile"></span></span><span>read-only: editing your own C needs clang in the page (on the way)</span></div>
+      <div class="pane-head"><span>C <span id="cfile"></span></span><span>editable: converted in the page as you type</span></div>
       <div id="csrc"></div>
     </div>
     <div class="pane">
@@ -80,7 +81,8 @@
   </div>
 </main>
 <footer><div class="wrap" id="footer">
-  The page's CodeMirror (MIT) and daslang mode are daScript's (BSD-3). Lua is MIT.
+  C is converted in the browser by c2das-re's own C frontend (Dumper C): one file per request, no user headers,
+  the embedded system headers only. The page's CodeMirror (MIT) and daslang mode are daScript's (BSD-3). Lua is MIT.
 </div></footer>
 <script src="cm/codemirror.min.js"></script>
 <script src="cm/simple-mode.js"></script>
@@ -88,6 +90,7 @@
 <script src="cm/daslang-mode.js"></script>
 <script src="modes.js"></script>
 <script src="translator.js"></script>
+<script src="requests.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

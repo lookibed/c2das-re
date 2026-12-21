@@ -416,12 +416,13 @@ def test_nesting_bound(t : T?) {
         t |> success(parsed(nested("(", 255, "x", ")")) |> starts_with("(paren (paren"))
         t |> equal(parsed(nested("(", 256, "x", ")")), "error: t.c:1:257: nesting deeper than 256 levels is not parsed")
     }
-    t |> run("a ladder of every binary level inside each parenthesis costs no more than the parenthesis; a subscript or a call and its parenthesis cost two") @(t : T?) {
+    t |> run("a ladder of every binary level inside each parenthesis costs no more nesting than the parenthesis: 256 of them are refused at the last; each costs 11 nodes of expression depth, so 46 parse and 47 pass the expression depth; a subscript or a call and its parenthesis cost two levels") @(t : T?) {
         let ladder = "(a||a&&a|a^a&a==a<a<<a+a*"
-        t |> success(parsed(nested(ladder, 255, "x", ")")) |> starts_with("(paren (binary || (ident a) (binary &&"))
+        t |> success(parsed(nested(ladder, 46, "x", ")")) |> starts_with("(paren (binary || (ident a) (binary &&"))
+        t |> success(parsed(nested(ladder, 47, "x", ")")) |> ends_with("an expression deeper than 512 levels is not converted (a converter limit: clang accepts it)"))
         t |> equal(parsed(nested(ladder, 256, "x", ")")), "error: t.c:1:{255 * length(ladder) + 2}: nesting deeper than 256 levels is not parsed")
-        t |> success(parsed(nested("a[{ladder}", 127, "x", ")]")) |> starts_with("(index (ident a)"))
-        t |> success(parsed(nested("f({ladder}", 127, "x", "))")) |> starts_with("(call (ident f)"))
+        t |> success(parsed(nested("a[(", 127, "x", ")]")) |> starts_with("(index (ident a)"))
+        t |> success(parsed(nested("f((", 127, "x", "))")) |> starts_with("(call (ident f)"))
     }
     t |> run("the deepest frames per level, `__builtin_offsetof` designators, at the bound; an `_Atomic(` type name chain, a cast's type name and 254 levels of it, at the bound too") @(t : T?) {
         t |> success(parsed(nested("__builtin_offsetof(T, a[", 255, "0", "])")) |> starts_with("(offsetof"))
@@ -447,10 +448,50 @@ def test_nesting_bound(t : T?) {
     }
 }
 
-[test(description = "the dump walks a tree of any depth with its own stack: a flat sum of 5000 terms is a left chain 5000 nodes deep")]
+// per chain shape, the expression `depth` nodes deep and the column of the token a refusal at depth 513 stands at
+def private chains(depth : int) : array<tuple<string; int>> {
+    return <- [(("a{repeat(" + a", depth - 1)}", 2047)), (("a{repeat(" && a", depth - 1)}", 2558)), (("a{repeat(", a", depth - 1)}", 1535)),
+        (("p{repeat("->n", depth - 1)}", 1537)), (("s{repeat(".m", depth - 1)}", 1025)), (("p{repeat("[0]", depth - 1)}", 1)),
+        (("f{repeat("()", depth - 1)}", 1)), (("p{repeat("->n", 255)}{repeat(" + a", depth - 256)}", 1792))]
+}
+
+[test(description = "an expression is at most C_MAX_EXPR_DEPTH (512) nodes deep: a left chain of `+`, `&&` or `,`, a postfix chain of `->`, `.`, subscripts or calls, and a mixed one parse at 512 and are refused at 513, at the operator of the node that passes the bound (a member's name) or the first token of a node with none; a 5000-term sum is refused at the same token; an initializer list, adjacent string literals and an argument list are no depth")]
+def test_expression_depth(t : T?) {
+    let refusal = "an expression deeper than 512 levels is not converted (a converter limit: clang accepts it)"
+    var deep <- chains(513)
+    for (ok, too_deep in chains(512), deep) {
+        t |> success(!(parsed(ok._0) |> starts_with("error: ")), slice(ok._0, 0, 12))
+        t |> equal(parsed(too_deep._0), "error: t.c:1:{too_deep._1}: {refusal}")
+    }
+    t |> equal(parsed("a{repeat(" + a", 4999)}"), "error: t.c:1:2047: {refusal}")
+    t |> run("an error raised inside the operand of the node that passes the bound comes first, though its token is later: the nesting refusal and the read's error at the end; the parser stops at its first error, so no node is made from a token past it") @(t : T?) {
+        t |> equal(parsed("a{repeat(" + a", 511)} + {nested("(", 256, "x", ")")}"), "error: t.c:1:2305: nesting deeper than 256 levels is not parsed")
+        t |> equal(parsed("a{repeat(" + a", 511)} + 1e"), "error: t.c:1:2050: exponent has no digits")
+    }
+    t |> run("the bound passed before a later error: the depth refusal comes first") @(t : T?) {
+        t |> equal(parsed("a{repeat(" + a", 512)} + {nested("(", 256, "x", ")")}"), "error: t.c:1:2047: {refusal}")
+        t |> equal(parsed("a{repeat(" + a", 512)} + 1e"), "error: t.c:1:2047: {refusal}")
+    }
+    t |> success(parsed("(T)\{{repeat("1, ", 100000)}1\}") |> starts_with("(compound_literal"))
+    t |> success(parsed(repeat("\"a\" ", 20000)) |> starts_with("(string"))
+    t |> success(parsed("f({repeat("a, ", 20000)}a)") |> starts_with("(call"))
+}
+
+[test(description = "the dump walks a tree of any depth with its own stack: a sum of 5000 terms, a left chain 5000 nodes deep, deeper than the parser makes, built on the tree of `a + a`")]
 def test_deep_dump(t : T?) {
-    let text = "a{repeat(" + a", 4999)}"
-    let dump = parsed(text)
+    var p : CParser
+    opened(p, "a + a")
+    var top = c_expression(p)
+    let sum = p.ast.nodes[top]
+    for (_ in range(4998)) {
+        let n = c_node(p.ast, CNode.BINARY, 0)
+        p.ast.nodes[n].op = sum.op
+        p.ast.nodes[n].a = top
+        p.ast.nodes[n].b = sum.b
+        p.ast.nodes[n].c = sum.c
+        top = n
+    }
+    let dump = c_dump(p.ast, p.unit, top, false)
     t |> success(dump |> starts_with("{repeat("(binary + ", 4999)}(ident a)"))
     t |> success(dump |> ends_with(" (ident a))"))
 }
@@ -463,13 +504,14 @@ def test_places(t : T?) {
     t |> equal(parsed("(x @)"), "error: t.c:1:4: expected ')'")
 }
 
-[test(description = "parsing a long expression allocates no string and a fixed number of heap blocks, however many tokens it holds")]
+[test(description = "parsing a long expression allocates no string and a fixed number of heap blocks, however many tokens it holds: a call of 2001 arguments")]
 def test_no_allocation(t : T?) {
     let text = build_string() $(var w) {
-        w |> write("x")
+        w |> write("f(x")
         for (i in range(2000)) {
-            w |> write(" + a[{i}] * (T)b->c")
+            w |> write(", a[{i}] * (T)b->c")
         }
+        w |> write(")")
     }
     var p : CParser
     opened(p, text)

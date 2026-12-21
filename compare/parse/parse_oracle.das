@@ -244,7 +244,7 @@ def clang_dump(unit, work : string; flags : array<string>) : tuple<error : strin
         return (error = "clang -E: {first_line(out)}", text = "", json = "")
     }
     var dump_argv <- [default_clang(), "-target", target_lp64_linux().triple, "-undef"]
-    dump_argv |> push_from(DUMPER_FLAGS, ["-x", "c", "-fsyntax-only", "-Xclang", "-ast-dump=json", preprocessed])
+    dump_argv |> push_from(DUMPER_FLAGS, [LINUX_LONG_DOUBLE, "-x", "c", "-fsyntax-only", "-Xclang", "-ast-dump=json", preprocessed])
     var json : string
     if (run_and_capture(dump_argv, json, 300.0) != 0) {
         return (error = "clang -ast-dump: {first_line(json)}", text = "", json = "")

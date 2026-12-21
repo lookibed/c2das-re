@@ -87,6 +87,14 @@ def private value_of(var r : CIr; var p : CParser; n : int) : CirExpr? {
     return x == null ? null : c_rvalue(r, x)
 }
 
+// `value_of` node `n` evaluated as a value, with the operands clang's code generation folds there
+// folded (`c_fold_conditions`)
+def private folded_value_of(var r : CIr; var p : CParser; n : int) : CirExpr? {
+    var x = value_of(r, p, n)
+    c_fold_conditions(r, x, false)
+    return x
+}
+
 // whether expression node `n` is a character constant under parentheses, as Dumper A marks a
 // `case` label's value
 // whether the switch's controlling type is an unsigned one of 64 bits, whose case values compare unsigned
@@ -673,6 +681,9 @@ def private object_initializer(var r : CIr; var p : CParser; init, t, sym : int;
     c_fold_const_object(r, sym, t, built)
     r.folds_saturated = false
     r.folds_automatic = false
+    if (!statics) {
+        c_fold_conditions(r, built, false)
+    }
     if (reads_fold && key_exists(r.ids, sym) && r.ids[sym].fold_at >= 0) {
         // the storage holds the initializer's run-time value, each direct read the fold
         r.read_folds[r.ids[sym].fold_at] = read_value
@@ -1338,7 +1349,7 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
         c_types_scope_close(r)
     } elif (n.kind == CNode.EXPR_STMT) {
         st.s = "expr"
-        st.e = used(r, p, value_of(r, p, n.a))
+        st.e = used(r, p, folded_value_of(r, p, n.a))
         ok = st.e != null
     } elif (n.kind == CNode.NULL_STMT || (n.kind == CNode.ASM && asm_barrier(p, n))) {
         st.s = "null"
@@ -1362,7 +1373,9 @@ def private simple(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
                 delete_expr(e)
                 return false
             }
-            st.e = e == null ? null : used(r, p, void_fn ? c_rvalue(r, e) : c_assigned(r, p, e, r.ret, p.ast.nodes[n.a].tok))
+            e = e == null ? null : void_fn ? c_rvalue(r, e) : c_assigned(r, p, e, r.ret, p.ast.nodes[n.a].tok)
+            c_fold_conditions(r, e, false)
+            st.e = used(r, p, e)
             ok = st.e != null
         } elif (!void_fn) {
             c_reject(r, p, n.tok, "a return with no value from a function that returns one")
@@ -1382,21 +1395,34 @@ def private branch(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
     var ok = true
     if (n.kind == CNode.IF) {
         st.s = "if"
-        st.cond = used(r, p, value_of(r, p, n.a))
+        var c = value_of(r, p, n.a)
+        var v = 0l
+        if (c_condition_value(r, c, v) && !holds_label(p, v != 0l ? n.c : n.b, false)) {
+            c_condition_folded(r, c, v)
+        } else {
+            c_fold_conditions(r, c, true)
+        }
+        st.cond = used(r, p, c)
         ok = st.cond != null && one(r, p, n.b, fn, st.then_s) && (n.c < 0 || one(r, p, n.c, fn, st.else_s))
     } elif (n.kind == CNode.WHILE) {
         st.s = "while"
-        st.cond = used(r, p, value_of(r, p, n.a))
+        st.cond = used(r, p, folded_value_of(r, p, n.a))
         ok = st.cond != null && one(r, p, n.b, fn, st.body_s)
     } elif (n.kind == CNode.DO) {
         st.s = "do"
         ok = one(r, p, n.a, fn, st.body_s)
-        st.cond = ok ? used(r, p, value_of(r, p, n.b)) : null
+        st.cond = ok ? used(r, p, folded_value_of(r, p, n.b)) : null
         ok = ok && st.cond != null
     } elif (n.kind == CNode.SWITCH) {
         st.s = "switch"
         var c = c_expr(r, p, n.a)
         c = c == null ? null : c_promote(r, c)
+        var v = 0l
+        if (c_condition_value(r, c, v) && switch_cut(r, p, n.b, c.t, v)) {
+            c_condition_folded(r, c, v)
+        } else {
+            c_fold_conditions(r, c, false)
+        }
         let outer_t = r.switch_t
         r.switch_t = c == null ? -1 : c.t
         st.cond = c == null ? null : used(r, p, c)
@@ -1414,13 +1440,13 @@ def private branch(var r : CIr; var p : CParser; n : CNodeRec; fn : string; var 
             st.init_s = new CirStmt(s = "compound", loc = loc_of(p, p.ast.nodes[n.a].tok))
             ok = declaration(r, p, n.a, fn, st.init_s.body)
         } elif (n.a >= 0) {
-            var e = used(r, p, value_of(r, p, n.a))
+            var e = used(r, p, folded_value_of(r, p, n.a))
             ok = e != null
             st.init_s = new CirStmt(s = "expr", e = e, loc = loc_of(p, p.ast.nodes[n.a].tok))
         }
-        st.cond = ok && n.b >= 0 ? used(r, p, value_of(r, p, n.b)) : null
+        st.cond = ok && n.b >= 0 ? used(r, p, folded_value_of(r, p, n.b)) : null
         ok = ok && (n.b < 0 || st.cond != null)
-        st.inc = ok && n.c >= 0 ? used(r, p, value_of(r, p, n.c)) : null
+        st.inc = ok && n.c >= 0 ? used(r, p, folded_value_of(r, p, n.c)) : null
         ok = ok && (n.c < 0 || st.inc != null) && one(r, p, n.d, fn, st.body_s)
         c_ir_close(r)
         c_types_scope_close(r)
@@ -1441,6 +1467,169 @@ def private statement_block(var p : CParser; e : int) : int {
         return statement_block(p, n.b)
     }
     return -1
+}
+
+// what `finds` looks for under a node: clang's code generation's checks of the same names
+enum private Find {
+    target  // a label, or a `case` or `default` label outside a `switch` under the node (`ContainsLabel`)
+    exit    // a `break` outside a loop or `switch` the node is or holds (`containsBreak`)
+    decl    // a declaration outside a block or a statement that opens one (`mightAddDeclToScope`)
+    cases   // the `case` and `default` labels outside a `switch` under the node, gathered into `labels`
+}
+
+// whether node `n` or one under it is what `what` names; `in_switch` takes `case` and `default`
+// labels as a nested `switch`'s; the walk goes through expressions too, statement expressions' blocks
+[arch(at="ARCHITECTURE_CONSTS.md#c-consts-condition-folds")]
+def private finds(p : CParser; n : int; what : Find; in_switch : bool; var labels : array<int>) : bool {
+    var todo : array<int2>
+    todo |> push(int2(n, in_switch ? 1 : 0))
+    while (!empty(todo)) {
+        let top = todo[length(todo) - 1]
+        todo |> pop()
+        continue if (top.x < 0)
+        let node & = unsafe(p.ast.nodes[top.x])
+        let kind = node.kind
+        let switch_label = top.y == 0 && (kind == CNode.CASE || kind == CNode.DEFAULT)
+        let scope = kind == CNode.SWITCH || kind == CNode.WHILE || kind == CNode.DO || kind == CNode.FOR
+        if (what == Find.target) {
+            return true if (kind == CNode.LABEL || switch_label)
+        } elif (what == Find.exit) {
+            continue if (scope)
+            return true if (kind == CNode.BREAK)
+        } elif (what == Find.decl) {
+            continue if (scope || kind == CNode.IF || kind == CNode.COMPOUND)
+            return true if (kind == CNode.DECL || kind == CNode.STATIC_ASSERT)
+        } elif (switch_label) {
+            labels |> push(top.x)
+        }
+        let nested = kind == CNode.SWITCH ? 1 : top.y
+        let roles = NODE_FORMS[int(kind)]._1
+        for (f, child in range(1, 5), fixed_array(node.a, node.b, node.c, node.d)) {
+            let role = character_at(roles, f)  // nolint:PERF002 - a five-character roles string
+            var at = role == 'n' || role == 'l' ? child : -1
+            while (at >= 0) {
+                todo |> push(int2(at, nested))  // nolint:PERF006 - a work list, its size unknown before the walk
+                at = role == 'l' ? p.ast.nodes[at].next : -1
+            }
+        }
+    }
+    return false
+}
+
+// whether node `n` or one under it holds a label, or unless `in_switch` a `case` or `default` label
+// outside a `switch` under it: code clang's code generation keeps where it drops the statement
+def private holds_label(p : CParser; n : int; in_switch : bool) : bool {
+    var none : array<int>
+    return finds(p, n, Find.target, in_switch, none)
+}
+
+// what clang's code generation makes of a statement collecting those a folded `switch` reaches
+// (`CollectStatementsForCase`)
+enum private SwitchCut {
+    keeps           // it gives up: the `switch` computes at run time
+    ends            // a skipped statement, or reached ones ending at the `switch`'s `break`
+    falls_through   // reached statements that run on into the next
+}
+
+// whether clang's code generation cuts switch body `s` to the statements controlling value `v` of
+// type `t` reaches (`FindCaseStatementsForValue`): no `case` label of `v` and no `default` and no
+// label in the body, or the label it jumps to found by `cut_statement`
+[arch(at="ARCHITECTURE_CONSTS.md#c-consts-condition-folds")]
+def private switch_cut(var r : CIr; var p : CParser; s : int; t : int; v : int64) : bool {
+    var labels : array<int>
+    finds(p, s, Find.cases, false, labels)
+    sort(labels) <| cmp_by(p.ast.nodes[_].tok)
+    let target = jump_of_value(r, p, labels, t, v)
+    return !holds_label(p, s, true) if (target == -1)
+    var found = false
+    return target >= 0 && cut_statement(p, s, target, found) != SwitchCut.keeps && found
+}
+
+// the `case` or `default` node of switch labels `labels` (source order) clang's code generation
+// jumps to for value `v` of type `t`, scanning them last first: -1 for none; -2 where it keeps the
+// `switch` at run time on a GNU case range met before the `case` of `v`, or a label that does not fold
+def private jump_of_value(var r : CIr; var p : CParser; labels : array<int>; t : int; v : int64) : int {
+    let want = c_converted(r, t, v)
+    var fallback = -1
+    for (i in range(length(labels))) {
+        let at = labels[length(labels) - 1 - i]
+        let n = p.ast.nodes[at]
+        if (n.kind == CNode.DEFAULT) {
+            fallback = at
+            continue
+        }
+        return -2 if (n.b >= 0)
+        var x = c_expr(r, p, n.a)
+        var own = 0l
+        let folded = x != null && c_fold(r, x, own)
+        delete_expr(x)
+        return -2 if (!folded)
+        return at if (c_converted(r, t, own) == want)
+    }
+    return fallback
+}
+
+// statement `s` as clang's code generation collects it for a folded `switch` jumping to label node
+// `want`: until `want` is met (`found`) a statement is skipped, from it on reached up to a `break`
+def private cut_statement(p : CParser; s : int; want : int; var found : bool&) : SwitchCut {
+    if (s < 0) {
+        return want >= 0 ? SwitchCut.ends : SwitchCut.falls_through
+    }
+    let n = p.ast.nodes[s]
+    if (n.kind == CNode.CASE || n.kind == CNode.DEFAULT) {
+        found ||= s == want
+        return cut_statement(p, n.kind == CNode.CASE ? n.c : n.a, s == want ? -1 : want, found)
+    } elif (n.kind == CNode.COMPOUND) {
+        return cut_block(p, s, want, found)
+    } elif (want >= 0) {
+        return holds_label(p, s, true) ? SwitchCut.keeps : SwitchCut.ends
+    } elif (n.kind == CNode.BREAK) {
+        return SwitchCut.ends
+    }
+    var none : array<int>
+    return finds(p, s, Find.exit, false, none) ? SwitchCut.keeps : SwitchCut.falls_through
+}
+
+// compound statement `s` by `cut_statement`: a declaration skipped before `want` gives up, so does a
+// label after the `break`, and one falling out of a block it entered skipping, holding a declaration
+def private cut_block(p : CParser; s : int; want : int; var found : bool&) : SwitchCut {
+    let live_from_start = found
+    var looking = want
+    var skipped_decl = false
+    var none : array<int>
+    var item = p.ast.nodes[s].a
+    while (looking >= 0 && item >= 0) {
+        skipped_decl ||= finds(p, item, Find.decl, false, none)
+        let cut = cut_statement(p, item, looking, found)
+        item = p.ast.nodes[item].next
+        return SwitchCut.keeps if (cut == SwitchCut.keeps || (found && skipped_decl))
+        if (cut == SwitchCut.ends && found) {
+            return labels_after(p, item) ? SwitchCut.keeps : SwitchCut.ends
+        }
+        looking = cut == SwitchCut.falls_through ? -1 : looking
+    }
+    return SwitchCut.ends if (looking >= 0)
+    var decls = false
+    while (item >= 0) {
+        decls ||= finds(p, item, Find.decl, false, none)
+        let cut = cut_statement(p, item, -1, found)
+        item = p.ast.nodes[item].next
+        return SwitchCut.keeps if (cut == SwitchCut.keeps)
+        if (cut == SwitchCut.ends) {
+            return labels_after(p, item) ? SwitchCut.keeps : SwitchCut.ends
+        }
+    }
+    return decls && !live_from_start ? SwitchCut.keeps : SwitchCut.falls_through
+}
+
+// whether a statement of the list from `item` on holds a label, `case` and `default` labels aside
+def private labels_after(p : CParser; item : int) : bool {
+    var at = item
+    while (at >= 0) {
+        return true if (holds_label(p, at, true))
+        at = p.ast.nodes[at].next
+    }
+    return false
 }
 
 // the compound statement `body` of a statement expression whose value is taken, built for the

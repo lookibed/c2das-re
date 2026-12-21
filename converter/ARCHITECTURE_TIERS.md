@@ -16,6 +16,10 @@ header, `<stem>` spelled as the generator spells it (`daslib/c_api_header.das` `
 `liblibDaScript_runtime.a`, `liblibUriParser.a`, with the checkout's ABI flags (no RTTI,
 `DAS_FUSION=2`, `SIZE_OF_VOID_P=8`). The compiler is the pinned clang's `clang++` at `-O3`,
 the native perf lane's compiler and level (`perf/ARCHITECTURE.md` section 2), with
+`-ffp-contract=off`: C lets a compiler contract `a * b - c` into one rounding (C11 6.5p8) and
+clang++ does by default, where the native reference build (`-O0`) rounds twice, so without the
+flag `-O3` folds the fused value of operands it sees as constants (a const array's element) and
+the AOT tier alone prints another value (`tests/test_float_folds.das`, `fp_contract.c`); and with
 `-fno-finite-loops`: C++ lets the optimizer assume every loop with no side effect ends and delete
 one that cannot, where C keeps a loop whose condition is a constant (C11 6.8.5p6), so without the
 flag the host of a converted `for (;;) i = (i + 1) % 7;` crashes (SIGSEGV) after its first output

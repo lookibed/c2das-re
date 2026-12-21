@@ -23,7 +23,9 @@ let FIXTURES = "converter/tests/fixtures"
 // TEMPORARY: lookibed/daScript#115
 let AOT_NAN_SIGN <- ["u_nan fff8000000000000 -nan", "a_nan fff8000000000000 -nan", "ap_local fff8000000000000 -nan", "ap_arg fff8000000000000 -nan", "p_sqrt fff8000000000000 -nan", "a_n_ptr fff8000000000000", "x_exc_local fff8000000000000 -nan", "x_fc_except fff8000000000000 -nan", "x_inner_local fff8000000000000 -nan", "x_after_local fff8000000000000 -nan", "x_acc_inner fff8000000000000 -nan", "x_acc_after fff8000000000000 -nan", "x_up_arg fff8000000000000 -nan", "fe_local fff8000000000000 -nan", "fe_arg fff8000000000000 -nan", "s_before fff8000000000000 -nan", "s_after_arg fff8000000000000 -nan",
     // Dumper C writes these negative NaN folds as das expressions (frontend section 118), which das folds to a constant
-    "p_neg fff8000000000000 -nan", "nm_mul fff8000000000000", "nm_rmul fff8000000000000", "nm_div fff8000000000000", "nm_rdiv fff8000000000000", "nm_add fff8000000000000", "nm_radd fff8000000000000", "nm_sub fff8000000000000", "nm_rsub fff8000000000000", "nn_mul fff8000000000000", "nn_add fff8000000000000", "sg_zn fff8000000000000"]
+    "p_neg fff8000000000000 -nan", "nm_mul fff8000000000000", "nm_rmul fff8000000000000", "nm_div fff8000000000000", "nm_rdiv fff8000000000000", "nm_add fff8000000000000", "nm_radd fff8000000000000", "nm_sub fff8000000000000", "nm_rsub fff8000000000000", "nn_mul fff8000000000000", "nn_add fff8000000000000", "sg_zn fff8000000000000",
+    // a copysign call of constants and a fold of one, which das folds to the negative NaN
+    "c_d_nan_neg_copysign fff8000000000000", "k_fnan_neg ffc00000", "k_lnan_neg fff8000000000000"]
 
 // the lines Dumper C prints apart from the native build on every tier, a NaN fold kept as
 // `-(0.0 / 0.0)` (frontend section 118): a constrained function's const NaN local holds clang's
@@ -35,7 +37,7 @@ let NAN_FOLD_ROW307 <- ["a_n_ptr fff8000000000000"]
 def private tier_line(tier, w : string) : string {
     // TEMPORARY: lookibed/daScript#115 (aot) - flips to `w` when daslang writes a NaN by its bits
     let flipped = NAN_FOLD_ROW307 |> has_value(w) || (tier == "aot" && AOT_NAN_SIGN |> has_value(w))
-    return flipped ? replace(replace(w, "fff8000000000000", "7ff8000000000000"), " -nan", " nan") : w
+    return flipped ? replace(replace(replace(w, "fff8000000000000", "7ff8000000000000"), "ffc00000", "7fc00000"), " -nan", " nan") : w
 }
 
 // `out` without the log's `[I] ` lines
@@ -104,11 +106,30 @@ def test_float_folds_c(t : T?) {
     t |> run("a function's long double const scalars and constant aggregates fold as the double they are in each FENV_ROUND direction, a sizeof of the type 8, an inexact one under FENV_ACCESS ON computed at run time, one whose truth a comparison or `!` tests among them, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_long_double")
     }
+    t |> run("`__builtin_copysign`, `f` and `l` give the first operand's magnitude the second's sign, a zero's and a NaN's included; the quiet comparisons `__builtin_isgreater` to `__builtin_isunordered` are 0 or 1 with a NaN operand, mixed operands converted; a call of constant operands is clang's fold, a negated NaN's sign and each FENV_ROUND direction its, `long double` ones included, no inexact one under FENV_ACCESS ON, as natively on the four tiers (aot's negative NaN constants: TEMPORARY lookibed/daScript#115)") @(t : T?) {
+        tiers_native(t, work_root, "builtin_copysign_cmp")
+        tiers_native(t, work_root, "builtin_copysign_cmp_ld")
+    }
     t |> run("a const integer local whose initializer clang folds in a FENV_ROUND direction - a conversion of a floating `?:` to unsigned among them - reads as the fold beside its double twin, an inexact one under FENV_ACCESS ON computed at run time, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_int_reads")
     }
     t |> run("long double's sizeof, its _Alignof and GNU __alignof__ of the type, a variable, an expression, an array and a typedef, and a struct's and a union's alignment, size, member offset and values equal its double twin's, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "long_double_align")
+    }
+    t |> run("an integer constant expression with a long double operand - an enumerator, an array bound, a case label - the layout of the type as an array bound and in an expression, and a long double literal under each FENV_ROUND direction, FENV_ACCESS ON or not, are the -mlong-double-64 native build's on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_ld64")
+    }
+    t |> run("the predefined long double macros held against the type's size - a _Static_assert, __builtin_choose_expr, an enumerator, a static - read as values and tested in an `#if` are the -mlong-double-64 native build's on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_ld_macros")
+    }
+    t |> run("a union holding a long double, chosen by the predefined macros, lays out, reads and writes as the -mlong-double-64 native build on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_ld_union")
+    }
+    t |> run("an integer condition clang folds in the FENV_ROUND direction - an if's or a switch's whole, a ?: value's, the left operand of && and ||, a right one in a branch folding to its identity - takes the folded path - a switch's where clang cuts its body to the reached statements, with a break in a skipped case, a loop or nested switch in the taken one, fall-through, a default, no label at all; an if's past a case or default of a switch nested in the dropped arm; a while, do or for condition, a ! value, a floating condition, a label in the dropped arm, a switch whose taken case holds a break under an if, skips a declaration, falls out past one, or meets a label after its break, a side effect, FENV_ACCESS ON and FE_DYNAMIC leave it to run time, to nearest, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_conditions")
+    }
+    t |> run("`a * b - c`, `a * b + c`, `c - a * b` and `x += a * b` round twice, double and float, a const array's element operand among them, as the native build, which never contracts, on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "fp_contract")
     }
     rmdir_rec(work_root)
 }

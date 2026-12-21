@@ -42,6 +42,25 @@ def test_c_builtins(t : T?) {
         t |> equal(c_signbit(1.5lf), 0)
         t |> equal(c_signbit(-2.0f), 1)
     }
+    t |> run("copysign keeps the first operand's bits but the sign, a zero's and a NaN's sign the second's") @(t : T?) {
+        let nan = unsafe(reinterpret<double>(0x7FF8000000000001ul))
+        let fnan = unsafe(reinterpret<float>(0x7FC00001u))
+        t |> equal(unsafe(reinterpret<uint64>(c_copysign(2.5lf, -0.0lf))), 0xC004000000000000ul)
+        t |> equal(unsafe(reinterpret<uint64>(c_copysign(-0.0lf, 1.0lf))), 0ul)
+        t |> equal(unsafe(reinterpret<uint64>(c_copysign(nan, -1.0lf))), 0xFFF8000000000001ul)
+        t |> equal(unsafe(reinterpret<uint64>(c_copysign(1.0lf, -nan))), 0xBFF0000000000000ul)
+        t |> equal(unsafe(reinterpret<uint>(c_copysign(-2.5f, 1.0f))), 0x40200000u)
+        t |> equal(unsafe(reinterpret<uint>(c_copysign(0.0f, -1.0f))), 0x80000000u)
+        t |> equal(unsafe(reinterpret<uint>(c_copysign(fnan, -0.0f))), 0xFFC00001u)
+    }
+    t |> run("the quiet comparisons are 0 or 1, a NaN operand false but for isunordered, -0 equal to +0") @(t : T?) {
+        let nan = unsafe(reinterpret<double>(0x7FF8000000000000ul))
+        let fnan = unsafe(reinterpret<float>(0x7FC00000u))
+        t |> equal("{c_isgreater(2.0lf, 1.0lf)} {c_isgreaterequal(1.0lf, 1.0lf)} {c_isless(1.0lf, 2.0lf)} {c_islessequal(-0.0lf, 0.0lf)} {c_islessgreater(1.0lf, 2.0lf)} {c_isunordered(1.0lf, 2.0lf)}", "1 1 1 1 1 0")
+        t |> equal("{c_isgreater(1.0lf, 2.0lf)} {c_isgreaterequal(1.0lf, 2.0lf)} {c_isless(2.0lf, 1.0lf)} {c_islessequal(2.0lf, 1.0lf)} {c_islessgreater(-0.0lf, 0.0lf)}", "0 0 0 0 0")
+        t |> equal("{c_isgreater(nan, 1.0lf)} {c_isgreaterequal(1.0lf, nan)} {c_isless(nan, nan)} {c_islessequal(nan, 1.0lf)} {c_islessgreater(1.0lf, nan)} {c_isunordered(nan, 1.0lf)} {c_isunordered(1.0lf, nan)}", "0 0 0 0 0 1 1")
+        t |> equal("{c_isgreater(fnan, 1.0f)} {c_isless(1.0f, 2.0f)} {c_islessgreater(fnan, fnan)} {c_isunordered(1.0f, fnan)} {c_isunordered(1.0f, 1.0f)}", "0 1 0 1 0")
+    }
     t |> run("prefetch evaluates its arguments and does nothing else, spelled as the converter emits p5_gnu_shims.c") @(t : T?) {
         var i = 0
         var arr : int[2]

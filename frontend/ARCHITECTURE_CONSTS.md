@@ -189,3 +189,42 @@ fold only within one object. A read through a value - `*p`, `p[i]`, `p->m` - wal
 object's type down to the scalar item the offset names and reads it as a `const` object's member or
 element is read: a string literal's byte, a `const` scalar, an item of a `const` aggregate, a
 union's initialized member only; any other read, or one out of the object's bounds, does not fold.
+
+## 148. Conditions clang's code generation folds {#c-consts-condition-folds}
+
+Under a directed rounding (`c_round_mode`: `FE_UPWARD`, `FE_DOWNWARD`, `FE_TOWARDZERO`,
+`FE_TONEARESTFROMZERO`; `FE_DYNAMIC` is nearest) clang's -O0 code generation asks its evaluator for
+an integer value at five places and emits only the path that value takes: the whole condition of an
+`if`, unless the arm it drops holds a label, or a `case` or `default` label outside a `switch` in
+that arm (`holds_label`); the whole controlling expression of a `switch` whose body it cuts to the
+reached statements (`switch_cut`); the condition of a `?:`
+computed as a value, an `assert`'s too; the left operand of every `&&` and `||` computed as a value;
+and in a branch - an `if`'s condition that does not fold whole, an operand of a `&&`, `||` or `!` or
+a `?:` in one, and a `?:` value's condition unless both its arms are constants the evaluator
+evaluates - the left operand of `&&` or `||` folding to the operator's identity (1 for `&&`, 0 for
+`||`), else the right one doing so. Such an arm (`evaluated`) is an arithmetic constant whose
+operations make no NaN, or a pointer constant: an address of an object of static storage or of a
+function, a string literal, a null or integer pointer. The evaluator (`c_condition_value`) folds an
+integer expression without a side effect, reading `const` objects, pointers' truth and commas as it
+does for an array size, in the direction in force at the expression; a floating operation whose
+result is a NaN (`0.0 / 0.0`, `inf - inf`, `0 * inf`) stops it, an infinite, overflowing or
+underflowing one folds; under `FENV_ACCESS ON` an inexact floating operation stops it, and an
+automatic `const` object whose initializer holds one is no constant to it (`c_fold_const_object`).
+Every other condition computes at run time, which natively is to nearest: the whole condition of
+`while`, `do` and `for`, a `!` and a right operand of `&&` or `||` computed as a value, a floating
+condition or operand. The builder writes each such fold of an operand holding a floating operation
+as its literal (`c_condition_folded`), in the statement sites of `c_ir.das` and over each expression
+of a function's code (`c_fold_conditions`) - never in the shared builders, whose nodes are also case
+labels, array sizes and initializers. clang cuts a `switch` body as `CollectStatementsForCase`
+does: it scans the body's own `case` labels, those under a nested `switch` aside, last first for
+the controlling value and keeps the `switch` at run time on a GNU case range it meets before that
+label, or on any range where no label has the value; with no such label and no `default` it drops
+the body unless the body holds a label. Else it walks the body to that label: a statement before it
+is skipped unless it holds a label, and skipping a declaration gives up; from the label on the
+statements are reached, through nested blocks, up to a `break` of this `switch` - one under a loop
+or a nested `switch` is theirs - and every statement after it is dropped unless it holds a label; a
+reached statement holding such a `break` deeper, as in an `if`, gives up, and so does falling out of
+the body, or of a block entered while skipping, past a declaration reached in it. A `case` the walk
+reaches only inside a loop or an `if` gives up too. The cut keeps fall-through into later labels
+and runs what native code runs, so the builder keeps the `switch` with its folded controlling value
+(`finds` holds clang's label, `break` and declaration tests).

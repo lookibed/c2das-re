@@ -486,9 +486,10 @@ def test_committed_list_runs(t : T?) {
     let root = suite_root("torture", GCC_TORTURE_FOLDER, ["conversions.c", "refused.c"])
     let folder = path_join(root, GCC_TORTURE_FOLDER)
     fwrite(path_join(folder, "fresh.c"), fread("{FIXTURES}/conversions.c"))
-    // a unit the dumpers write apart: a flexible array member initialized from a string literal, as
-    // gcc-torture 20010924-1 holds; once they agree on it, another unit that differs takes its place
-    fwrite(path_join(folder, "differs.c"), "struct \{\n    char c;\n    char p[];\n\} a3 = \{'o', \"wx\"\};\nint main(void) \{ return a3.p[0] != 'w'; \}\n")
+    // a unit the dumpers write apart: an automatic const double whose inexact initializer clang folds
+    // under FENV_ROUND - Dumper C writes the fold as the initializer, Dumper A keeps the expression (fix
+    // queue row 348); once both write one form, another unit that differs takes its place
+    fwrite(path_join(folder, "differs.c"), "int main(void) \{\n#pragma STDC FENV_ROUND FE_UPWARD\n    const double c = 0.1 + 0.2;\n    return c > 0.5;\n\}\n")
     let list = path_join(root, GCC_TORTURE_LIST)
     fwrite(list, "# list\nlinux conversions\nlinux differs\nlinux refused\n")
     t |> equal(run_types(TypesArgs(root = root, dialect <- ["linux"], ratchet = list, units <- [path_join(folder, "refused.c")])), 1)

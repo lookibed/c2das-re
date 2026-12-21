@@ -116,6 +116,11 @@ def test_aot_host_command(t : T?) {
         let cmd <- aot_link_command("ctx", "m.das", "ctx/host.cpp", "ctx/m_aot", dirs)
         t |> success(cmd |> has_value("-fno-finite-loops"), join(cmd, " "))
     }
+    t |> run("the AOT host rounds `a * b - c` twice, as the native reference build does: no contraction") @(t : T?) {
+        let dirs : array<string>
+        let cmd <- aot_link_command("ctx", "m.das", "ctx/host.cpp", "ctx/m_aot", dirs)
+        t |> success(cmd |> has_value("-ffp-contract=off"), join(cmd, " "))
+    }
 }
 
 [test]

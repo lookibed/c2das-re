@@ -93,12 +93,24 @@ left chain n nodes deep, though parsing it costs no recursion either (section 18
 
 An identifier in C is a type name or an ordinary name, and only the declarations in scope say which. The
 parser asks `c_is_typedef`, one index into an array that holds one word per symbol: its binding now
-(`CBinding`), whether an enumerator made it and the scope depth that made it (`C_SCOPE_KIND`, `C_SCOPE_ENUMERATOR`, `C_SCOPE_LEVEL`). `c_declare` logs
+(`CBinding`), whether an enumerator made it, its class, whether its type is a function type and the scope depth that
+made it (`C_SCOPE_KIND`, `C_SCOPE_ENUMERATOR`, `C_SCOPE_CLASS`, `C_SCOPE_FUNCTION`, `C_SCOPE_LEVEL`). `c_declare` logs
 the word it replaces and `c_scope_close` restores the log to the scope's mark: one step per name bound. A
 prototype's parameter list is a scope. A name its scope binds again as another kind - typedef and ordinary, an
 enumerator and anything - or as a parameter at all is clang's redefinition error at it (`c_redefinition`,
-`c_parameter_redefinition`). The RD parser checks a declaration's or an enumerator's name and binds it with one
-read and one write of the word (`declare_checked`, `enumerator_checked`): a name its check refuses is not bound,
+`c_parameter_redefinition`). Below file scope a name of one kind declared twice in one scope is legal only for two
+functions, two typedefs or two `extern` objects (C17 6.7p3): the class (`CScopeClass`) tells a parameter or automatic
+object, a `static` and an `extern` object and a function or typedef apart, set by `c_parameters_declare`,
+`c_old_style_rescope` and `c_declaration_class`, and the pair of classes picks clang's text - `redefinition`, the
+`extern` / `static` follows texts (after an `extern`, a `static` takes the `non-extern` one under msvc), or the
+different-kind one between an object and a function. A declaration declares a
+function when the derivation nearest its name is a function declarator, or when it derives nothing but parentheses
+and its specifiers name a function type - a typedef name whose word holds `C_SCOPE_FUNCTION`, or `typeof` of such a
+name or of a type name that declares a function (`c_type_facts`, `c_typeof_facts`); a parameter is an object
+whatever its type. `typeof` of any other expression is neither to the parser, which carries no types: such a name's
+class is the fifth one, of an untyped name (`C_SCOPE_UNKNOWN`), which clashes by kind only, on either side. The
+RD parser checks a declaration's or an enumerator's name and binds it with one read and one write of the word, a
+function's mark one more (`declare_checked`, `enumerator_checked`): a name its check refuses is not bound,
 and `c_redefinition` words the error from the unchanged table.
 
 The table decides each ambiguity at the token where it arises. A `(` opens a cast, a compound
@@ -146,30 +158,27 @@ declarator an identifier no typedef binds right after the `(` opens an old-style
 
 ## 18. Expressions {#c-expressions}
 
-Expressions follow C11 6.5 by recursive descent, but for the binary operators from `*` to `||`:
-those ten left-associative levels go by operator precedence over two explicit stacks in the parser
-(`operators`, `operands`), so `binary` is a loop. An operator waits on the stack until one that
-binds no tighter follows it; then it takes the two operands on top. A binary expression of any
-shape and length costs no recursion, and a nested one shares the stacks above the outer one's
-base. `?:` and the assignments bind to the right; the comma operator is a binary node of its own
-operator. A cast is tried before a unary expression: `(` and a type name make a cast, or a
-compound literal when `{` follows the `)`. Where a unary expression stands (the operand of `++`,
-`--` and `sizeof`) a `(` and a type name can only open a compound literal, so the `{` is required
-there. An argument list takes no trailing comma: `f(a,)` is `expected an expression`.
-`sizeof`, `_Alignof` and `__alignof__` take a parenthesised type name, a compound literal or a
-unary expression; the alignment nodes keep which keyword was spelled. A unary expression takes no postfix
-operator, so after the parenthesised type name `.` and `->`, and `[`, `(`, `++` and `--` unless first on their line
-(where clang leaves the token to what follows, `CToken.at_bol`), are clang's `expression cannot be followed by a
-postfix '<op>' operator; add parentheses` at the operator (`c_postfix_after_type_operand`); the LR grammar refuses
-the operator in the state after the `)`, where only a `{` goes on, and its hook words it so. A compound literal's
-initializer list holds positional items, `.member` and `[index]` designators, GNU `[first ...
-last]` ranges, the old GNU `member:`, read as the field designator `.member =`, and nested lists.
+Expressions follow C11 6.5 by recursive descent, but for the binary operators from `*` to `||`: those ten
+left-associative levels go by operator precedence over two explicit stacks in the parser (`operators`, `operands`), so
+`binary` is a loop. An operator waits on the stack until one that binds no tighter follows it; then it takes the two
+operands on top. A binary expression of any shape and length costs no recursion, and a nested one shares the stacks
+above the outer one's base. `?:` and the assignments bind to the right; the comma operator is a binary node of its own
+operator. A cast is tried before a unary expression: `(` and a type name make a cast, or a compound literal when `{`
+follows the `)`. Where a unary expression stands (the operand of `++`, `--` and `sizeof`) a `(` and a type name can
+only open a compound literal, so the `{` is required there. An argument list takes no trailing comma: `f(a,)` is
+`expected an expression`. `sizeof`, `_Alignof` and `__alignof__` take a parenthesised type name, a compound literal or
+a unary expression; the alignment nodes keep which keyword was spelled. A unary expression takes no postfix operator,
+so after the parenthesised type name `.` and `->`, and `[`, `(`, `++` and `--` unless first on their line (where clang
+leaves the token to what follows, `CToken.at_bol`), are clang's `expression cannot be followed by a postfix '<op>'
+operator; add parentheses` at the operator (`c_postfix_after_type_operand`); the LR grammar refuses the operator in
+the state after the `)`, where only a `{` goes on, and its hook words it so. A compound literal's initializer list
+holds positional items, `.member` and `[index]` designators, GNU `[first ... last]` ranges, the old GNU `member:`,
+read as the field designator `.member =`, and nested lists.
 
-The GNU forms are nodes of their own: `a ?: b` is a conditional with no middle operand,
-`__extension__` wraps its operand, `__builtin_va_arg(e, T)`, `__builtin_offsetof(T, designators)`
-and `__builtin_types_compatible_p(T, U)` keep their type names, and `__func__`, `__FUNCTION__` and
-`__PRETTY_FUNCTION__` are one node kind. A node starts at its first token; a binary node at its
-left operand's.
+The GNU forms are nodes of their own: `a ?: b` is a conditional with no middle operand, `__extension__` wraps its
+operand, `__builtin_va_arg(e, T)`, `__builtin_offsetof(T, designators)` and `__builtin_types_compatible_p(T, U)` keep
+their type names, and `__func__`, `__FUNCTION__` and `__PRETTY_FUNCTION__` are one node kind. A node starts at its
+first token; a binary node at its left operand's.
 
 ## 19. Errors and the nesting bound {#c-parser-errors}
 
@@ -179,39 +188,45 @@ and the cursor moves to the EOF token, so every loop ends; every loop consumes a
 other malformed input reads `expected <what>, got '<token>'` (`got end of input` at the end), a `;` right before the
 `)`, `]` or initializer list's `}` it expects clang's `unexpected ';' before ')'` - not before an asm statement's or
 `__builtin_va_arg`'s `)` or a record or enum body's `}`, where clang reads the `;` as any token (`take_plain`). A
-construct the parser does not take reads `<construct> is not parsed`: a label address `&&label`, a computed goto
-`goto *`, `asm goto`, a nested function definition, `_Generic`, `__int128`, `_Imaginary`, `__auto_type`, `__real__`,
-`__imag__` and `__label__`. `asm goto` is read whole first and its refusal held in `refusal` (`refuse_later`) until the
-unit's end, so an error clang raises later comes first, the read's too (`ARCHITECTURE_COMPILE_DIAGS.md#c-first-error`);
-a held refusal stands before any later one.
+construct the parser does not take reads `<construct> is not parsed`: a label address `&&label`, a computed goto `goto
+*`, `asm goto`, a nested function definition, `_Generic`, `__int128`, `_Imaginary`, `__auto_type`, `__real__`,
+`__imag__` and `__label__`. `asm goto` is read whole first and its refusal held in `refusal` (`refuse_later`) until
+the unit's end, so an error clang raises later comes first, the read's too
+(`ARCHITECTURE_COMPILE_DIAGS.md#c-first-error`); a held refusal stands before any later one.
 
-Recursion is bounded so that deep input ends in a located refusal, never in a stack overflow,
-which ends the daslang context. A level is opened by each assignment expression, constant
-expression, `?:` arm after the `:`, prefix operator, cast, compound literal where a unary expression
-stands, initializer list, type name, parameter list, record or enum body, compound statement,
-the statement of a selection or iteration statement, and a declarator's `*` or parentheses; every
-cycle of the parser's calls passes one of them. The 257th level is refused as `nesting deeper than
+Recursion is bounded so that deep input ends in a located refusal, never in a stack overflow, which ends the daslang
+context. A level is opened by each assignment expression, constant expression, `?:` arm after the `:`, prefix
+operator, cast, compound literal where a unary expression stands, initializer list, type name, parameter list, record
+or enum body, compound statement, the statement of a selection or iteration statement, and a declarator's `*` or
+parentheses; every cycle of the parser's calls passes one of them. The 257th level is refused as `nesting deeper than
 256 levels`. An expression in 255 parentheses is 256 levels.
 
-The bound comes from the stack. Under the interpreter a level costs the frames between two
-openings, measured by the deepest input of each form that fits a 1 MiB stack: 80 bytes for a cast,
-an assignment, a `?:` arm or a `*`; 112 for a brace; 160 for a prefix operator; 269 for an `_Atomic(`
-type name; 320 for a `typeof`; 424 for a parameter list; 529 for a call; 593 for a parenthesis or a subscript; and 658, the most, for a
-`__builtin_offsetof` designator's index. The declarator forms cost less: 80 bytes for a pointer or a
-parenthesised declarator, 112 for a parameter list with a pointer declarator in it, 417 for a
-parameter list alone, 353 for a `typeof` in a declaration, 278 for a `sizeof` of an array type in
-an array size. The record forms: 561 bytes for a record body in a member of a record body, and 449
-for a record body in a parameter list of a member's function declarator, whose cycle holds two
-levels open, the body and the parameter list. The statement forms: 224 bytes for a block in a block
-(a label before it costs nothing), 337 for an `if` statement's body, 305 for a `while`'s, 320 for a
-`for`'s, and 409 for a statement expression in a statement expression, whose cycle holds two
-levels open, the block and the assignment expression. 256 levels of the costliest form take about 165 KiB. The
-parser therefore runs on a context stack of at least 256 KiB (`options stack = 262144`), which
-leaves a third of it for the caller. A context's stack is the `options stack` of the program that
-made it, 16 KiB when none is given (daslang's default): a test's context takes its test file's
-option; a macro runs at compile time in the macro context of its own module, sized by that
-module's option, never by the module being compiled. So the module whose macro or program runs the
-parser states the option; on the default 16 KiB 24 parentheses fit.
+The bound comes from the stack. Under the interpreter a level costs the frames between two openings, measured by the
+deepest input of each form that fits a 1 MiB stack: 80 bytes for a cast, an assignment, a `?:` arm or a `*`; 112 for a
+brace; 160 for a prefix operator; 269 for an `_Atomic(` type name; 320 for a `typeof`; 424 for a parameter list; 529
+for a call; 593 for a parenthesis or a subscript; and 658, the most, for a `__builtin_offsetof` designator's index.
+The declarator forms cost less: 80 bytes for a pointer or a parenthesised declarator, 112 for a parameter list with a
+pointer declarator in it, 417 for a parameter list alone, 353 for a `typeof` in a declaration, 278 for a `sizeof` of
+an array type in an array size. The record forms: 561 bytes for a record body in a member of a record body, and 449
+for a record body in a parameter list of a member's function declarator, whose cycle holds two levels open, the body
+and the parameter list. The statement forms: 224 bytes for a block in a block (a label before it costs nothing), 337
+for an `if` statement's body, 305 for a `while`'s, 320 for a `for`'s, and 409 for a statement expression in a
+statement expression, whose cycle holds two levels open, the block and the assignment expression. 256 levels of the
+costliest form take about 165 KiB. The parser therefore runs on a context stack of at least 256 KiB (`options stack =
+262144`), which leaves a third of it for the caller. A context's stack is the `options stack` of the program that made
+it, 16 KiB when none is given (daslang's default): a test's context takes its test file's option; a macro runs at
+compile time in the macro context of its own module, sized by that module's option, never by the module being
+compiled. So the module whose macro or program runs the parser states the option; on the default 16 KiB 24 parentheses
+fit.
+
+## 149. The expression depth {#c-expression-depth}
+
+The walks after the parser (record names, builder, C-IR, emitter) take a frame per node, and a chain of binary or
+postfix operators opens no nesting level, so an expression's depth, the nodes on its longest path to a leaf, is
+bounded: `C_MAX_EXPR_DEPTH`, 512. `c_expr_depth_kept` keeps each node's in `expr_depths`: for an expression one more
+than its deepest operand or list item, else 0, so a statement, a type name or an initializer list restarts it. Past it
+the node is the first error, `an expression deeper than 512 levels is not converted (a converter limit: clang accepts
+it)`, at its operator (a member's name), else its first token; the nesting bound, met on the way down, comes first.
 
 ## 20. Declarations {#c-declarations}
 
@@ -282,4 +297,4 @@ the definition, as clang reads `typedef int T; int g(a) enum { T } a; { T x = 0;
 The body is a compound statement (`ARCHITECTURE_STATEMENTS.md` section 23) whose outermost block is
 the scope the definition opens (C11 6.2.1p4), filled by `c_parameters_declare` with the definition's
 own prototype scope: a parameter or an enumerator of a parameter's type shadows a typedef name in the
-body and the name is a type again after it, but the body's own declaration of it is a redefinition.
+body and the name is a type again after it, but the body's own declaration of it is a redefinition (section 16).
