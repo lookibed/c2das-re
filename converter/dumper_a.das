@@ -327,12 +327,16 @@ struct Dumper {
     // written as, by its address (`condition_fold`)
     condition_gate : bool
     condition_trees : table<string; array<CondNode>>
+    // the trees of a function of internal linkage reading a later initializer, as clang generates it
+    // at its definition, and whether the function being dumped carries a `used` attribute
+    condition_used_trees : table<string; array<CondNode>>
+    condition_used : bool
     condition_counts : table<string; int>
     condition_sites : table<string; array<string>>
     condition_dump_counts : table<string; int>
     condition_folds : table<uint64; int64>
-    // the function whose conditions are registered is one clang generates at its definition
-    // (`generated_at_definition`); the variable definitions with an initializer the walk met, by
+    // the function whose conditions are registered has external linkage (`extern inline` included),
+    // which clang generates at its definition; the variable definitions with an initializer the walk met, by
     // location (`reads_later_definition`)
     condition_eager : bool
     initialized_vars : table<string; array<CXCursor>>
@@ -3450,22 +3454,9 @@ def private extent_edge(var c : CXCursor; end : bool) : uint {
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#condition-folds")]
 def private register_condition_folds(var d : Dumper; var c : CXCursor) {
     if (d.condition_gate) {
-        d.condition_eager = generated_at_definition(c)
+        d.condition_eager = clang_getCursorLinkage(c) != CXLinkageKind.Internal
         walk_full_expressions(d, c, string(clang_getCursorSpelling(c)))
     }
-}
-
-// whether clang generates function definition `c` where it meets it, not at the unit's end: one of
-// external linkage (`extern inline` included) or with a `used` attribute
-[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#condition-folds")]
-def private generated_at_definition(var c : CXCursor) : bool {
-    return true if (clang_getCursorLinkage(c) != CXLinkageKind.Internal)
-    return false if (clang_Cursor_hasAttrs(c) == 0u)
-    var policy = clang_getCursorPrintingPolicy(c)
-    clang_PrintingPolicy_setProperty(policy, CXPrintingPolicyProperty.TerseOutput, 1u)
-    let printed = string(clang_getCursorPrettyPrinted(c, policy))
-    clang_PrintingPolicy_dispose(policy)
-    return find(printed, "__attribute__((used))") >= 0 || find(printed, "__attribute__((__used__))") >= 0
 }
 
 // variable declaration `c` the walk meets, noted where it holds an initializer
@@ -3538,11 +3529,31 @@ def private register_full_expression(var d : Dumper; var root : CXCursor; fn : s
     var cursors : array<CXCursor>
     record_condition_node(root, nodes, cursors)
     note_list_items(d, nodes, cursors)
-    if (d.condition_eager) {
-        for (n, c in nodes, cursors) {
-            n.late = reads_later_definition(d, c)
+    var late = false
+    for (n, c in nodes, cursors) {
+        n.late = reads_later_definition(d, c)
+        late = late || n.late
+    }
+    let key = "{site}#{ordinal}"
+    if (late && !d.condition_eager) {
+        // a function of internal linkage clang generates at its definition where a `used` attribute
+        // reaches it (`join_condition_folds`), else at the unit's end
+        var used := nodes
+        decide_tree(used, cursors, arms)
+        d.condition_used_trees[key] <- used
+        for (n in nodes) {
+            n.late = false
         }
     }
+    decide_tree(nodes, cursors, arms)
+    if (holds_folds(nodes, 0)) {
+        d.condition_trees[key] <- nodes
+        d.condition_sites[fn] |> push(key)
+    }
+}
+
+// the values of full expression tree `nodes` (`register_full_expression`)
+def private decide_tree(var nodes : array<CondNode>; var cursors : array<CXCursor>; var arms : array<CXCursor>) {
     var v = 0l
     if (empty(arms)) {
         decide_conditions(nodes, cursors, 0, false)
@@ -3551,11 +3562,6 @@ def private register_full_expression(var d : Dumper; var root : CXCursor; fn : s
         nodes[0].value = v
     } else {
         decide_conditions(nodes, cursors, 0, true)
-    }
-    if (holds_folds(nodes, 0)) {
-        let key = "{site}#{ordinal}"
-        d.condition_trees[key] <- nodes
-        d.condition_sites[fn] |> push(key)
     }
 }
 
@@ -7612,7 +7618,8 @@ let private EXCEPTIONS_IGNORED = 0l
 // body `js` (`condition_fold`): each full expression, met in the order and at the site the
 // libclang pass meets it, takes its tree's values where its block rounds in a directed mode
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#condition-folds")]
-def private join_condition_folds(var d : Dumper; js : JsonValue?; fn : string) : bool {
+def private join_condition_folds(var d : Dumper; js : JsonValue?; fn : string; used : bool) : bool {
+    d.condition_used = used
     d.condition_folds |> clear()
     d.condition_dump_counts |> clear()
     if (!key_exists(d.condition_sites, fn)) {
@@ -7675,12 +7682,16 @@ def private join_full_expression(var d : Dumper; js : JsonValue?; fn : string; d
     let ordinal = d.condition_dump_counts?[site] ?? 0
     d.condition_dump_counts[site] = ordinal + 1
     let key = "{site}#{ordinal}"
+    if (d.condition_used && key_exists(d.condition_used_trees, key)) {
+        d.condition_trees[key] <- d.condition_used_trees[key]
+    }
     if (directed) {
         get(d.condition_trees, key) $(nodes) {
             join_condition_node(d, js, nodes, 0, js, false, 0l)
         }
     }
     d.condition_trees |> erase(key)
+    d.condition_used_trees |> erase(key)
 }
 
 // the values of condition node `n` of `nodes` and the nodes under it given to dump node `js` and
@@ -10160,7 +10171,8 @@ def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?;
             d.case_ordinals |> clear()
             d.case_dump_counts |> clear()
             number_cases(d, child)
-            if (!join_condition_folds(d, child, js?["name"] ?? "")) {
+            // a `used` attribute on any declaration before the definition is the definition's, inherited
+            if (!join_condition_folds(d, child, js?["name"] ?? "", has_child_kind(js, "UsedAttr"))) {
                 return false
             }
             fn.body = dump_stmt(d, child)

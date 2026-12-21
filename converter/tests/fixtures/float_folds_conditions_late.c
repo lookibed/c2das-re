@@ -1,7 +1,8 @@
 /* A condition over a const object whose initializer comes later in the file (ARCHITECTURE_DUMPER_FOLDS.md,
    condition folds): clang's -O0 build folds it in the FENV_ROUND direction only in a function it generates after
    the initializer - one of internal linkage without `used`; an external function (plain or `extern inline`) and a
-   `used` static are generated at their definition and compute it at run time, to nearest. A read of an earlier
+   `used` static (in any spelling, through a macro, or on an earlier declaration) are generated at their definition
+   and compute it at run time, to nearest; `used` on a later redeclaration only leaves the fold. A read of an earlier
    initializer and a function after the initializer fold. The value is 1/3 * 3 != 1 downward and toward zero. */
 #include <stdio.h>
 #define X(m, v) { int r; if (1 && ((v) * 3 != 1)) r = 1; else r = 2; printf("%s %s r=%d\n", __func__, m, r); }
@@ -44,6 +45,42 @@ __attribute__((__used__, noinline)) static void used2(void) {
 #pragma STDC FENV_ROUND FE_TOWARDZERO
         X("z", gext[0]) }
 }
+#define KEEP [[__gnu__::__used__]]
+[[gnu::used]] static void used3(void) {
+    {
+#pragma STDC FENV_ROUND FE_DOWNWARD
+        X("d", gext[0]) }
+    {
+#pragma STDC FENV_ROUND FE_TOWARDZERO
+        X("z", gext[0]) }
+}
+KEEP static void used4(void) {
+    {
+#pragma STDC FENV_ROUND FE_DOWNWARD
+        X("d", gext[0]) }
+    {
+#pragma STDC FENV_ROUND FE_TOWARDZERO
+        X("z", gext[0]) }
+}
+static void uprior(void) __attribute__((used));
+static void uprior(void);
+static void uprior(void) {
+    {
+#pragma STDC FENV_ROUND FE_DOWNWARD
+        X("d", gext[0]) }
+    {
+#pragma STDC FENV_ROUND FE_TOWARDZERO
+        X("z", gext[0]) }
+}
+static void ulater(void) {
+    {
+#pragma STDC FENV_ROUND FE_DOWNWARD
+        X("d", gext[0]) }
+    {
+#pragma STDC FENV_ROUND FE_TOWARDZERO
+        X("z", gext[0]) }
+}
+[[gnu::used]] static void ulater(void);
 static inline void sinl(void) {
     {
 #pragma STDC FENV_ROUND FE_DOWNWARD
@@ -167,7 +204,8 @@ void late(void) {
         X("z", gext[0]) }
 }
 int main(void) {
-    ext(); sta(); used(); used2(); sinl(); inl(); call(); taken_at(); tent(); stent(); scal(); sscal(); early(); blk();
+    ext(); sta(); used(); used2(); used3(); used4(); uprior(); ulater(); sinl(); inl(); call(); taken_at(); tent();
+    stent(); scal(); sscal(); early(); blk();
     sblk(); hdr(); shdr(); late();
     return 0;
 }
