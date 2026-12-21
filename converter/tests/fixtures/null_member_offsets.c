@@ -39,13 +39,31 @@ static char f_eq[(&((struct SM *)0)->y == (int *)4) + 1];
 static char f_off[offsetof(struct SM, y) + 1];
 typedef char t_y[(long)&((struct SM *)0)->y + 1];
 
+static char f_sub[(int *)16 - (int *)8 + 1];
+static char f_sub_trunc[(int *)8 - (int *)13 + 4];
+static char f_order[((int *)8 < (int *)16) + ((int *)8 >= (int *)8) + 1];
+
+/* conditions over two pointers with no object, in the directed mode clang's evaluator folds them in */
+static void upward(void) {
+#pragma STDC FENV_ROUND FE_UPWARD
+    int r = 0;
+    if ((int *)16 - (int *)8 == 2)
+        r += 1;
+    if ((int *)10 - (int *)8)
+        r += 10;
+    if ((int *)8 < (int *)16 && (int *)16 >= (int *)16)
+        r += 100;
+    printf("upward %d %d\n", r, (int *)16 == (int *)8 ? 3 : 4);
+}
+
 #define SHOW(a) printf(#a " %d\n", (int)sizeof a - 1)
 
 int main(void) {
     SHOW(f_y); SHOW(f_int); SHOW(f_ul); SHOW(f_void); SHOW(f_null); SHOW(f_mid); SHOW(f_last);
     SHOW(f_nested); SHOW(f_elem); SHOW(f_aselem); SHOW(f_union); SHOW(f_bf); SHOW(f_ld);
     SHOW(f_base16); SHOW(f_index1); SHOW(f_diff); SHOW(f_truth); SHOW(f_not); SHOW(f_and);
-    SHOW(f_eq); SHOW(f_off);
+    SHOW(f_eq); SHOW(f_off); SHOW(f_sub); SHOW(f_sub_trunc); SHOW(f_order);
+    upward();
     printf("t_y %d\n", (int)sizeof(t_y) - 1);
     int r = 0;
     if ((long)&((struct SM *)0)->y)
@@ -54,6 +72,9 @@ int main(void) {
     printf("tq %d\n", (long)&((struct NS *)0)->in.b ? 3 : 4);
     printf("and %d\n", (long)&((struct SM *)16)->y && 1);
     printf("rt %ld %ld %ld\n", (long)&((struct SM *)0)->y, (long)&((struct AS *)0)->a[2].b, (long)((char *)&((struct SM *)0)->y - (char *)0));
+    if ((int *)16 - (int *)8 == 2 && (int *)8 <= (int *)16)
+        r += 2;
+    printf("if2 %d %d\n", r, (int)((char *)16 - (char *)8));
     printf("off %ld %ld\n", (long)offsetof(struct AS, a[2].b), (long)__builtin_offsetof(struct SM, y));
     return 0;
 }

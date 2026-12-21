@@ -853,7 +853,8 @@ def private fold_pointer_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
         return true
     } elif (x.op == "sub") {
         let size = c_type_size(r, r.pool[unq(r, x.a.t)].to)
-        return false if (!same || size <= 0l || (a.offset - b.offset) % size != 0l)
+        // a difference of no whole elements truncates toward zero, as clang's evaluator divides
+        return false if (!same || size <= 0l)
         v = held_in(r, x.t, (a.offset - b.offset) / size)
         return true
     }

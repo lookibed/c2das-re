@@ -564,7 +564,7 @@ def test_unfolded_pointer_sizes(t : T?) {
     }
 }
 
-[test(description = "a pointer with no object - from null or an integer, through members, indexes and arithmetic - folds in an array size as clang's evaluator folds it: its integer value is the offset, its truth the offset's being nonzero, it equals another such pointer by offset; a dereference of one and its equality with an object's address at a nonzero offset are clang's error (clang 22.1.8 at each row: fix queue row 421)")]
+[test(description = "a pointer with no object - from null or an integer, through members, indexes and arithmetic - folds in an array size as clang's evaluator folds it: its integer value is the offset, its truth the offset's being nonzero, it equals, orders and subtracts from another such pointer by offset, a difference of no whole elements truncated toward zero; a dereference of one and its equality with, order against or difference from an object's address at a nonzero offset are clang's error (clang 22.1.8 at each row: fix queue row 421)")]
 def test_null_based_pointer_sizes(t : T?) {
     let sm = "struct SM \{ int x; int y; };"
     let rows <- [
@@ -586,6 +586,16 @@ def test_null_based_pointer_sizes(t : T?) {
         ("int a[(long)&*(int *)8 + 1];", "error: t.c:1:5: variable length array declaration not allowed at file scope"),
         ("int g; int a[(&g == (int *)4) + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
         ("int g; int a[(&g != (int *)4) + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("int a[(int *)16 - (int *)8 + 1]; int b[(char *)16 - (char *)8 + 1]; int c[(int *)16 - (int *)0 + 1];", "int:32:true:int array:0:3 array:0:9 array:0:5"),
+        ("{sm} int a[(struct SM *)32 - (struct SM *)0 + 1]; int b[&((struct SM *)0)->y - &((struct SM *)0)->x + 1];", "tag:0 int:32:true:int array:1:5 array:1:2"),
+        ("int a[(int *)10 - (int *)8 + 1]; int b[(int *)8 - (int *)10 + 2]; int c[(int *)8 - (int *)13 + 4];", "int:32:true:int array:0:1 array:0:2 array:0:3"),
+        ("int g[4]; int a[(int *)((char *)g + 6) - g + 1]; int b[(int *)((char *)g + 10) - (int *)((char *)g + 4) + 2];", "int:32:true:int array:0:4 array:0:2 array:0:3"),
+        ("int a[((int *)8 < (int *)16) + 1]; int b[((int *)8 < (int *)8) + 2]; int c[((int *)16 <= (int *)8) + 3]; int d[((int *)8 <= (int *)8) + 4];", "int:32:true:int array:0:2 array:0:3 array:0:5"),
+        ("int a[((int *)16 > (int *)8) + 1]; int b[((int *)8 > (int *)8) + 2]; int c[((int *)8 >= (int *)16) + 3]; int d[((int *)8 >= (int *)8) + 4];", "int:32:true:int array:0:2 array:0:3 array:0:5"),
+        ("int a[((int *)0 < (int *)16) + 1]; int b[((int *)16 == (int *)8) + 2]; int c[((int *)16 != (int *)8) + 3]; int d[((int *)0 == (int *)16) + 4];", "int:32:true:int array:0:2 array:0:4"),
+        ("int g; int a[(&g < (int *)16) + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("int g; int a[&g - (int *)8 + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("int g; int a[(int *)8 - &g + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
     ]
     for (row in rows) {
         t |> equal(types_of(row._0), row._1)

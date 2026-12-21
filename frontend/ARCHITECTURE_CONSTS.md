@@ -200,8 +200,10 @@ array to its element's) make it a value the evaluator reads nothing through; a c
 only keeps it. `==` and `!=` compare two pointers into one object, or two with no object, by offset,
 and two distinct objects - or an object and null - as unequal unless one pointer is one past its
 object's end; an object's address and a pointer with no object at a nonzero offset do not fold; `-`
-folds within one object; `<`, `<=`, `>`, `>=` fold within one object while both offsets lie in it or
-one past its end, whatever subobject they step in (`a + 3 > a` of `int a[2]` does not fold,
+folds within one object, or between two with no object, and a difference of no whole elements
+truncates toward zero (`(int *)10 - (int *)8` is 0); `<`, `<=`, `>`, `>=` fold between two with no
+object, and within one object while both offsets lie in it or one past its end, whatever subobject
+they step in (`a + 3 > a` of `int a[2]` does not fold,
 `m[0] + 3 > m[0]` of `int m[2][2]` does). A read through a value - `*p`, `p[i]`, `p->m` - folds only through
 a value the evaluator reads through and at an item inside the subobject it steps in (`*(m[0] + 2)`
 and `*(m[1] - 1 + 1)` of `double m[2][2]` do not fold, `*(m[0] + 2 - 1)` does). It walks the base
