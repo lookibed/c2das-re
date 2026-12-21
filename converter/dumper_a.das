@@ -3668,21 +3668,27 @@ def private holds_floating_operation(nodes : array<CondNode>; var cursors : arra
 
 // whether no operation under condition node `n` is one C leaves undefined and clang's evaluator
 // gives a value, which code generation computes at run time: a signed `+`, `-` or `*` past its type,
-// a conversion of a floating value outside its integer type
+// a signed unary `-`, `/` or `%` of the type's minimum (by -1), a shift `undefined_shift` names, a
+// conversion of a floating value outside its integer type
 def private defined_operations(nodes : array<CondNode>; var cursors : array<CXCursor>; n : int) : bool {
     let kids & = unsafe(nodes[n].kids)
     var t = clang_getCursorType(cursors[n])
     var w = 0
     var is_signed = false
+    var a, b : int64
     if ((nodes[n].kind == "CStyleCastExpr" || is_condition_wrapper(nodes[n])) && !empty(kids) && starts_with(fold_tag(t), "i")) {
         var from = clang_getCursorType(cursors[kids.back()])
         var x, out : ContextValue
         if (is_floating(from) && evaluated_value(cursors[kids.back()], x) && x.k == CV_FLOAT && !converted_value(t, from, x, out)) {
             return false
         }
-    } elif (nodes[n].kind == "BinaryOperator" && (nodes[n].op == "+" || nodes[n].op == "-" || nodes[n].op == "*") && length(kids) == 2 && int_shape(t, w, is_signed) && is_signed) {
-        var a, b : int64
-        if (evaluated_int(cursors[kids[0]], a) && evaluated_int(cursors[kids[1]], b) && signed_overflow(nodes[n].op, a, b, w)) {
+    } elif (nodes[n].kind == "UnaryOperator" && length(kids) == 1 && clang_getCursorUnaryOperatorKind(cursors[n]) == CXUnaryOperatorKind.CXUnaryOperator_Minus && int_shape(t, w, is_signed) && is_signed && w <= 64) {
+        if (evaluated_int(cursors[kids[0]], a) && a == signed_minimum(w)) {
+            return false
+        }
+    } elif (nodes[n].kind == "BinaryOperator" && GUARDED_OPERATORS |> has_value(nodes[n].op) && length(kids) == 2 && int_shape(t, w, is_signed) && w <= 64 && evaluated_int(cursors[kids[0]], a) && evaluated_int(cursors[kids[1]], b)) {
+        let op = nodes[n].op
+        if ((is_signed && (op == "+" || op == "-" || op == "*") && signed_overflow(op, a, b, w)) || (is_signed && (op == "/" || op == "%") && b == -1l && a == signed_minimum(w)) || ((op == "<<" || op == ">>") && undefined_shift(op, a, b, w, is_signed))) {
             return false
         }
     }
@@ -3709,6 +3715,22 @@ def private signed_overflow(op : string; a, b : int64; w : int) : bool {
         return (b < 0l && a > most + b) || (b > 0l && a < least + b)
     }
     return a != 0l && b != 0l && ((a == -1l && b == least) || (b == -1l && a == least) || (a * b) / b != a)
+}
+
+// the binary operators whose operand values can make an integer result undefined (`defined_operations`)
+let private GUARDED_OPERATORS <- ["+", "-", "*", "/", "%", "<<", ">>"]
+
+// the minimum of a signed `w`-bit type
+def private signed_minimum(w : int) : int64 => w < 64 ? -(1l << int64(w - 1)) : -9223372036854775807l - 1l
+
+// whether shift `a op b` of a `w`-bit left operand (`is_signed`) is one clang's evaluator notes as
+// undefined: a count below zero or past the width, a signed `<<` of a negative value or one shifting a
+// set bit past the sign bit
+def private undefined_shift(op : string; a, b : int64; w : int; is_signed : bool) : bool {
+    if (b < 0l || b >= int64(w)) {
+        return true
+    }
+    return op == "<<" && is_signed && (a < 0l || (b > 0l && (uint64(a) >> uint64(int64(w) - b)) != 0ul))
 }
 
 // whether statement cursor `c` holds a label, a `case` or `default` label included
