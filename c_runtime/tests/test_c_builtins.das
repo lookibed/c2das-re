@@ -53,21 +53,6 @@ def test_c_builtins(t : T?) {
         t |> equal(unsafe(reinterpret<uint>(c_copysign(0.0f, -1.0f))), 0x80000000u)
         t |> equal(unsafe(reinterpret<uint>(c_copysign(fnan, -0.0f))), 0xFFC00001u)
     }
-    t |> run("fabs of a float clears the sign bit alone; the classifications read a zero, a subnormal, a normal, an infinity and a NaN of either sign by their bits") @(t : T?) {
-        let nan = unsafe(reinterpret<double>(0xFFF8000000000001ul))
-        let fnan = unsafe(reinterpret<float>(0xFFC00001u))
-        let inf = unsafe(reinterpret<double>(0x7FF0000000000000ul))
-        let finf = unsafe(reinterpret<float>(0x7F800000u))
-        t |> equal(unsafe(reinterpret<uint>(c_fabs(-0.0f))), 0u)
-        t |> equal(unsafe(reinterpret<uint>(c_fabs(-2.5f))), 0x40200000u)
-        t |> equal(unsafe(reinterpret<uint>(c_fabs(fnan))), 0x7FC00001u)
-        for (x, want in [0.0lf, -5e-324lf, -1.0lf, -inf, nan], ["0 1 0 0", "0 1 0 0", "0 1 0 1", "1 0 0 0", "0 0 1 0"]) {
-            t |> equal("{c_isinf(x)} {c_isfinite(x)} {c_isnan(x)} {c_isnormal(x)}", want, "{x}")
-        }
-        for (x, want in [-0.0f, 1e-45f, 1.0f, -finf, fnan], ["0 1 0 0", "0 1 0 0", "0 1 0 1", "1 0 0 0", "0 0 1 0"]) {
-            t |> equal("{c_isinf(x)} {c_isfinite(x)} {c_isnan(x)} {c_isnormal(x)}", want, "{x}")
-        }
-    }
     t |> run("the quiet comparisons are 0 or 1, a NaN operand false but for isunordered, -0 equal to +0") @(t : T?) {
         let nan = unsafe(reinterpret<double>(0x7FF8000000000000ul))
         let fnan = unsafe(reinterpret<float>(0x7FC00000u))
@@ -101,6 +86,25 @@ def test_c_builtins(t : T?) {
         let r = runtime_child("unreachable", "options gen2\nrequire c_runtime/c_builtins\n[export]\ndef main : int \{\n    print(\"before\\n\")\n    c_unreachable()\n    return 0\n\}\n", false)
         t |> equal(r.rc, 3)
         t |> equal(r.out, "before\n")
+    }
+}
+
+[test]
+def test_c_float_classes(t : T?) {
+    t |> run("fabs of a float clears the sign bit alone; the classifications read a zero, a subnormal, a normal, an infinity and a NaN of either sign by their bits") @(t : T?) {
+        let nan = unsafe(reinterpret<double>(0xFFF8000000000001ul))
+        let fnan = unsafe(reinterpret<float>(0xFFC00001u))
+        let inf = unsafe(reinterpret<double>(0x7FF0000000000000ul))
+        let finf = unsafe(reinterpret<float>(0x7F800000u))
+        t |> equal(unsafe(reinterpret<uint>(c_fabs(-0.0f))), 0u)
+        t |> equal(unsafe(reinterpret<uint>(c_fabs(-2.5f))), 0x40200000u)
+        t |> equal(unsafe(reinterpret<uint>(c_fabs(fnan))), 0x7FC00001u)
+        for (x, want in [0.0lf, -5e-324lf, -1.0lf, -inf, nan], ["0 1 0 0", "0 1 0 0", "0 1 0 1", "1 0 0 0", "0 0 1 0"]) {
+            t |> equal("{c_isinf(x)} {c_isfinite(x)} {c_isnan(x)} {c_isnormal(x)}", want, "{x}")
+        }
+        for (x, want in [-0.0f, 1e-45f, 1.0f, -finf, fnan], ["0 1 0 0", "0 1 0 0", "0 1 0 1", "1 0 0 0", "0 0 1 0"]) {
+            t |> equal("{c_isinf(x)} {c_isfinite(x)} {c_isnan(x)} {c_isnormal(x)}", want, "{x}")
+        }
     }
 }
 
