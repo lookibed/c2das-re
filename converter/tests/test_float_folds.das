@@ -292,29 +292,25 @@ def test_copysign_quiet_compares(t : T?) {
 }
 
 // the conditions fixture's rows clang folds at a site Dumper A leaves to run time: a `switch`'s controlling
-// expression, and in a branch a `&&` or `||` right operand folding to its identity, a `?:` condition whose arms
-// are not both constants, a nested `switch`'s label in the arm an `if` drops
-// TEMPORARY: fix queue row 362 PR 2 step 2 (the switch rows) and step 1b (the branch rows)
+// expression
+// TEMPORARY: fix queue row 362 PR 2 step 2
 let CONDITION_ROWS_362_STEP_2 <- ["sw1", "sw3", "rg2", "q01", "q02", "q03", "q04", "q05", "q06", "q08", "q09", "q10", "q11", "q15", "q17", "q20", "q22", "q25", "q27", "q28", "q30", "q31", "q33", "q36", "q38", "q42", "q44"]
-let CONDITION_ROWS_362_STEP_1B <- ["rbr1", "rbr2", "nl6", "ch2", "pa6", "nan5", "j01", "j02", "j09", "j10", "j11"]
 
 [test]
 def test_condition_folds(t : T?) {
     var dir_error : string
     let work_root = create_temp_directory("c2das_condition_folds", dir_error)
     t |> equal(dir_error, "")
-    t |> run("an if condition, a ?: value's condition and a && or || left operand clang folds in a FENV_ROUND direction - in a loop condition, an initializer, a call argument, through a const aggregate's item - are its fold through Dumper A, a whole loop condition, a value's right operand and every nearest, dynamic and FENV_ACCESS line computed at run time, as natively on the four tiers (TEMPORARY fix queue row 362 PR 2 steps 1b and 2: the switch and branch-right rows)") @(t : T?) {
-        var skipped := CONDITION_ROWS_362_STEP_2
-        skipped |> push_from(CONDITION_ROWS_362_STEP_1B)
-        tiers_native_except(t, work_root, "float_folds_conditions", "a", skipped)
+    t |> run("an if condition, a ?: value's condition, a && or || left operand and in a branch a right operand folding to its identity clang folds in a FENV_ROUND direction - in a loop condition, an initializer, a call argument, through a const aggregate's item, a ?: condition over arms that are not both constants, an if over a switch in the arm it drops - are its fold through Dumper A, a whole loop condition, a value's right operand and every nearest, dynamic and FENV_ACCESS line computed at run time, as natively on the four tiers (TEMPORARY fix queue row 362 PR 2 step 2: the switch rows)") @(t : T?) {
+        tiers_native_except(t, work_root, "float_folds_conditions", "a", CONDITION_ROWS_362_STEP_2)
     }
-    t |> run("a label in the arm a whole if fold drops, a case label included, a signed + - * past int or long long, a floating value converted outside int and an evaluated side effect keep the condition at run time, their defined twins and a label in the taken arm fold, as natively on the four tiers") @(t : T?) {
+    t |> run("a label in the arm a whole if fold drops, a case label included but one of a switch in that arm, a signed + - * past int or long long, a floating value converted outside int and an evaluated side effect keep the condition at run time, their defined twins and a label in the taken arm fold; a branch's right operand folds to its identity alone, a ?: value's condition over constant arms - a static address, a string, a null pointer, a const - computes at run time, one over a local's address, a NaN, a variable or a side effect branches, as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_conditions_a")
     }
     t |> run("an included header's file-scope FENV_ROUND pragma, the unit's only one (the main file spells none), folds the main file's conditions as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_conditions_hdr")
     }
-    t |> run("a condition over a const object whose initializer comes later - an array, a tentative array, a scalar, through a block-scope extern, from a later included header - computes at run time in an external, an extern inline and a used static function, and folds in a static, a static inline, an address-taken static and a function after the initializer, as natively on the four tiers") @(t : T?) {
+    t |> run("a condition over a const object whose initializer comes later - an array, a tentative array, a scalar, through a block-scope extern, from a later included header - computes at run time in an external, an extern inline and a used static function - a branch's right operand, a ?: arm and an if over a switch in its dropped arm included - and folds in a static, a static inline, an address-taken static and a function after the initializer, as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_conditions_late")
     }
     t |> run("a fold is a decimal literal of the condition's type in a directed block only: an integer condition and a nearest function's condition keep their spelling") @(t : T?) {

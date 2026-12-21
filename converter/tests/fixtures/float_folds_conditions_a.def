@@ -20,3 +20,32 @@
 { B while ((X != 0) && n < 3) n++; P("wh2"); }
 { B r = f(1) && (X != 0); P("rv1"); }
 { B r = !(X != 0); P("nv1"); }
+{ B if (f(1) && X) r = 1; else r = 2; P("ri1"); }
+{ B if (f(0) || X == 0) r = 1; else r = 2; P("ri2"); }
+{ B if (f(1) && X == 0) r = 1; else r = 2; P("ri3"); }
+{ B if (f(0) || X) r = 1; else r = 2; P("ri4"); }
+{ B if (f(1) && (k++, X)) r = 1; else r = 2; P("ri5"); }
+{ B if (f(1) && (2147483647 + (int)(X != 0) < 0)) r = 1; else r = 2; P("ri6"); }
+{ B if (f(1) && (2147483646 + (int)(X != 0) == 2147483647)) r = 1; else r = 2; P("ri7"); }
+{ B volatile double vz = 0; if (f(1) && X + vz) r = 1; else r = 2; P("ri8"); }
+{ B if (!(f(1) && X != 0)) r = 1; else r = 2; P("ri9"); }
+{ B r = f(1) && X; P("rv2"); }
+{ B while (f(1) && X != 0) { if (++n >= 3) break; } P("ri10"); }
+{ B r = (f(1) && X != 0) ? 1 : 2; P("qv1"); }
+{ B r = (f(1) && X != 0) ? f(1) : 2; P("qb1"); }
+{ B int *q = (f(1) && X != 0) ? &g : &ga; r = q == &g; P("qv2"); }
+{ B const char *s = (f(1) && X != 0) ? "a" : "b"; r = *s == 'a'; P("qv3"); }
+{ B double d = (f(1) && X != 0) ? 1.0 / 3 : 1.0; r = d != 1.0; P("qv4"); }
+{ B r = (f(1) && X != 0) ? gc : 2; P("qv5"); }
+{ B r = (f(1) && X != 0) ? n : 2; P("qb2"); }
+{ B r = (f(1) && X != 0) ? k++ : 2; P("qb3"); }
+{ B int *q = (f(1) && X != 0) ? &k : 0; r = q == &k; P("qb4"); }
+{ B int *q = (f(1) && X != 0) ? (int *)0 : &g; r = q == 0; P("qv6"); }
+{ B double d = (f(1) && X != 0) ? 0.0 / 0.0 : 1.0; r = d == 1.0; P("qb5"); }
+{ B if ((f(1) && X != 0) ? 1 : 0) r = 1; else r = 2; P("qb6"); }
+{ B r = (f(1) && X != 0) ? (X == 0) : 2; P("qv7"); }
+{ B if (X != 0) r = 1; else switch (k) { case 0: r = 2; } P("sl1"); }
+{ B if (X != 0) r = 1; else switch (k) { case 0: L4: r = 2; } if (k++ == 0 && r == 0) goto L4; P("sl2"); }
+{ B switch (n) { case 0: if (X != 0) r = 1; else { case 1: r = 2; } } P("sl3"); }
+{ B if (X != 0) r = 1; else switch (k) { case 0: switch (n) { case 0: L5: r = 2; } } if (k++ == 0 && r == 0) goto L5; P("sl4"); }
+{ B if (X == 0) switch (k) { case 0: r = 2; } else r = 1; P("sl5"); }

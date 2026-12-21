@@ -3598,8 +3598,8 @@ def private condition_operand(nodes : array<CondNode>; n : int) : int {
 
 // the values of the nodes under condition node `n` (`register_full_expression`), as clang's -O0
 // build folds them: a value's `?:` condition and `&&` or `||` left operand; in a branch (`branch`)
-// the `&&` or `||` left operand folding to the operator's identity, a `!` operand's and a `?:`
-// condition's branches
+// the `&&` or `||` operand folding to the operator's identity, the left one first, a `!` operand's
+// branches, and a `?:` condition's unless it is a value whose arms are both constants
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#condition-folds")]
 def private decide_conditions(var nodes : array<CondNode>; var cursors : array<CXCursor>; n : int; branch : bool) {
     let m = condition_operand(nodes, n)
@@ -3609,19 +3609,27 @@ def private decide_conditions(var nodes : array<CondNode>; var cursors : array<C
     let kids := nodes[m].kids
     var v = 0l
     if (kind == "BinaryOperator" && (op == "&&" || op == "||") && length(kids) == 2) {
-        if (condition_value(nodes, cursors, kids[0], v) && (!branch || (v != 0l) == (op == "&&"))) {
+        // a branch drops an operand folding to the identity, 1 for `&&` and 0 for `||`, the left one first
+        let identity = op == "&&"
+        if (condition_value(nodes, cursors, kids[0], v) && (!branch || (v != 0l) == identity)) {
             nodes[kids[0]].folds = true
             nodes[kids[0]].value = v
+            decide_conditions(nodes, cursors, kids[1], branch)
+        } elif (branch && condition_value(nodes, cursors, kids[1], v) && (v != 0l) == identity) {
+            nodes[kids[1]].folds = true
+            nodes[kids[1]].value = v
+            decide_conditions(nodes, cursors, kids[0], true)
         } else {
             decide_conditions(nodes, cursors, kids[0], true)
+            decide_conditions(nodes, cursors, kids[1], branch)
         }
-        decide_conditions(nodes, cursors, kids[1], branch)
     } elif (kind == "ConditionalOperator" && length(kids) == 3) {
         if (!branch && condition_value(nodes, cursors, kids[0], v)) {
             nodes[kids[0]].folds = true
             nodes[kids[0]].value = v
         } else {
-            decide_conditions(nodes, cursors, kids[0], true)
+            // a value whose arms are both constants selects on its condition's value, else it branches
+            decide_conditions(nodes, cursors, kids[0], branch || !evaluated_arm(nodes, cursors, kids[1]) || !evaluated_arm(nodes, cursors, kids[2]))
         }
         decide_conditions(nodes, cursors, kids[1], branch)
         decide_conditions(nodes, cursors, kids[2], branch)
@@ -3638,6 +3646,64 @@ def private decide_conditions(var nodes : array<CondNode>; var cursors : array<C
 // clang's evaluator folds to an integer, with no side effect, no operation C leaves undefined and no
 // read of a variable initialized after the function
 def private condition_value(nodes : array<CondNode>; var cursors : array<CXCursor>; n : int; var v : int64&) : bool => holds_floating_operation(nodes, cursors, n) && evaluated_int(cursors[n], v) && !evaluated_effect(cursors[n]) && defined_operations(nodes, cursors, n) && !reads_late(nodes, n)
+
+// whether `?:` arm `n` is a constant clang's code generation evaluates unconditionally
+// (`isEvaluatable`): an arithmetic one its evaluator gives a value without a side effect, a NaN made,
+// an operation C leaves undefined or a read of a variable initialized after the function, or a
+// pointer one: a string literal, an address of a function or a static-storage variable, a null or
+// integer pointer
+def private evaluated_arm(nodes : array<CondNode>; var cursors : array<CXCursor>; n : int) : bool {
+    if (clang_getCanonicalType(clang_getCursorType(cursors[n])).kind != CXTypeKind.Pointer) {
+        var x : ContextValue
+        return evaluated_value(cursors[n], x) && x.k != CV_STRING && !evaluated_effect(cursors[n]) && !makes_nan(nodes, cursors, n) && defined_operations(nodes, cursors, n) && !reads_late(nodes, n)
+    }
+    return constant_pointer(nodes, cursors, n)
+}
+
+// whether condition node `n` of pointer or integer type is a constant clang's evaluator gives: a
+// string literal, an address of a function or a static-storage object, its member or its element at
+// a constant index, an integer constant, a sum or difference of such constants
+def private constant_pointer(nodes : array<CondNode>; var cursors : array<CXCursor>; n : int) : bool {
+    let m = condition_operand(nodes, n)
+    let kids & = unsafe(nodes[m].kids)
+    var v = 0l
+    if (starts_with(fold_tag(clang_getCursorType(cursors[m])), "i")) {
+        return evaluated_int(cursors[m], v) && !evaluated_effect(cursors[m]) && !reads_late(nodes, m)
+    } elif (nodes[m].kind == "CStyleCastExpr" || (nodes[m].kind == "BinaryOperator" && (nodes[m].op == "+" || nodes[m].op == "-"))) {
+        for (k in kids) {
+            return false if (!constant_pointer(nodes, cursors, k))
+        }
+        return !empty(kids)
+    } elif (nodes[m].kind == "UnaryOperator" && length(kids) == 1 && clang_getCursorUnaryOperatorKind(cursors[m]) == CXUnaryOperatorKind.CXUnaryOperator_AddrOf) {
+        return constant_object(nodes, cursors, kids[0])
+    }
+    return nodes[m].kind == "StringLiteral" || static_address(cursors[m])
+}
+
+// whether lvalue condition node `n` is a function or a static-storage object, its member by `.` or
+// its element at a constant index (`constant_pointer`)
+def private constant_object(nodes : array<CondNode>; var cursors : array<CXCursor>; n : int) : bool {
+    let m = condition_operand(nodes, n)
+    let kids & = unsafe(nodes[m].kids)
+    if (nodes[m].kind == "DeclRefExpr") {
+        return static_declaration(clang_getCursorReferenced(cursors[m]), false)
+    } elif (nodes[m].kind == "MemberRefExpr" && length(kids) == 1 && clang_getCanonicalType(clang_getCursorType(cursors[kids[0]])).kind != CXTypeKind.Pointer) {
+        return constant_object(nodes, cursors, kids[0])
+    } elif (nodes[m].kind == "ArraySubscriptExpr" && length(kids) == 2) {
+        return constant_pointer(nodes, cursors, kids[0]) && constant_pointer(nodes, cursors, kids[1])
+    }
+    return nodes[m].kind == "StringLiteral"
+}
+
+// whether an operation under condition node `n` makes a NaN in clang's evaluator
+def private makes_nan(nodes : array<CondNode>; var cursors : array<CXCursor>; n : int) : bool {
+    var x : ContextValue
+    return true if (nodes[n].kind == "BinaryOperator" && evaluated_value(cursors[n], x) && x.k == CV_FLOAT && is_nan(x.f))
+    for (k in nodes[n].kids) {
+        return true if (makes_nan(nodes, cursors, k))
+    }
+    return false
+}
 
 // whether a node under condition node `n` reads a variable initialized after the function
 def private reads_late(nodes : array<CondNode>; n : int) : bool {
@@ -3711,15 +3777,17 @@ def private signed_overflow(op : string; a, b : int64; w : int) : bool {
     return a != 0l && b != 0l && ((a == -1l && b == least) || (b == -1l && a == least) || (a * b) / b != a)
 }
 
-// whether statement cursor `c` holds a label, a `case` or `default` label included
-def private holds_label(var c : CXCursor) : bool {
+// whether statement cursor `c` holds a label, a `case` or `default` label included but one under
+// a `switch` in `c` or, `in_switch`, around it
+def private holds_label(var c : CXCursor; in_switch : bool = false) : bool {
     let kind = clang_getCursorKind(c)
-    if (kind == CXCursorKind.LabelStmt || kind == CXCursorKind.CaseStmt || kind == CXCursorKind.DefaultStmt) {
+    if (kind == CXCursorKind.LabelStmt || (!in_switch && (kind == CXCursorKind.CaseStmt || kind == CXCursorKind.DefaultStmt))) {
         return true
     }
+    let below_switch = in_switch || kind == CXCursorKind.SwitchStmt
     var found = false
     clang_visitChildren(c) $(var kid, _parent) {
-        found = holds_label(kid)
+        found = holds_label(kid, below_switch)
         return found ? CXChildVisitResult.Break : CXChildVisitResult.Continue
     }
     return found

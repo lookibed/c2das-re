@@ -131,11 +131,16 @@ under `FENV_ACCESS ON` it folds none) clang's -O0 code generation asks its evalu
 integer value at fixed places of a function's code and emits only the path that value takes, the
 value computed in the pragma's direction, where the converted program computes to nearest. The
 dump writes such a value at these places: the whole condition of an `if`, unless the arm it drops
-holds a label, a `case` or `default` label included; the condition of a `?:` computed as a value;
+holds a label, a `case` or `default` label included but one of a `switch` in that arm; the
+condition of a `?:` computed as a value;
 the left operand of `&&` and `||` computed as a value, inside a `while`, `do` or `for` condition
 too; and in a branch - an `if` condition that does not fold whole, an operand of a `&&`, `||` or
-`!` in one, a `?:`'s condition - the left operand of `&&` or `||` folding to the operator's
-identity (1 for `&&`, 0 for `||`). A whole `while`, `do` or `for` condition, a `!` computed as a
+`!` in one, a `?:`'s condition in one, and a `?:` value's condition unless both its arms are
+constants clang's evaluator gives (`evaluated_arm`: an arithmetic one without a side effect, a NaN
+made or an operation C leaves undefined; a string literal, an address of a function or a
+static-storage object, its member or its element at a constant index, a null or integer pointer) -
+the left operand of `&&` or `||` folding to the operator's identity (1 for `&&`, 0 for `||`), else
+the right one doing so. A whole `while`, `do` or `for` condition, a `!` computed as a
 value and a right operand of `&&` or `||` computed as a value compute at run time natively too.
 A value is one where the node holds a floating operation (a floating
 node but a lone literal, or a conversion of a floating operand), clang's evaluator gives it an
@@ -154,7 +159,7 @@ end. So in a function generated at its definition (`generated_at_definition`: it
 `UnexposedAttr`) a node reading a file-scope variable whose definition with an initializer the walk
 has not met yet (`reads_later_definition`; a tentative definition's is the later one with `= ...`, a
 block-scope `extern` reads the file-scope definition) computes at run time natively, to nearest,
-and holds no value; libclang's evaluator, which sees the whole unit, would give one.
+and holds no value, and a `?:` arm reading one is no constant; libclang's evaluator, which sees the whole unit, would give one.
 
 The libclang pass, in a unit whose main file or an included program file spells `FENV_ROUND`,
 decides these values on the cursor tree of each full expression of a function

@@ -1,8 +1,10 @@
 /* The guards of Dumper A's condition folds (ARCHITECTURE_DUMPER_FOLDS.md, condition folds): a label in the arm a
    whole `if` fold drops, an operation C leaves undefined that clang's evaluator gives a value (signed overflow of
    `+ - *` in int and long long, a floating value converted outside its integer type) and an evaluated side effect
-   keep the condition at run time, their defined twins fold; in a FENV_ROUND direction, nearest elsewhere. X is 0
-   to nearest, nonzero upward, downward and toward zero. */
+   keep the condition at run time, their defined twins fold; the ri, qv/qb and sl rows hold a `&&` or `||`
+   right operand folding to its identity in a branch, a `?:` value's condition over constant arms and the
+   case labels of a `switch` in the arm an `if` drops, with their neighbours; in a FENV_ROUND direction,
+   nearest elsewhere. X is 0 to nearest, nonzero upward, downward and toward zero. */
 #include <stdio.h>
 static int calls;
 static int f(int v) { calls++; return v; }
