@@ -4,7 +4,12 @@ Companion to `ARCHITECTURE.md` in this folder; section numbers are unique across
 
 ## 5. The four tiers
 
-`interp` runs `daslang <module>`, `jit` runs `daslang -jit <module>`, `exe` runs `daslang -exe
+`interp` runs `daslang <module>`, `jit` runs `daslang -jit -jit-no-cache <module>` (TEMPORARY:
+lookibed/daScript#124, fixed upstream by GaijinEntertainment/daScript PR 5157, removed at the
+repin, fix queue row 284: the pinned JIT's DLL cache key ignores where `options solid_context`
+places a global, so a module converted again with only its globals' order changed loads the earlier
+DLL and each function reads the other's global; uncached, the JIT compiles every run,
+`tests/test_jit_globals_order.das`), `exe` runs `daslang -exe
 <module> -output <work>/<stem>_exe` (the caller's interpreter flags, `-no-module-cache`, before
 `-exe`; the build's log joins the output only when the build fails) and executes the binary
 (written at the `-output` path as given),

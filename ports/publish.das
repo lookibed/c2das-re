@@ -595,8 +595,11 @@ def private measure_program(args : Args; port : Port; variants : array<Variant>;
     let cpu = cpu_name()
     measured.machine = Machine(arch = strip(captured(["uname", "-m"])), cpu = cpu, box = capture_box(args.box, cpu), clang_path = default_clang())
     tool_versions(measured.machine.clang, measured.machine.daslang)
-    var runs <- build_lanes(port, variants, lanes, measured)
     let tests = get_full_file_name(tests_of(port, release))
+    // the warm-ups compile each JIT lane's module afresh in both folders a lane runs in
+    clear_jit_cache("")
+    clear_jit_cache(tests)
+    var runs <- build_lanes(port, variants, lanes, measured)
     measured.workloads |> reserve(length(port.workloads))
     measured.cells |> reserve(length(port.workloads) * length(lanes))
     for (spec in port.workloads) {

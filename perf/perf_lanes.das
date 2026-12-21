@@ -40,6 +40,33 @@ def das_lane_command(das_path, flag : string; module_dirs : array<string>) : arr
     return <- argv
 }
 
+//! The JIT's cached builds under `cwd` (the current folder when empty) removed, so a lane's first
+//! JIT run compiles the module it is given: every folder of `.cache/daslang` that holds a `.dll`,
+//! the module and lint caches daslang keeps beside them left in place.
+// TEMPORARY: lookibed/daScript#124, fixed upstream by GaijinEntertainment/daScript PR 5157 (the pin's JIT cache key ignores the place of solid_context globals); remove at the repin, fix queue row 284
+def clear_jit_cache(cwd : string) {
+    let root = path_join(empty(cwd) ? "." : cwd, ".cache/daslang")
+    if (!stat(root).is_dir) {
+        return
+    }
+    var inscope built : array<string>
+    dir(root) $(name) {
+        let folder = path_join(root, name)
+        if (name != "." && name != ".." && stat(folder).is_dir) {
+            var holds_dll = false
+            dir(folder) $(file) {
+                holds_dll ||= file |> ends_with(".dll")
+            }
+            if (holds_dll) {
+                built |> push(folder)
+            }
+        }
+    }
+    for (folder in built) {
+        rmdir_rec(folder)
+    }
+}
+
 //! the names of the signals 1 to 15 by number, Linux's
 let SIGNAL_NAMES <- ["", "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM"]
 

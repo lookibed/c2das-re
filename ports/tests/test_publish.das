@@ -757,8 +757,17 @@ def test_fast_lanes(t : T?) {
     t |> run_stand_in("the -fast lanes run the fast variant's modules, a column each beside the readable variant's", "c2das_ports_fast_lanes") @(t : T?; root, clone : string) {
         // the readable variant's entry fails every workload, the fast one runs them
         fwrite(path_join(root, "lua/work/variants/readable/lua/lua.das"), "options gen2\n[export]\ndef main : int \{\n    return 5\n\}\n")
+        // a stale JIT build in each folder a JIT lane runs in, which the publish clears before its warm-ups
+        let stale <- [for (dir in [root, path_join(root, "lua/fetch/lua-5.9.1-tests")]); path_join(dir, ".cache/daslang/_anon_stale")]
+        for (dir in stale) {
+            mkdir_rec(dir)
+            fwrite(path_join(dir, "0x1.dll"), "stale")
+        }
         var out : string
         t |> equal(publish(root, ["--repo", clone, "--no-convert", "--perf", "--samples", "1", "--lanes", "interp,interp-fast,jit-fast", "--allow-dirty", "--box", flag_box()], out), 0, out)
+        for (dir in stale) {
+            t |> equal(stat(dir).is_dir, false, dir)
+        }
         var name : string
         let c <- capture_of(clone, name)
         t |> equal(c.machine.box, flag_box(), "--box names the box the capture records")

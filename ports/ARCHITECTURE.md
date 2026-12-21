@@ -160,7 +160,7 @@ wherever it lands before any check reads the output.
 The spawn is the publisher's, so every sample includes it: on the reference machine, the FX-6300
 the captures run on, a null spawn costs about 24 ms the first time and about 7 ms after, and the
 `sh -c` that enters the test-suite folder adds about 8 ms more; these figures are that machine's.
-The interpreter and the JIT each cache the compiled module in the folder they run in, so one
+The interpreter and the JIT each cache the compiled module in the folder they run in, and the lane clears the JIT cache before its warm-up, in the repository root and in the test-suite folder (TEMPORARY: lookibed/daScript#124, fixed upstream by GaijinEntertainment/daScript PR 5157, removed at the repin, fix queue row 284; `perf/ARCHITECTURE_SAMPLES.md` section 7), so one
 unmeasured run of the wrapper over an empty script (`work/bench/empty.lua`) precedes each lane's
 samples in each folder; the exe and AOT lanes, with no cache, take that run once in the
 repository root after their build's own run, so the wrapper's clock and stderr are shown working
