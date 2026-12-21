@@ -630,12 +630,19 @@ def private pointer_value(r : CIr; x : CirExpr?; frame : bool = false) : CPointe
         return <- CPointerValue()
     } elif (x.e == "cast" && x.a != null && is_int(r, x.a.t)) {
         return <- CPointerValue(state = c_fold(r, x.a, n) && n == 0l ? 1 : -1)
-    } elif ((x.e == "cast" && (x.cast_kind == "ArrayToPointerDecay" || x.cast_kind == "FunctionToPointerDecay")) || (x.e == "un" && x.op == "addr")) {
+    } elif (x.e == "cast" && x.cast_kind == "ArrayToPointerDecay") {
+        var p <- object_address(r, x.a, frame)
+        narrow(r, p, x.a.t)
+        return <- p
+    } elif ((x.e == "cast" && x.cast_kind == "FunctionToPointerDecay") || (x.e == "un" && x.op == "addr")) {
         return <- object_address(r, x.a, frame)
     } elif (x.e == "cast" && x.cast_kind == "LValueToRValue") {
         return <- stored_pointer(r, x.a)
     } elif (x.e == "cast") {
-        return <- pointer_value(r, x.a, frame)
+        var p <- pointer_value(r, x.a, frame)
+        // a cast between pointers that changes more than qualifiers reinterprets the pointee
+        p.invalid = p.invalid || x.cast_kind == "BitCast"
+        return <- p
     } elif (x.e == "bin" && (x.op == "add" || x.op == "sub") && x.a != null && x.b != null) {
         let left = is_ptr(r, x.a.t)
         var p <- pointer_value(r, left ? x.a : x.b, frame)
@@ -647,7 +654,7 @@ def private pointer_value(r : CIr; x : CirExpr?; frame : bool = false) : CPointe
 
 // pointer value `p` of pool pointer type `t` moved by integer expression `i` elements, back for
 // `back`; a value the evaluator does not fold where `p` is not into an object or `i` does not fold,
-// one it reads nothing through once it leaves its object
+// one it reads nothing through once it leaves the subobject it steps in, one past its end aside
 def private advance(r : CIr; var p : CPointerValue&; t : int; i : CirExpr?; back : bool) {
     var n = 0l
     let size = c_type_size(r, r.pool[unq(r, t)].to)
@@ -656,7 +663,16 @@ def private advance(r : CIr; var p : CPointerValue&; t : int; i : CirExpr?; back
         return
     }
     p.offset += (back ? -n : n) * size
-    p.left = p.left || p.offset < 0l || p.offset > c_type_size(r, p.t)
+    p.invalid = p.invalid || p.offset < p.lo || p.offset > p.hi
+}
+
+// pointer value `p` stepped into the subobject of pool type `t` at its offset, as clang's designator
+// steps into a member or an array's elements: its arithmetic then steps in that subobject, and one
+// entered from one past the end of the subobject `p` stepped in reads nothing
+def private narrow(r : CIr; var p : CPointerValue&; t : int) {
+    p.invalid = p.invalid || p.offset >= p.hi
+    p.lo = p.offset
+    p.hi = p.offset + c_type_size(r, t)
 }
 
 // the address of lvalue `x` as GNU's extension folds it: an object of static storage, an automatic
@@ -671,9 +687,9 @@ def private object_address(r : CIr; x : CirExpr?; frame : bool = false) : CPoint
         get(r.ref_folds, intptr(x)) $(known) {
             fold_at = known.name == x.name ? known.at : -1
         }
-        return <- CPointerValue(state = 0, base = x.name, t = x.t, at = int2(fold_at, init_of(r, x)))
+        return <- CPointerValue(state = 0, base = x.name, t = x.t, at = int2(fold_at, init_of(r, x)), hi = c_type_size(r, x.t))
     } elif (x.e == "str_lit") {
-        var p = CPointerValue(state = 0, base = "\"{intptr(x)}", t = x.t)
+        var p = CPointerValue(state = 0, base = "\"{intptr(x)}", t = x.t, hi = c_type_size(r, x.t))
         p.bytes := x.bytes
         return <- p
     } elif (x.e == "index" && x.base != null && x.i != null) {
@@ -686,6 +702,7 @@ def private object_address(r : CIr; x : CirExpr?; frame : bool = false) : CPoint
         let off = field_offset(r, unq(r, x.arrow ? r.pool[unq(r, x.base.t)].to : x.base.t), x.field)
         p.state = off < 0l ? -1 : p.state
         p.offset += off
+        narrow(r, p, x.t)
         return <- p
     } elif (x.e == "un" && x.op == "deref") {
         return <- pointer_value(r, x.a, frame)
@@ -734,10 +751,11 @@ def private field_at(r : CIr; rec : int; off : int64; at : int; path : string) :
 }
 
 // the value of a read of pool type `rt` through pointer value `p` into `v`: a string literal's
-// byte, a `const` scalar object, a scalar item of a `const` aggregate the offset names
+// byte, a `const` scalar object, a scalar item of a `const` aggregate the offset names inside the
+// subobject `p` steps in
 def private read_through(r : CIr; p : CPointerValue; rt : int; var v : CFloatValue&) : bool {
     let size = c_type_size(r, rt)
-    return false if (p.state != 0 || p.left || p.offset < 0l || size <= 0l)
+    return false if (p.state != 0 || p.invalid || p.offset < p.lo || p.offset + size > p.hi || size <= 0l)
     if (starts_with(p.base, "\"")) {
         return false if (size != 1l || p.offset >= int64(r.pool[unq(r, p.t)].count))
         let b = p.offset < long_length(p.bytes) ? int64(p.bytes[p.offset]) : 0l
@@ -817,8 +835,8 @@ def private through_pointer(x : CirExpr?) : bool {
 def private inside(r : CIr; p : CPointerValue) : bool => p.state == 1 || p.offset == 0l || (p.offset > 0l && p.offset < c_type_size(r, p.t))
 
 // the value of comparison or difference node `x` over pointers into `v`, folded as GNU's extension
-// folds it: two pointers into one object by their offsets, distinct objects unequal unless one
-// pointer is one past its object's end
+// folds it: two pointers into one object by their offsets, ordered only while both lie in it or one
+// past its end; distinct objects unequal unless one pointer is one past its object's end
 def private fold_pointer_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
     let a <- pointer_value(r, x.a, r.folds_automatic)
     let b <- pointer_value(r, x.b, r.folds_automatic)
@@ -834,7 +852,8 @@ def private fold_pointer_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
         v = held_in(r, x.t, (a.offset - b.offset) / size)
         return true
     }
-    return false if (!same)
+    let limit = c_type_size(r, a.t)
+    return false if (!same || (a.state == 0 && (a.offset < 0l || a.offset > limit || b.offset < 0l || b.offset > limit)))
     v = x.op == "lt" ? (a.offset < b.offset ? 1l : 0l) : x.op == "gt" ? (a.offset > b.offset ? 1l : 0l) : x.op == "le" ? (a.offset <= b.offset ? 1l : 0l) : (a.offset >= b.offset ? 1l : 0l)
     return true
 }

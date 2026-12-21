@@ -36,7 +36,9 @@ struct CPointerValue {
     offset : int64          //!< bytes past the object's start
     t : int = -1            //!< the object's pool type
     at : int2 = int2(-1, -1) //!< the object's `CId.fold_at` and `CId.init_at`
-    left : bool             //!< its arithmetic left the object on the way, where the evaluator reads nothing through it
+    lo : int64              //!< the first byte of the subobject its arithmetic steps in: clang's designator's array, a non-array object an array of one
+    hi : int64              //!< one past that subobject's last byte
+    invalid : bool          //!< a step left that subobject or entered one from past its end, or a cast reinterpreted the pointee: the evaluator reads nothing through it
     bytes : array<uint8>    //!< a string literal's bytes
 }
 
