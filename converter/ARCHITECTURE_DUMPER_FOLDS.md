@@ -147,10 +147,18 @@ operations whose result a constant operand makes undefined and the evaluator not
 `-` or `*` past its type, a signed unary `-` of the type's minimum, `/` and `%` of the minimum by
 -1, a shift by a count below zero or past the left operand's width, a signed `<<` of a negative
 value or one shifting a set bit past the sign bit (`undefined_shift`), and a conversion of a
-floating value outside its integer type. A division by zero gets no value from the evaluator, an
-increment or an assignment is a side effect, a narrowing integer conversion and a negative `>>`
-are defined by the implementation, and a pointer past its object or a NaN result leaves the fold
-to the evaluator, as natively. An operand of `sizeof`, `_Alignof` or
+floating value to an integer type it does not fit (`converted_value`, C11 6.3.1.4): a NaN, an
+infinity, or a value whose truncation toward zero lies outside the type - for N value bits the
+operand must lie in the open interval (-2^(N-1) - 1, 2^(N-1)) for a signed type and (-1, 2^N) for
+an unsigned one, an enum by its underlying type; the truncation compares with the powers of two
+exactly in double, which holds every float and 64-bit long double value. A conversion to `_Bool`
+is no truncation: any value converts, a nonzero one or a NaN to 1. Clang folds exactly these
+conversions at -O0, in every rounding direction, for float and double operands alike. A division
+by zero gets no value from the evaluator, an increment or an assignment is a side effect, a
+narrowing integer conversion and a negative `>>` are defined by the implementation, and a pointer
+past its object or a NaN arithmetic result (`0.0 / 0.0`, `inf - inf`) leaves the fold to the
+evaluator, which gives such a node no value, as natively; a NaN converted to an integer type gets
+one and needs the guard. An operand of `sizeof`, `_Alignof` or
 `_Generic`, an initializer list and a GNU `x ?: y`, whose common operand libclang's tree holds three
 times, hold no such value.
 
@@ -180,8 +188,10 @@ value as the decimal literal of its node's type, both arms of the `if` or `?:` k
 libclang's the syntactic one: each syntactic item - a designation's value - pairs with the
 semantic entry whose first token it shares, past implicit values, a filler and the implicit list
 of an elided brace, items one macro spells pairing in order (`note_list_items`,
-`dump_list_items`); designated items that share a first token pair with none and compute at run
-time. A value whose node the trees part over elsewhere fails closed.
+`dump_list_items`). Two shapes pair with none and compute at run time, to nearest: designated items
+that share a first token out of order (one macro spelling them), and an item a designator path of
+more than one level names (`.s.b = ...`, `[1].s.a = ...`), its value under the implicit list the
+path creates. A value whose node the trees part over elsewhere fails closed.
 
 ### An integer static initializer is clang's fold where das computes another value {#integer-folds}
 
