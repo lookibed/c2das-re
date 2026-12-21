@@ -852,7 +852,8 @@ def private fold_pointer_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
         v = held_in(r, x.t, (a.offset - b.offset) / size)
         return true
     }
-    let limit = c_type_size(r, a.t)
+    // a null pointer has no object to lie in
+    let limit = a.state == 0 ? c_type_size(r, a.t) : 0l
     return false if (!same || (a.state == 0 && (a.offset < 0l || a.offset > limit || b.offset < 0l || b.offset > limit)))
     v = x.op == "lt" ? (a.offset < b.offset ? 1l : 0l) : x.op == "gt" ? (a.offset > b.offset ? 1l : 0l) : x.op == "le" ? (a.offset <= b.offset ? 1l : 0l) : (a.offset >= b.offset ? 1l : 0l)
     return true
