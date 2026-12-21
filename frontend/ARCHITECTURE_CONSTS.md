@@ -210,7 +210,10 @@ does for an array size, in the direction in force at the expression. A read give
 scalar's fold, a string literal's byte, or a scalar item of a `const` array or record - by `.` and
 constant indexes, or through a pointer into an object of static storage - as its initializer folded
 in the direction in force there; an automatic aggregate whose initializer holds an item the
-evaluator does not fold gives none (`c_fold_const_object`). A floating operation whose
+evaluator does not fold gives none (`c_fold_const_object`). A volatile read gives none: an item
+whose type is volatile-qualified - by its own qualifier or by a member or element it lies in, a
+cast to a pointer to volatile, a string literal's byte read so included - or one a pointer reaches
+in a volatile member of its object (`aggregate_read`, `item_of`). A floating operation whose
 result is a NaN (`0.0 / 0.0`, `inf - inf`, `0 * inf`) stops it, an infinite, overflowing or
 underflowing one folds; under `FENV_ACCESS ON` an inexact floating operation stops it, and an
 automatic `const` object whose initializer holds one is no constant to it (`c_fold_const_object`).

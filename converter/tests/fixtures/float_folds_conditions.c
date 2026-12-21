@@ -14,6 +14,9 @@ static int f2(int v) { return v + 1; }
 /* a const aggregate the evaluator reads: gcarr's initializer folds at nearest */
 typedef const double cdarr2[2];
 static const double gcarr[2] = { 1.0 / 3, 2 };
+/* a volatile item the evaluator never reads, the av rows */
+typedef volatile double vdbl;
+typedef volatile struct { double d; int i; } vstruct;
 #define X (1.0 / 3 * 3 - 1)
 #define COND (1 && X)
 #define B int r = 0, n = 0, k = 0; calls = 0;
