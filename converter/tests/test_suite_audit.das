@@ -202,15 +202,26 @@ def test_tier_refusal(t : T?) {
         t |> equal(judged_ratchet("no_such_suite/expected_pass.txt", "exe"), "no_such_suite/expected_pass.txt")
         t |> equal(tier_refusal(""), "unknown tier ``: one of interp, jit, exe")
     }
+    t |> run("each dumper keeps its own lists: Dumper C's interpreter list is <stem>_c.txt, its tiers' <stem>_c_<tier>.txt") @(t : T?) {
+        t |> equal(dumper_ratchet("s/expected_pass.txt", "a"), "s/expected_pass.txt")
+        t |> equal(dumper_ratchet("s/expected_pass.txt", "c"), "s/expected_pass_c.txt")
+        t |> equal(tier_ratchet(dumper_ratchet("s/expected_pass.txt", "c"), "jit"), "s/expected_pass_c_jit.txt")
+        t |> equal(tier_ratchet(dumper_ratchet("s/expected_pass.txt", "c"), "exe"), "s/expected_pass_c_exe.txt")
+        t |> equal(judged_ratchet(dumper_ratchet("no_such_suite/expected_pass.txt", "c"), "jit"), "no_such_suite/expected_pass_c.txt")
+    }
+    t |> run("a run whose judged list is missing says so by tier and dumper; one whose list exists says nothing") @(t : T?) {
+        t |> equal(missing_ratchet_note("no_such_suite/expected_pass_c.txt", "interp", "c"), "no ratchet for the interp tier under Dumper C: no_such_suite/expected_pass_c.txt does not exist, so only the counts are reported")
+        t |> equal(missing_ratchet_note("suites/c_testsuite/expected_pass.txt", "interp", "a"), "")
+    }
 }
 
 [test]
 def test_dumper_refusal(t : T?) {
-    t |> run("--dumper a or c runs; c never records the ratchet; any other dumper is refused by name") @(t : T?) {
+    t |> run("--dumper a or c runs; c never audits the skip ledger; any other dumper is refused by name") @(t : T?) {
         t |> equal(dumper_refusal("a", false), "")
         t |> equal(dumper_refusal("a", true), "")
         t |> equal(dumper_refusal("c", false), "")
-        t |> equal(dumper_refusal("c", true), "--update and --audit-skips record Dumper A's ratchet; run them with --dumper a")
+        t |> equal(dumper_refusal("c", true), "--audit-skips audits Dumper A's skip ledger into Dumper A's ratchet; run it with --dumper a")
         t |> equal(dumper_refusal("b", false), "unknown dumper `b`: a or c")
     }
 }
@@ -517,4 +528,19 @@ def test_runner_dumper(t : T?) {
     t |> equal(run_suite_with(spec, Args(dumper = "c", audit_skips = true), @@torture_verdict), 2)
     run_suite_with(spec, Args(dumper = "c", filter = "plain"), @@torture_verdict)
     t |> success(stat(path_join(spec.work_dir, "plain/plain.dumper_c.cir.json")).is_reg)
+}
+
+[test(description = "a Dumper C run is judged by Dumper C's list alone, and --update under it writes that list", timeout = 600)]
+def test_runner_dumper_ratchet(t : T?) {
+    let spec = make_suite(path_join(test_temp_dir(), "dumper_ratchet"), 60.0)
+    fwrite(path_join(spec.tests_dir, "fails.c"), "int main(void) \{ return 3; \}\n")
+    fwrite(spec.expected_pass, "# a\nfails\nplain\n")
+    let own = path_join(dir_name(spec.expected_pass), "expected_pass_c.txt")
+    t |> equal(run_suite_with(spec, Args(dumper = "a", filter = "fails"), @@torture_verdict), 1, "Dumper A's list breaks on fails")
+    t |> equal(run_suite_with(spec, Args(dumper = "c", filter = "fails"), @@torture_verdict), 0, "with no list of its own Dumper C is judged by none, never by Dumper A's")
+    t |> equal(run_suite_with(spec, Args(dumper = "c", update = true), @@torture_verdict), 0)
+    t |> equal(fread(own), "# standin tests that pass under the interpreter converted by Dumper C; the ratchet, kept sorted\nplain\n")
+    t |> equal(fread(spec.expected_pass), "# a\nfails\nplain\n", "Dumper A's list is untouched")
+    fwrite(own, "# c\nfails\n")
+    t |> equal(run_suite_with(spec, Args(dumper = "c", filter = "fails"), @@torture_verdict), 1, "Dumper C's own list breaks on fails")
 }
