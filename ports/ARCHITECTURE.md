@@ -160,7 +160,7 @@ wherever it lands before any check reads the output.
 The spawn is the publisher's, so every sample includes it: on the reference machine, the FX-6300
 the captures run on, a null spawn costs about 24 ms the first time and about 7 ms after, and the
 `sh -c` that enters the test-suite folder adds about 8 ms more; these figures are that machine's.
-The interpreter caches the compiled module in the folder it runs in; the JIT lanes run `-jit -jit-no-cache` and compile every run (TEMPORARY: lookibed/daScript#124, fixed upstream by GaijinEntertainment/daScript PR 5157, removed at the repin, fix queue row 284: the pin's DLL cache key ignores where `solid_context` places a global, `converter/ARCHITECTURE_TIERS.md` section 5), so one
+The interpreter and the JIT each cache the compiled module in the folder they run in, and the lane clears the JIT cache before its warm-up, in the repository root and in the test-suite folder (TEMPORARY: lookibed/daScript#124, fixed upstream by GaijinEntertainment/daScript PR 5157, removed at the repin, fix queue row 284; `perf/ARCHITECTURE_SAMPLES.md` section 7), so one
 unmeasured run of the wrapper over an empty script (`work/bench/empty.lua`) precedes each lane's
 samples in each folder; the exe and AOT lanes, with no cache, take that run once in the
 repository root after their build's own run, so the wrapper's clock and stderr are shown working
@@ -168,7 +168,7 @@ under every das lane before its samples (the native lane, the reference build, t
 `c2das_work_s=` line with seconds fails the lane (in the repository root) or the cell (in the
 test-suite folder) with its first reported line, or for the missing line its last. The startup
 row times the program's load and no work: under a das lane that is the load from the warm cache,
-not a compile, but under a JIT lane, which has no cache, the JIT's compile as well; with the spawn inside it, the row is an upper bound of the load. A cell is the
+not a compile; with the spawn inside it, the row is an upper bound of the load. A cell is the
 median of `--samples` samples (5 by default), with the spread as half the sample range over the
 median, perf's rule; under the wrapper its work time is the median of the samples' work seconds,
 with their spread by the same rule. The samples of a workload interleave (`sample_order`): round

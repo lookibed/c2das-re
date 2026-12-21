@@ -115,6 +115,10 @@ def measure_lane(var cells : table<string; Cell>; var errors : array<string>; na
 //! `measure_lane` with `timeout` seconds per sample.
 def measure_lane(var cells : table<string; Cell>; var errors : array<string>; name, lane : string; argv : array<string>; samples, oracle : int; timeout : float) {
     to_log(LOG_INFO, "{name}/{lane}: {join(argv, " ")}\n")
+    // the first sample compiles the module it is given; the kernel times its own runs
+    if (argv |> has_value("-jit")) {
+        clear_jit_cache("")
+    }
     var err : string
     var cell <- measure(argv, samples, err, timeout)
     accept_lane(cells, lane, cell, oracle, err)

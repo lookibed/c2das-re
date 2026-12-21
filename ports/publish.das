@@ -558,13 +558,8 @@ def private build_lanes(port : Port; variants : array<Variant>; lanes : array<st
         } elif (runs_module(lane)) {
             let flag = lane_tier(lane) == "jit" ? "-jit" : ""
             run.argv <- das_lane_command(lane_module(port, variants, lane), flag, modules)
-            // TEMPORARY: lookibed/daScript#124, fixed upstream by GaijinEntertainment/daScript PR 5157 (the pin's JIT cache key ignores the place of solid_context globals); remove at the repin, fix queue row 284
-            let no_cache = empty(flag) ? "" : "-jit-no-cache"
-            if (!empty(no_cache)) {
-                run.argv |> push(no_cache, length(run.argv) - 1)
-            }
             run.argv |> push("--")
-            shown = join(["daslang -load_module <c2das-re>/dasCRuntime -load_module <c2das-re>/c_runtime", strip("{flag} {no_cache}"), "{lane_variant(lane)}/{port.runs}/{port.runs}.das --"], " ") |> replace("  ", " ")
+            shown = join(["daslang -load_module <c2das-re>/dasCRuntime -load_module <c2das-re>/c_runtime", flag, "{lane_variant(lane)}/{port.runs}/{port.runs}.das --"], " ") |> replace("  ", " ")
             run.error = warm_up(run.argv, "", empty_script)
         } else {
             var error : string
@@ -600,8 +595,11 @@ def private measure_program(args : Args; port : Port; variants : array<Variant>;
     let cpu = cpu_name()
     measured.machine = Machine(arch = strip(captured(["uname", "-m"])), cpu = cpu, box = capture_box(args.box, cpu), clang_path = default_clang())
     tool_versions(measured.machine.clang, measured.machine.daslang)
-    var runs <- build_lanes(port, variants, lanes, measured)
     let tests = get_full_file_name(tests_of(port, release))
+    // the warm-ups compile each JIT lane's module afresh in both folders a lane runs in
+    clear_jit_cache("")
+    clear_jit_cache(tests)
+    var runs <- build_lanes(port, variants, lanes, measured)
     measured.workloads |> reserve(length(port.workloads))
     measured.cells |> reserve(length(port.workloads) * length(lanes))
     for (spec in port.workloads) {

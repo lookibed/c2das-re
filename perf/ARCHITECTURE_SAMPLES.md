@@ -115,3 +115,17 @@ printed beside it. A knob stays when it is `F` on at least one tier and its `F` 
 `OUTPUT_DIFFERS` is skipped and counted; one whose value is 0, below 0, NaN or infinite is refused
 and named by its line. A bench timed under `native` alone is left out of every tier and named; a
 tier where a bench lacks one arm's samples has no verdict, the line saying which.
+
+## 7. The JIT lane starts uncached
+
+TEMPORARY (lookibed/daScript#124, fixed upstream by GaijinEntertainment/daScript PR 5157,
+removed at the repin, fix queue row 284): the pinned JIT's DLL cache key ignores where
+`options solid_context` places a global, so a module converted again with only its globals' order
+changed would load the earlier DLL. `clear_jit_cache` (`perf_lanes.das`) removes every folder of
+`.cache/daslang` that holds a `.dll` in a lane's folder, the module and lint caches kept, and the
+JIT lanes call it before their first run: `measure_lane` before a JIT lane's samples, whose first
+compiles while the kernel times only its own runs, and `ports/publish.das` once in the
+repository root and once in the test-suite folder before any lane's warm-up, so each warm-up
+compiles and no sample does. The DLL folder's name is the module's namespace, an `_anon_<hash>`
+for a converted module with no `module` line, which is why the removal goes by the `.dll` and not
+by name.

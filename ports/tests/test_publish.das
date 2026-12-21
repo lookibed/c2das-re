@@ -630,7 +630,7 @@ def test_bench(t : T?) {
         let trees <- cell_of(t, c, "binary_trees", "interp")
         t |> success(!empty(trees.error) && length(trees.samples) == 1, "{trees}")
         let readme = fread(path_join(clone, "lua/README.md"))
-        for (fact in ["- `perf/capture_*.json` - every capture", "`scripts/publish_ports.sh --program lua --no-convert --perf --samples 2 --lanes interp,jit,exe,aot,jit-fast,exe-fast --timeout 1800`", "Captured ", "A sample is one run of the whole program", " | `bench/timed.lua bench/fib.lua` ", "`-e \"_port=true\" bench/timed.lua all.lua`", "- JIT: `daslang -load_module <c2das-re>/dasCRuntime -load_module <c2das-re>/c_runtime -jit -jit-no-cache readable/lua/lua.das --`", "- JIT, fast: `daslang -load_module <c2das-re>/dasCRuntime -load_module <c2das-re>/c_runtime -jit -jit-no-cache fast/lua/lua.das --`", "- exe, fast: `daslang -exe fast/lua/lua.das, the binary run`", "- binary_trees, JIT, fast: not yet: exited 2 where the native build exits 0: EXCEPTION: boom\n", "| exe / native | AOT / native | JIT, fast / native | exe, fast / native |", "| interpreter / JIT | interpreter / exe | interpreter / AOT | JIT / AOT | JIT, fast / JIT | exe, fast / exe |", "A lane `, fast` runs the `fast/` variant's modules", "- AOT: `the -ctx context of readable/lua/lua.das and its host compiled by clang++ -O3 (c2das-re converter/tiers.das), the binary run with `--``", "| x native, JIT ", "(1) not from a search of the variant: the latest capture of this directory's `perf/`", "- binary_trees, AOT: not yet: exited 2 where the native build exits 0: EXCEPTION: boom\n", "- binary_trees, interpreter: not yet: exited 2 where the native build exits 0: EXCEPTION: boom\n", "- nbody, JIT: not yet: line 1 prints `drift` where the native build prints `", "- spectral_norm, clang -O3: not yet: exited 1\n", "- spectral_norm, exe: not yet: no native run to compare with", "- clang -O3: `", " -o lua_native lua.c -lm`"]) {
+        for (fact in ["- `perf/capture_*.json` - every capture", "`scripts/publish_ports.sh --program lua --no-convert --perf --samples 2 --lanes interp,jit,exe,aot,jit-fast,exe-fast --timeout 1800`", "Captured ", "A sample is one run of the whole program", " | `bench/timed.lua bench/fib.lua` ", "`-e \"_port=true\" bench/timed.lua all.lua`", "- JIT: `daslang -load_module <c2das-re>/dasCRuntime -load_module <c2das-re>/c_runtime -jit readable/lua/lua.das --`", "- JIT, fast: `daslang -load_module <c2das-re>/dasCRuntime -load_module <c2das-re>/c_runtime -jit fast/lua/lua.das --`", "- exe, fast: `daslang -exe fast/lua/lua.das, the binary run`", "- binary_trees, JIT, fast: not yet: exited 2 where the native build exits 0: EXCEPTION: boom\n", "| exe / native | AOT / native | JIT, fast / native | exe, fast / native |", "| interpreter / JIT | interpreter / exe | interpreter / AOT | JIT / AOT | JIT, fast / JIT | exe, fast / exe |", "A lane `, fast` runs the `fast/` variant's modules", "- AOT: `the -ctx context of readable/lua/lua.das and its host compiled by clang++ -O3 (c2das-re converter/tiers.das), the binary run with `--``", "| x native, JIT ", "(1) not from a search of the variant: the latest capture of this directory's `perf/`", "- binary_trees, AOT: not yet: exited 2 where the native build exits 0: EXCEPTION: boom\n", "- binary_trees, interpreter: not yet: exited 2 where the native build exits 0: EXCEPTION: boom\n", "- nbody, JIT: not yet: line 1 prints `drift` where the native build prints `", "- spectral_norm, clang -O3: not yet: exited 1\n", "- spectral_norm, exe: not yet: no native run to compare with", "- clang -O3: `", " -o lua_native lua.c -lm`"]) {
             t |> success(readme |> contains(fact), "README lacks {fact}:\n{readme}")
         }
         // the test-suite row runs in the test folder and compares the exit code and the closing
@@ -757,8 +757,17 @@ def test_fast_lanes(t : T?) {
     t |> run_stand_in("the -fast lanes run the fast variant's modules, a column each beside the readable variant's", "c2das_ports_fast_lanes") @(t : T?; root, clone : string) {
         // the readable variant's entry fails every workload, the fast one runs them
         fwrite(path_join(root, "lua/work/variants/readable/lua/lua.das"), "options gen2\n[export]\ndef main : int \{\n    return 5\n\}\n")
+        // a stale JIT build in each folder a JIT lane runs in, which the publish clears before its warm-ups
+        let stale <- [for (dir in [root, path_join(root, "lua/fetch/lua-5.9.1-tests")]); path_join(dir, ".cache/daslang/_anon_stale")]
+        for (dir in stale) {
+            mkdir_rec(dir)
+            fwrite(path_join(dir, "0x1.dll"), "stale")
+        }
         var out : string
         t |> equal(publish(root, ["--repo", clone, "--no-convert", "--perf", "--samples", "1", "--lanes", "interp,interp-fast,jit-fast", "--allow-dirty", "--box", flag_box()], out), 0, out)
+        for (dir in stale) {
+            t |> equal(stat(dir).is_dir, false, dir)
+        }
         var name : string
         let c <- capture_of(clone, name)
         t |> equal(c.machine.box, flag_box(), "--box names the box the capture records")

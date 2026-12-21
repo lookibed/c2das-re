@@ -231,3 +231,43 @@ def test_sample_order(t : T?) {
     t |> equal(join([for (i in sample_order(4, 2)); "{i}"], ","), "0,1,2,3")
     t |> equal(join([for (i in sample_order(1, 1)); "{i}"], ","), "0")
 }
+
+// a `.cache/daslang` under `dir` holding a JIT build of module `_anon_1` and a module cache
+def private planted_cache(dir : string) : string {
+    let root = path_join(dir, ".cache/daslang")
+    mkdir_rec(path_join(root, "_anon_1"))
+    mkdir_rec(path_join(root, "module_cache"))
+    fwrite(path_join(root, "_anon_1/0x1.dll"), "stale")
+    fwrite(path_join(root, "module_cache/m.dascache"), "kept")
+    return root
+}
+
+[test]
+def test_jit_cache_cleared(t : T?) {
+    t |> run("clear_jit_cache removes each cache folder holding a JIT build and keeps the module cache") @(t : T?) {
+        var dir_error : string
+        let dir = create_temp_directory("c2das_jit_cache", dir_error)
+        t |> equal(dir_error, "")
+        let root = planted_cache(dir)
+        clear_jit_cache(dir)
+        t |> equal(stat(path_join(root, "_anon_1")).is_dir, false)
+        t |> equal(stat(path_join(root, "module_cache/m.dascache")).is_reg, true)
+        clear_jit_cache(path_join(dir, "none"))
+        rmdir_rec(dir)
+    }
+    t |> run("a JIT lane's measure_lane clears the JIT cache of the folder it runs in before its first sample") @(t : T?) {
+        var dir_error : string
+        let dir = create_temp_directory("c2das_jit_lane_cache", dir_error)
+        t |> equal(dir_error, "")
+        let root = planted_cache(dir)
+        let back = getcwd()
+        chdir(dir)
+        var inscope cells : table<string; Cell>
+        var errors : array<string>
+        measure_lane(cells, errors, "k", "jit", ["sh", "-c", "exit 3", "-jit"], 1, 0, 30.0)
+        chdir(back)
+        t |> equal(length(errors), 1)
+        t |> equal(stat(path_join(root, "_anon_1")).is_dir, false)
+        rmdir_rec(dir)
+    }
+}
