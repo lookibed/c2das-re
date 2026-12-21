@@ -141,20 +141,31 @@ A value is one where the node holds a floating operation (a floating
 node but a lone literal, or a conversion of a floating operand), clang's evaluator gives it an
 integer (`clang_Cursor_Evaluate`; a floating or pointer node it gives none), it has no side effect the evaluator meets (`evaluated_effect`),
 and none of its operations is one C leaves undefined and the evaluator gives a value, which code
-generation computes at run time: a signed `+`, `-` or `*` past its type, a conversion of a floating
-value outside its integer type (`defined_operations`). An operand of `sizeof`, `_Alignof` or
+generation computes at run time (`defined_operations`). The clang-c API reports no such note
+(`clang_Cursor_Evaluate` gives the wrapped value), so the guard is the list of C11 6.5's integer
+operations whose result a constant operand makes undefined and the evaluator notes: a signed `+`,
+`-` or `*` past its type, a signed unary `-` of the type's minimum, `/` and `%` of the minimum by
+-1, a shift by a count below zero or past the left operand's width, a signed `<<` of a negative
+value or one shifting a set bit past the sign bit (`undefined_shift`), and a conversion of a
+floating value outside its integer type. A division by zero gets no value from the evaluator, an
+increment or an assignment is a side effect, a narrowing integer conversion and a negative `>>`
+are defined by the implementation, and a pointer past its object or a NaN result leaves the fold
+to the evaluator, as natively. An operand of `sizeof`, `_Alignof` or
 `_Generic`, an initializer list and a GNU `x ?: y`, whose common operand libclang's tree holds three
 times, hold no such value.
 
 Clang's evaluator reads a `const` object's initializer only once the parser has met it, and code
 generation runs a function where clang generates it: a function of external linkage (`extern
 inline` included) or with a `used` attribute at its definition, every other function at the unit's
-end. So in a function generated at its definition (`generated_at_definition`: its linkage, or
-`used` in its pretty-printed declaration, libclang exposing the attribute only as an
-`UnexposedAttr`) a node reading a file-scope variable whose definition with an initializer the walk
+end. So in a function generated at its definition a node reading a file-scope variable whose definition with an initializer the walk
 has not met yet (`reads_later_definition`; a tentative definition's is the later one with `= ...`, a
 block-scope `extern` reads the file-scope definition) computes at run time natively, to nearest,
-and holds no value; libclang's evaluator, which sees the whole unit, would give one.
+and holds no value; libclang's evaluator, which sees the whole unit, would give one. The libclang
+pass knows the linkage; libclang exposes `used` only as an `UnexposedAttr`, so a full expression
+of a function of internal linkage with such a read keeps two trees, one for each place clang
+generates it, and the dump takes the eager one where the function's node holds a `UsedAttr` -
+any spelling, inherited from an earlier declaration too; one on a later redeclaration only is not
+the definition's (`register_full_expression`, `join_full_expression`).
 
 The libclang pass, in a unit whose main file or an included program file spells `FENV_ROUND`,
 decides these values on the cursor tree of each full expression of a function
@@ -165,7 +176,12 @@ there (`register_condition_folds`). The dump walks a function's body the same wa
 it, joins each full expression to its tree by position as [the join](#fold-join) does, and where
 the block's `fpoptions` hold a directed `ConstRoundingMode` and no `AllowFEnvAccess` it writes each
 value as the decimal literal of its node's type, both arms of the `if` or `?:` kept
-(`join_condition_folds`, `condition_fold`). A value whose node the trees part over fails closed.
+(`join_condition_folds`, `condition_fold`). The dump's initializer list is the semantic form,
+libclang's the syntactic one: each syntactic item - a designation's value - pairs with the
+semantic entry whose first token it shares, past implicit values, a filler and the implicit list
+of an elided brace, items one macro spells pairing in order (`note_list_items`,
+`dump_list_items`); designated items that share a first token pair with none and compute at run
+time. A value whose node the trees part over elsewhere fails closed.
 
 ### An integer static initializer is clang's fold where das computes another value {#integer-folds}
 

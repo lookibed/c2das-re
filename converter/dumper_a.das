@@ -1879,7 +1879,7 @@ struct CondNode {
     value : int64
     // a read of a variable whose initializer comes after the function clang generates at its definition
     late : bool
-    // an initializer list item's first token (`note_list_items`)
+    // its first token (`note_list_items`)
     at : string
 }
 
@@ -3593,16 +3593,11 @@ def private record_condition_node(var c : CXCursor; var nodes : array<CondNode>;
     return at
 }
 
-// the first token of each initializer list item's value (`list_item_value`) among condition nodes
-// `nodes`, by which the dump's semantic list, in its own order, holds it
+// the first token of each condition node of `nodes`, by which the dump's semantic initializer list,
+// in its own order, holds a syntactic list item's value (`list_item_value`)
 def private note_list_items(var d : Dumper; var nodes : array<CondNode>; var cursors : array<CXCursor>) {
-    for (n in range(length(nodes))) {
-        if (nodes[n].kind == "InitListExpr") {
-            for (k in nodes[n].kids) {
-                let v = list_item_value(nodes, k)
-                nodes[v].at = extent_key(d, cursors[v])
-            }
-        }
+    for (n, c in nodes, cursors) {
+        n.at = extent_key(d, c)
     }
 }
 
