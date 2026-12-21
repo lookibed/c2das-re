@@ -146,6 +146,16 @@ value outside its integer type (`defined_operations`). An operand of `sizeof`, `
 `_Generic`, an initializer list and a GNU `x ?: y`, whose common operand libclang's tree holds three
 times, hold no such value.
 
+Clang's evaluator reads a `const` object's initializer only once the parser has met it, and code
+generation runs a function where clang generates it: a function of external linkage (`extern
+inline` included) or with a `used` attribute at its definition, every other function at the unit's
+end. So in a function generated at its definition (`generated_at_definition`: its linkage, or
+`used` in its pretty-printed declaration, libclang exposing the attribute only as an
+`UnexposedAttr`) a node reading a file-scope variable whose definition with an initializer the walk
+has not met yet (`reads_later_definition`; a tentative definition's is the later one with `= ...`, a
+block-scope `extern` reads the file-scope definition) computes at run time natively, to nearest,
+and holds no value; libclang's evaluator, which sees the whole unit, would give one.
+
 The libclang pass, in a unit whose main file or an included program file spells `FENV_ROUND`,
 decides these values on the cursor tree of each full expression of a function
 definition - an expression of a statement or an automatic variable's initializer; a `case` label,

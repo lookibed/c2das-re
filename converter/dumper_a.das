@@ -331,6 +331,11 @@ struct Dumper {
     condition_sites : table<string; array<string>>
     condition_dump_counts : table<string; int>
     condition_folds : table<uint64; int64>
+    // the function whose conditions are registered is one clang generates at its definition
+    // (`generated_at_definition`); the variable definitions with an initializer the walk met, by
+    // location (`reads_later_definition`)
+    condition_eager : bool
+    initialized_vars : table<string; array<CXCursor>>
     // a fold the evaluator refused, as it does any under `#pragma STDC FENV_ACCESS ON`
     static_fold_missed : bool
     trait_splits : table<string>
@@ -1868,6 +1873,8 @@ struct CondNode {
     others : int
     folds : bool
     value : int64
+    // a read of a variable whose initializer comes after the function clang generates at its definition
+    late : bool
 }
 
 // the fold a dump node is paired with (`pair_folds`): the cursor's type tag and clang's value
@@ -3441,8 +3448,48 @@ def private extent_edge(var c : CXCursor; end : bool) : uint {
 [arch(at="ARCHITECTURE_DUMPER_FOLDS.md#condition-folds")]
 def private register_condition_folds(var d : Dumper; var c : CXCursor) {
     if (d.condition_gate) {
+        d.condition_eager = generated_at_definition(c)
         walk_full_expressions(d, c, string(clang_getCursorSpelling(c)))
     }
+}
+
+// whether clang generates function definition `c` where it meets it, not at the unit's end: one of
+// external linkage (`extern inline` included) or with a `used` attribute
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#condition-folds")]
+def private generated_at_definition(var c : CXCursor) : bool {
+    return true if (clang_getCursorLinkage(c) != CXLinkageKind.Internal)
+    return false if (clang_Cursor_hasAttrs(c) == 0u)
+    var policy = clang_getCursorPrintingPolicy(c)
+    clang_PrintingPolicy_setProperty(policy, CXPrintingPolicyProperty.TerseOutput, 1u)
+    let printed = string(clang_getCursorPrettyPrinted(c, policy))
+    clang_PrintingPolicy_dispose(policy)
+    return find(printed, "__attribute__((used))") >= 0 || find(printed, "__attribute__((__used__))") >= 0
+}
+
+// variable declaration `c` the walk meets, noted where it holds an initializer
+def private note_initialized_var(var d : Dumper; var c : CXCursor) {
+    if (clang_Cursor_isNull(clang_Cursor_getVarDeclInitializer(c)) == 0) {
+        d.initialized_vars[cursor_key(d, c)] |> push(c)
+    }
+}
+
+// whether expression `c` reads a file-scope variable whose definition with its initializer the walk
+// has not met: one after the function being registered
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#condition-folds")]
+def private reads_later_definition(var d : Dumper; var c : CXCursor) : bool {
+    return false if (clang_getCursorKind(c) != CXCursorKind.DeclRefExpr)
+    var ref = clang_getCursorReferenced(c)
+    return false if (clang_getCursorKind(ref) != CXCursorKind.VarDecl)
+    var initialized = clang_getCursorDefinition(ref)
+    return false if (clang_Cursor_isNull(initialized) != 0 || clang_getCursorKind(clang_getCursorSemanticParent(initialized)) != CXCursorKind.TranslationUnit)
+    let key = cursor_key(d, initialized)
+    if (key_exists(d.initialized_vars, key)) {
+        for (met in d.initialized_vars[key]) {
+            var other = met
+            return false if (clang_equalCursors(other, initialized) != 0u)
+        }
+    }
+    return true
 }
 
 // the full expressions under cursor `c` of function `fn` (`register_full_expression`): an
@@ -3488,6 +3535,11 @@ def private register_full_expression(var d : Dumper; var root : CXCursor; fn : s
     var nodes : array<CondNode>
     var cursors : array<CXCursor>
     record_condition_node(root, nodes, cursors)
+    if (d.condition_eager) {
+        for (n, c in nodes, cursors) {
+            n.late = reads_later_definition(d, c)
+        }
+    }
     var v = 0l
     if (empty(arms)) {
         decide_conditions(nodes, cursors, 0, false)
@@ -3583,8 +3635,18 @@ def private decide_conditions(var nodes : array<CondNode>; var cursors : array<C
 }
 
 // clang's -O0 build's value of condition node `n` into `v`: one holding a floating operation that
-// clang's evaluator folds to an integer, with no side effect and no operation C leaves undefined
-def private condition_value(nodes : array<CondNode>; var cursors : array<CXCursor>; n : int; var v : int64&) : bool => holds_floating_operation(nodes, cursors, n) && evaluated_int(cursors[n], v) && !evaluated_effect(cursors[n]) && defined_operations(nodes, cursors, n)
+// clang's evaluator folds to an integer, with no side effect, no operation C leaves undefined and no
+// read of a variable initialized after the function
+def private condition_value(nodes : array<CondNode>; var cursors : array<CXCursor>; n : int; var v : int64&) : bool => holds_floating_operation(nodes, cursors, n) && evaluated_int(cursors[n], v) && !evaluated_effect(cursors[n]) && defined_operations(nodes, cursors, n) && !reads_late(nodes, n)
+
+// whether a node under condition node `n` reads a variable initialized after the function
+def private reads_late(nodes : array<CondNode>; n : int) : bool {
+    return true if (nodes[n].late)
+    for (k in nodes[n].kids) {
+        return true if (reads_late(nodes, k))
+    }
+    return false
+}
 
 // whether condition node `n` holds a floating node but a lone literal, or a conversion of one
 def private holds_floating_operation(nodes : array<CondNode>; var cursors : array<CXCursor>; n : int) : bool {
@@ -4030,6 +4092,9 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
     var value = designated_value(d, c)
     clang_visitChildren(c) $(var kid, _parent) {
         let kind = clang_getCursorKind(kid)
+        if (kind == CXCursorKind.VarDecl) {
+            note_initialized_var(d, kid)
+        }
         // a file outside the program spells a part of a program's function, a block, too
         if (kind != CXCursorKind.TypedefDecl && kind != CXCursorKind.MacroDefinition && clang_getCursorKind(c) == CXCursorKind.TranslationUnit && !in_program(d, cursor_loc(d, kid).file)) {
             return CXChildVisitResult.Continue

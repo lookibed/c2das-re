@@ -314,6 +314,9 @@ def test_condition_folds(t : T?) {
     t |> run("an included header's file-scope FENV_ROUND pragma, the unit's only one (the main file spells none), folds the main file's conditions as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_conditions_hdr")
     }
+    t |> run("a condition over a const object whose initializer comes later - an array, a tentative array, a scalar, through a block-scope extern, from a later included header - computes at run time in an external, an extern inline and a used static function, and folds in a static, a static inline, an address-taken static and a function after the initializer, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_conditions_late")
+    }
     t |> run("a fold is a decimal literal of the condition's type in a directed block only: an integer condition and a nearest function's condition keep their spelling") @(t : T?) {
         let paths <- written(work_root, "text", [("text.c", "static const int one = 1;\nint up(void) \{\n#pragma STDC FENV_ROUND FE_UPWARD\n    if (1.0 / 3 * 3 != 1) return 1;\n    if (one + 1 == 2) return 2;\n    return 3;\n\}\nint near(void) \{ if (1.0 / 3 * 3 != 1) return 1; return 3; \}\nint main(void) \{ return up() + near(); \}\n")])
         let res <- convert(paths[0], path_join(work_root, "text_out"), "linux", "", "")
