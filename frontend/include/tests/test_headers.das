@@ -31,14 +31,19 @@ let private HOST_ONLY_CONSTANT = "LONG_BITS"
 //! The macros the headers read that the compiler predefines (`ARCHITECTURE.md`, the predefined
 //! names): the list a compiler run without its own predefined macros has to be given.
 let PREDEFINED <- [
-    "__CHAR_BIT__", "__CHAR_UNSIGNED__", "__DBL_DIG__", "__DBL_EPSILON__", "__DBL_MANT_DIG__", "__DBL_MAX_10_EXP__", "__DBL_MAX_EXP__",
-    "__DBL_MAX__", "__DBL_MIN_10_EXP__", "__DBL_MIN_EXP__", "__DBL_MIN__", "__FLT_DIG__", "__FLT_EPSILON__",
-    "__FLT_MANT_DIG__", "__FLT_MAX_10_EXP__", "__FLT_MAX_EXP__", "__FLT_MAX__", "__FLT_MIN_10_EXP__", "__FLT_MIN_EXP__",
-    "__FLT_MIN__", "__FLT_RADIX__", "__INT64_TYPE__", "__INT_MAX__", "__LONG_LONG_MAX__", "__LONG_MAX__",
+    "__CHAR_BIT__", "__CHAR_UNSIGNED__", "__DBL_DECIMAL_DIG__", "__DBL_DENORM_MIN__", "__DBL_DIG__",
+    "__DBL_EPSILON__", "__DBL_HAS_DENORM__", "__DBL_MANT_DIG__", "__DBL_MAX_10_EXP__", "__DBL_MAX_EXP__",
+    "__DBL_MAX__", "__DBL_MIN_10_EXP__", "__DBL_MIN_EXP__", "__DBL_MIN__", "__DBL_NORM_MAX__", "__DECIMAL_DIG__",
+    "__FLT_DECIMAL_DIG__", "__FLT_DENORM_MIN__", "__FLT_DIG__", "__FLT_EPSILON__", "__FLT_HAS_DENORM__",
+    "__FLT_MANT_DIG__", "__FLT_MAX_10_EXP__", "__FLT_MAX_EXP__", "__FLT_MAX__", "__FLT_MIN_10_EXP__",
+    "__FLT_MIN_EXP__", "__FLT_MIN__", "__FLT_NORM_MAX__", "__FLT_RADIX__", "__INT64_TYPE__", "__INT_MAX__",
+    "__LDBL_DECIMAL_DIG__", "__LDBL_DENORM_MIN__", "__LDBL_DIG__", "__LDBL_EPSILON__", "__LDBL_HAS_DENORM__",
+    "__LDBL_MANT_DIG__", "__LDBL_MAX_10_EXP__", "__LDBL_MAX_EXP__", "__LDBL_MAX__", "__LDBL_MIN_10_EXP__",
+    "__LDBL_MIN_EXP__", "__LDBL_MIN__", "__LDBL_NORM_MAX__", "__LONG_LONG_MAX__", "__LONG_MAX__",
     "__PTRDIFF_TYPE__", "__SCHAR_MAX__", "__SHRT_MAX__", "__SIZE_TYPE__", "__WCHAR_TYPE__"]
 
-// the language's own names of that shape, which `<assert.h>` reads
-let private LANGUAGE_NAMES <- {"__FILE__", "__LINE__"}
+// the language's own names of that shape, which `<assert.h>` and `<float.h>` read
+let private LANGUAGE_NAMES <- {"__FILE__", "__LINE__", "__FLT_EVAL_METHOD__"}
 
 def private scan_headers : HeaderScan {
     var scan : HeaderScan
