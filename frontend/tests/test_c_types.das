@@ -573,7 +573,7 @@ def test_unfolded_pointer_sizes(t : T?) {
     }
 }
 
-[test(description = "a pointer with no object - from null or an integer, through members, indexes and arithmetic - folds in an array size as clang's evaluator folds it: its integer value is the offset, its truth the offset's being nonzero, it equals, orders and subtracts from another such pointer by offset, a difference of no whole elements truncated toward zero; a dereference of one and its equality with, order against or difference from an object's address at a nonzero offset are clang's error (clang 22.1.8 at each row: fix queue row 421)")]
+[test(description = "a pointer with no object - from null or an integer, through members, indexes and arithmetic - folds in an array size as clang's evaluator folds it: its integer value is the offset, its truth the offset's being nonzero, it equals, orders and subtracts from another such pointer by offset, a difference of no whole elements truncated toward zero, a function or `void` pointee stepping 1 byte; a dereference of one and its equality with, order against or difference from an object's address at a nonzero offset are clang's error (clang 22.1.8 at each row: fix queue row 421)")]
 def test_null_based_pointer_sizes(t : T?) {
     let sm = "struct SM \{ int x; int y; };"
     let rows <- [
@@ -605,6 +605,9 @@ def test_null_based_pointer_sizes(t : T?) {
         ("int g; int a[(&g < (int *)16) + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
         ("int g; int a[&g - (int *)8 + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
         ("int g; int a[(int *)8 - &g + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("typedef void (*fp_t)(void); int a[(long)((fp_t)0 + 1) + 1]; int b[(long)((fp_t)16 + 3) + 1]; int c[(fp_t)16 - (fp_t)8 + 1];", "void func:0::false ptr:1 typedef:fp_t:2 int:32:true:int array:4:2 array:4:20 array:4:9"),
+        ("typedef void (*fp_t)(void); int a[((fp_t)8 < (fp_t)16) + 1]; int b[((fp_t)8 >= (fp_t)16) + 2]; int c[((fp_t)0 < (fp_t)16) + 3];", "void func:0::false ptr:1 typedef:fp_t:2 int:32:true:int array:4:2 array:4:4"),
+        ("int a[(long)((void *)0 + 3) + 1]; int b[(void *)16 - (void *)8 + 1]; int c[((void *)8 < (void *)16) + 2]; int d[((void *)8 > (void *)8) + 4];", "int:32:true:int array:0:4 array:0:9 array:0:3"),
     ]
     for (row in rows) {
         t |> equal(types_of(row._0), row._1)
