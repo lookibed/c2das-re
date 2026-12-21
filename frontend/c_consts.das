@@ -873,12 +873,13 @@ def c_fold_constants(var r : CIr; var x : CirExpr?&) {
 //! `FENV_ACCESS ON` holds no inexact floating operation (`ARCHITECTURE_CONSTS.md#c-consts-condition-folds`).
 [arch(at="ARCHITECTURE_CONSTS.md#c-consts-condition-folds")]
 def c_condition_value(var r : CIr; x : CirExpr?; var v : int64&) : bool {
-    return false if (x == null || c_round_mode(r) == C_ROUND_NEAREST || (r.fp.fenv_access && inexact_operation(r, x)) || nan_operation(r, x))
+    return false if (x == null || c_round_mode(r) == C_ROUND_NEAREST)
     let consts = r.folds_consts
     let automatic = r.folds_automatic
+    // the operations it judges read `const` objects as the fold does
     r.folds_consts = true
     r.folds_automatic = true
-    let folds = c_fold(r, x, v)
+    let folds = !(r.fp.fenv_access && inexact_operation(r, x)) && !nan_operation(r, x) && c_fold(r, x, v)
     r.folds_consts = consts
     r.folds_automatic = automatic
     return folds
@@ -973,6 +974,8 @@ def c_fold_const_object(var r : CIr; sym : int; t : int; x : CirExpr?) {
     var f : CFloatValue
     var i = 0l
     let k = kind_of(r, t)
+    // it reads no item of an automatic aggregate whose initializer holds an item it does not fold
+    return if (r.ids[sym].automatic && (k == "array" || k == "struct" || k == "union") && !c_constant_automatic(r, t, x))
     if (k == "array" || k == "struct" || k == "union" || k == "ptr") {
         r.const_inits |> emplace(c_const_init(r, t, x))
         r.ids[sym].init_at = length(r.const_inits) - 1
@@ -1043,7 +1046,7 @@ def private inexact_operation(var r : CIr; x : CirExpr?) : bool {
     for (item in x.init_items) {
         return true if (inexact_operation(r, item.v))
     }
-    return true if (inexact_operation(r, x.a) || inexact_operation(r, x.b) || inexact_operation(r, x.c) || (c_is_expect(x) && inexact_operation(r, x.args[0])))
+    return true if (inexact_operation(r, x.a) || inexact_operation(r, x.b) || inexact_operation(r, x.c) || inexact_operation(r, x.base) || inexact_operation(r, x.i) || inexact_operation(r, x.init) || (c_is_expect(x) && inexact_operation(r, x.args[0])))
     return false if (!is_float(r, x.t) || x.e == "float_lit")
     let fp = r.fp
     var up, down : CFloatValue

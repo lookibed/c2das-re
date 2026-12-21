@@ -466,8 +466,7 @@ def private fold_operation(r : CIr; x : CirExpr?; var v : int64&) : bool {
     } elif (x.e == "ref") {
         return const_read(r, x, f) && c_float_truncated(f, !r.pool[unq(r, x.t)].is_signed, v)
     } elif (x.e == "member" || x.e == "index" || (x.e == "un" && x.op == "deref")) {
-        let read = item_read(r, x, f) || (through_pointer(x) && active_through(r, x) && read_through(r, object_address(r, x), x.t, f))
-        return read && c_float_truncated(f, !r.pool[unq(r, x.t)].is_signed, v)
+        return aggregate_read(r, x, f) && c_float_truncated(f, !r.pool[unq(r, x.t)].is_signed, v)
     }
     return x.e == "comma" && discarded_folds(r, x.a) && c_fold(r, x.b, v)
 }
@@ -540,6 +539,14 @@ def private item_path(r : CIr; x : CirExpr?) : tuple<at : int; path : string> {
 
 // the value of scalar member or element read `x` of a `const` aggregate into `v` (`CConstInit`)
 def private item_read(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool => leaf_read(r, item_path(r, x), v)
+
+// the value of scalar member or element read `x` of a `const` aggregate into `v`, directly or through
+// a pointer into it (`CConstInit`); none for a volatile read, which clang's evaluator never folds:
+// `x.vol` is its type's, which holds the qualifiers of every member and element step above it
+def private aggregate_read(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
+    return false if (x == null || x.vol)
+    return item_read(r, x, v) || (through_pointer(x) && active_through(r, x) && read_through(r, object_address(r, x), x.t, v))
+}
 
 // whether item `item` of a `const` aggregate, or an item holding it, does not fold
 def private item_opaque(r : CIr; item : tuple<at : int; path : string>) : bool {
@@ -739,7 +746,8 @@ def private read_through(r : CIr; p : CPointerValue; rt : int; var v : CFloatVal
 }
 
 // the item of its `const` object pointer value `p` points to the start of: the path of positions
-// down to the first item of pool type `stop` there, or to a scalar for -1; not ok for none
+// down to the first item of pool type `stop` there, or to a scalar for -1; not ok for none or for
+// one in a volatile member, which clang's evaluator never reads
 def private item_of(r : CIr; p : CPointerValue; stop : int) : tuple<ok : bool; path : string; t : int> {
     var t = unq(r, p.t)
     var off = p.offset
@@ -753,7 +761,7 @@ def private item_of(r : CIr; p : CPointerValue; stop : int) : tuple<ok : bool; p
             t = unq(r, r.pool[t].elem)
         } else {
             let f = field_at(r, t, off, p.at.y, path_of(steps))
-            return (ok = false, path = "", t = -1) if (f < 0)
+            return (ok = false, path = "", t = -1) if (f < 0 || is_volatile(r, r.pool[t].fields[f].t))
             steps |> push(int64(f))
             off -= field_offset(r, t, f)
             t = unq(r, r.pool[t].fields[f].t)
@@ -783,11 +791,12 @@ def private active_through(r : CIr; x : CirExpr?) : bool {
     return p.state == 0 && item.ok && p.at.y >= 0 && (r.const_inits[p.at.y].unions?[item.path] ?? 0) == x.field
 }
 
-// whether lvalue `x` is reached through a pointer: a dereference, an `->`, an index of a pointer
+// whether lvalue `x` is reached through a pointer: a dereference, an `->`, an index of a pointer or
+// of a string literal
 def private through_pointer(x : CirExpr?) : bool {
     if (x == null) {
         return false
-    } elif (x.e == "un" && x.op == "deref") {
+    } elif ((x.e == "un" && x.op == "deref") || x.e == "str_lit") {
         return true
     } elif (x.e == "member") {
         return x.arrow || through_pointer(x.base)
@@ -1093,7 +1102,7 @@ def private float_cast(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
     if (ck == "NoOp") {
         return c_fold_float(r, x.a, v)
     } elif (ck == "LValueToRValue") {
-        return const_read(r, x.a, v) || c_literal_read(r, x.a, v)
+        return const_read(r, x.a, v) || c_literal_read(r, x.a, v) || (r.folds_consts && aggregate_read(r, x.a, v))
     } elif (ck == "FloatingCast") {
         return c_fold_float(r, x.a, a) && settled(v, c_float_rounded(a, kind, mode))
     } elif (ck != "IntegralToFloating" || x.a == null) {

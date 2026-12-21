@@ -11,6 +11,12 @@ static int g;
 static int ga, gb;
 static char garr[2], garr2[2];
 static int f2(int v) { return v + 1; }
+/* a const aggregate the evaluator reads: gcarr's initializer folds at nearest */
+typedef const double cdarr2[2];
+static const double gcarr[2] = { 1.0 / 3, 2 };
+/* a volatile item the evaluator never reads, the av rows */
+typedef volatile double vdbl;
+typedef volatile struct { double d; int i; } vstruct;
 #define X (1.0 / 3 * 3 - 1)
 #define COND (1 && X)
 #define B int r = 0, n = 0, k = 0; calls = 0;
@@ -125,6 +131,27 @@ static void sc8(void) {
     printf("sc8 a=%d\n", a);
 }
 
+/* an aggregate's items fold in the direction in force at its initializer, its read in the condition's */
+static void pb1(void) {
+    int r = 0;
+    const double carr[2] = { 1.0 / 3, 2 };
+    {
+#pragma STDC FENV_ROUND FE_UPWARD
+        if (1 && (carr[0] * 3 != 1)) r = 1; else r = 2;
+    }
+    printf("pb1 r=%d\n", r);
+}
+static void pb2(void) {
+#pragma STDC FENV_ROUND FE_UPWARD
+    int r = 0;
+    const double carr[2] = { 1.0 / 3, 2 };
+    {
+#pragma STDC FENV_ROUND FE_DOWNWARD
+        if (1 && (carr[0] * 3 != 1)) r = 1; else r = 2;
+    }
+    printf("pb2 r=%d\n", r);
+}
+
 int main(void) {
     m_u();
     m_d();
@@ -143,5 +170,7 @@ int main(void) {
     sc4();
     sc5();
     sc6();
+    pb1();
+    pb2();
     return 0;
 }
