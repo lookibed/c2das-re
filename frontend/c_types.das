@@ -36,6 +36,7 @@ struct CPointerValue {
     offset : int64          //!< bytes past the object's start
     t : int = -1            //!< the object's pool type
     at : int2 = int2(-1, -1) //!< the object's `CId.fold_at` and `CId.init_at`
+    left : bool             //!< its arithmetic left the object on the way, where the evaluator reads nothing through it
     bytes : array<uint8>    //!< a string literal's bytes
 }
 

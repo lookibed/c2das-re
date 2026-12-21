@@ -491,7 +491,7 @@ def private truth_value(r : CIr; x : CirExpr?; var v : int64&) : bool {
         return true
     }
     return c_fold(r, x, v) if (x == null || !is_ptr(r, x.t))
-    let state = r.folds_consts ? pointer_value(r, x).state : -1
+    let state = r.folds_consts ? pointer_value(r, x, r.folds_automatic).state : -1
     v = state == 0 ? 1l : 0l
     return state >= 0
 }
@@ -545,7 +545,7 @@ def private item_read(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool => lea
 // `x.vol` is its type's, which holds the qualifiers of every member and element step above it
 def private aggregate_read(r : CIr; x : CirExpr?; var v : CFloatValue&) : bool {
     return false if (x == null || x.vol)
-    return item_read(r, x, v) || (through_pointer(x) && active_through(r, x) && read_through(r, object_address(r, x), x.t, v))
+    return item_read(r, x, v) || (through_pointer(x) && active_through(r, x) && read_through(r, object_address(r, x, r.folds_automatic), x.t, v))
 }
 
 // whether item `item` of a `const` aggregate, or an item holding it, does not fold
@@ -620,23 +620,25 @@ def private const_items(r : CIr; var ci : CConstInit; path : string; t : int; x 
     }
 }
 
-// the value of pointer expression `x` as GNU's extension folds it (`CPointerValue`)
+// the value of pointer expression `x` as GNU's extension folds it (`CPointerValue`), an automatic
+// or thread-local object's address a value for `frame`: a condition's, which clang's evaluator
+// folds in the function's own frame
 [arch(at="ARCHITECTURE_CONSTS.md#c-consts-pointer-values")]
-def private pointer_value(r : CIr; x : CirExpr?) : CPointerValue {
+def private pointer_value(r : CIr; x : CirExpr?; frame : bool = false) : CPointerValue {
     var n = 0l
     if (x == null) {
         return <- CPointerValue()
     } elif (x.e == "cast" && x.a != null && is_int(r, x.a.t)) {
         return <- CPointerValue(state = c_fold(r, x.a, n) && n == 0l ? 1 : -1)
     } elif ((x.e == "cast" && (x.cast_kind == "ArrayToPointerDecay" || x.cast_kind == "FunctionToPointerDecay")) || (x.e == "un" && x.op == "addr")) {
-        return <- object_address(r, x.a)
+        return <- object_address(r, x.a, frame)
     } elif (x.e == "cast" && x.cast_kind == "LValueToRValue") {
         return <- stored_pointer(r, x.a)
     } elif (x.e == "cast") {
-        return <- pointer_value(r, x.a)
+        return <- pointer_value(r, x.a, frame)
     } elif (x.e == "bin" && (x.op == "add" || x.op == "sub") && x.a != null && x.b != null) {
         let left = is_ptr(r, x.a.t)
-        var p <- pointer_value(r, left ? x.a : x.b)
+        var p <- pointer_value(r, left ? x.a : x.b, frame)
         advance(r, p, x.t, left ? x.b : x.a, x.op == "sub")
         return <- p
     }
@@ -644,7 +646,8 @@ def private pointer_value(r : CIr; x : CirExpr?) : CPointerValue {
 }
 
 // pointer value `p` of pool pointer type `t` moved by integer expression `i` elements, back for
-// `back`; a value the evaluator does not fold where `p` is not into an object or `i` does not fold
+// `back`; a value the evaluator does not fold where `p` is not into an object or `i` does not fold,
+// one it reads nothing through once it leaves its object
 def private advance(r : CIr; var p : CPointerValue&; t : int; i : CirExpr?; back : bool) {
     var n = 0l
     let size = c_type_size(r, r.pool[unq(r, t)].to)
@@ -653,15 +656,17 @@ def private advance(r : CIr; var p : CPointerValue&; t : int; i : CirExpr?; back
         return
     }
     p.offset += (back ? -n : n) * size
+    p.left = p.left || p.offset < 0l || p.offset > c_type_size(r, p.t)
 }
 
-// the address of lvalue `x` as GNU's extension folds it: an object of static storage, a function,
-// a string literal, an element or member of one, what a pointer it dereferences points to
-def private object_address(r : CIr; x : CirExpr?) : CPointerValue {
+// the address of lvalue `x` as GNU's extension folds it: an object of static storage, an automatic
+// or thread-local one for `frame` (`pointer_value`), a function, a string literal, an element or
+// member of one, what a pointer it dereferences points to
+def private object_address(r : CIr; x : CirExpr?; frame : bool = false) : CPointerValue {
     if (x == null) {
         return <- CPointerValue()
     } elif (x.e == "ref") {
-        return <- CPointerValue() if (r.no_address_refs?[intptr(x)] ?? true)
+        return <- CPointerValue() if (!frame && (r.no_address_refs?[intptr(x)] ?? true))
         var fold_at = -1
         get(r.ref_folds, intptr(x)) $(known) {
             fold_at = known.name == x.name ? known.at : -1
@@ -673,17 +678,17 @@ def private object_address(r : CIr; x : CirExpr?) : CPointerValue {
         return <- p
     } elif (x.e == "index" && x.base != null && x.i != null) {
         let left = is_ptr(r, x.base.t)
-        var p <- pointer_value(r, left ? x.base : x.i)
+        var p <- pointer_value(r, left ? x.base : x.i, frame)
         advance(r, p, left ? x.base.t : x.i.t, left ? x.i : x.base, false)
         return <- p
     } elif (x.e == "member" && x.base != null) {
-        var p <- x.arrow ? pointer_value(r, x.base) : object_address(r, x.base)
+        var p <- x.arrow ? pointer_value(r, x.base, frame) : object_address(r, x.base, frame)
         let off = field_offset(r, unq(r, x.arrow ? r.pool[unq(r, x.base.t)].to : x.base.t), x.field)
         p.state = off < 0l ? -1 : p.state
         p.offset += off
         return <- p
     } elif (x.e == "un" && x.op == "deref") {
-        return <- pointer_value(r, x.a)
+        return <- pointer_value(r, x.a, frame)
     }
     return <- CPointerValue()
 }
@@ -732,7 +737,7 @@ def private field_at(r : CIr; rec : int; off : int64; at : int; path : string) :
 // byte, a `const` scalar object, a scalar item of a `const` aggregate the offset names
 def private read_through(r : CIr; p : CPointerValue; rt : int; var v : CFloatValue&) : bool {
     let size = c_type_size(r, rt)
-    return false if (p.state != 0 || p.offset < 0l || size <= 0l)
+    return false if (p.state != 0 || p.left || p.offset < 0l || size <= 0l)
     if (starts_with(p.base, "\"")) {
         return false if (size != 1l || p.offset >= int64(r.pool[unq(r, p.t)].count))
         let b = p.offset < long_length(p.bytes) ? int64(p.bytes[p.offset]) : 0l
@@ -786,7 +791,7 @@ def private active_through(r : CIr; x : CirExpr?) : bool {
     return true if (x.e != "member" || x.base == null)
     let record = unq(r, x.arrow ? r.pool[unq(r, x.base.t)].to : x.base.t)
     return true if (kind_of(r, record) != "union")
-    let p <- x.arrow ? pointer_value(r, x.base) : object_address(r, x.base)
+    let p <- x.arrow ? pointer_value(r, x.base, r.folds_automatic) : object_address(r, x.base, r.folds_automatic)
     let item = item_of(r, p, record)
     return p.state == 0 && item.ok && p.at.y >= 0 && (r.const_inits[p.at.y].unions?[item.path] ?? 0) == x.field
 }
@@ -815,8 +820,8 @@ def private inside(r : CIr; p : CPointerValue) : bool => p.state == 1 || p.offse
 // folds it: two pointers into one object by their offsets, distinct objects unequal unless one
 // pointer is one past its object's end
 def private fold_pointer_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
-    let a <- pointer_value(r, x.a)
-    let b <- pointer_value(r, x.b)
+    let a <- pointer_value(r, x.a, r.folds_automatic)
+    let b <- pointer_value(r, x.b, r.folds_automatic)
     let same = (a.state == 1 && b.state == 1) || (a.state == 0 && b.state == 0 && a.base == b.base)
     return false if (a.state < 0 || b.state < 0)
     if (x.op == "eq" || x.op == "ne") {
@@ -911,7 +916,7 @@ def private fold_cast(r : CIr; x : CirExpr?; var v : int64&) : bool {
         }
     } elif (x.a != null && is_ptr(r, x.a.t)) {
         // GNU's extension folds a pointer's truth, and a null pointer's integer value 0
-        let state = r.folds_consts ? pointer_value(r, x.a).state : -1
+        let state = r.folds_consts ? pointer_value(r, x.a, r.folds_automatic).state : -1
         return false if (state < 0 || (state == 0 && !is_bool(r, x.t)))
         v = state == 0 ? 1l : 0l
         return true

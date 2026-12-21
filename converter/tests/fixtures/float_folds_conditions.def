@@ -189,3 +189,48 @@
 { B static const struct { volatile double d; int i; } vs = { 1.0 / 3, 1 }; if (1 && (*(const double *)&vs.d * 3 != 1)) r = 1; else r = 2; P("av11"); }
 { B static const struct { int i; volatile double a[2]; } vs = { 1, { 1.0 / 3, 2 } }; if (1 && (((const double *)&vs)[1] * 3 != 1)) r = 1; else r = 2; P("av12"); }
 { B static const vstruct vs = { 1.0 / 3, 1 }; if (1 && (vs.d * 3 != 1)) r = 1; else r = 2; P("av13"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; if (1 && (*carr * 3 != 1)) r = 1; else r = 2; P("ag15"); }
+{ B const double carr[2] = { 2, 1.0 / 3 }; if (1 && (*(carr + 1) * 3 != 1)) r = 1; else r = 2; P("ag16"); }
+{ B const struct { double d; int i; } cs = { 1.0 / 3, 5 }; if (1 && ((&cs)->d * 3 != 1)) r = 1; else r = 2; P("ag24"); }
+{ B const double carr[2] = { 2, 2 }; { const double carr[2] = { 1.0 / 3, 2 }; if (1 && (*carr * 3 != 1)) r = 1; else r = 2; } P("ap01"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; use(carr); if (1 && (*carr * 3 != 1)) r = 1; else r = 2; P("ap02"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; double *q = (double *)carr; (void)q; if (1 && (*carr * 3 != 1)) r = 1; else r = 2; P("ap03"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; if (1 && ((carr + 1)[-1] * 3 != 1)) r = 1; else r = 2; P("ap04"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; if (1 && (*(carr - 1 + 1) * 3 != 1)) r = 1; else r = 2; P("ap05"); }
+{ B const struct { int i; double a[2]; } cs = { 5, { 2, 1.0 / 3 } }; if (1 && (*(cs.a + 1) * 3 != 1)) r = 1; else r = 2; P("ap06"); }
+{ B const struct { int i; double a[2]; } cs = { 5, { 2, 1.0 / 3 } }; if (1 && ((&cs)->a[1] * 3 != 1)) r = 1; else r = 2; P("ap07"); }
+{ B const union { double d; long long l; } cu = { 1.0 / 3 }; if (1 && ((&cu)->d * 3 != 1)) r = 1; else r = 2; P("ap08"); }
+{ B const union { long long l; double d; } cu = { 5 }; if (1 && (((&cu)->d + 1.0 / 3) * 3 != 1)) r = 1; else r = 2; P("ap09"); }
+{ B const double d = 1.0 / 3; if (1 && (*&d * 3 != 1)) r = 1; else r = 2; P("ap10"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; if ((carr == carr + 0) && X) r = 1; else r = 2; P("ap12"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; if ((&carr[1] - &carr[0] == 1) && X) r = 1; else r = 2; P("ap13"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; if (carr && X) r = 1; else r = 2; P("ap14"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; if ((carr + 1 > carr) && X) r = 1; else r = 2; P("ap15"); }
+{ B double a[2] = { 1.0 / 3, 2 }; if (a && X) r = 1; else r = 2; P("ap16"); }
+{ B double a[2] = { 1.0 / 3, 2 }; if ((a == a + 0) && X) r = 1; else r = 2; P("ap17"); }
+{ B int x = f(1); if ((&x != 0) && X) r = 1; else r = 2; P("ap18"); }
+{ B const double a[2] = { 1.0 / 3, f(1) }; if ((a + 1 > a) && X) r = 1; else r = 2; P("ap19"); }
+{ B const double a[2] = { 1, 2 }, b[2] = { 1, 2 }; if ((a == b) || X) r = 1; else r = 2; P("ap21"); }
+{ B const double a[2] = { 1, 2 }, b[2] = { 1, 2 }; if ((a != b) && X) r = 1; else r = 2; P("ap22"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; if ((carr - 1 + 1 == carr) && X) r = 1; else r = 2; P("ap24"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; double x2 = 0; if ((&x2 != carr) && X) r = 1; else r = 2; P("ap25"); }
+{ B if (1 && (*(gcarr - 1 + 1) * 3 != 1)) r = 1; else r = 2; P("ap26"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; const double *const pp = carr; if (1 && (pp[0] * 3 != 1)) r = 1; else r = 2; P("ap27"); }
+{ B const double d = 1.0 / 3; const double *const pd = &d; if (1 && (*pd * 3 != 1)) r = 1; else r = 2; P("ap28"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; const double *const po = carr; { const double carr[2] = { 2, 2 }; (void)carr; if (1 && (*po * 3 != 1)) r = 1; else r = 2; } P("ap29"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; const double *p = carr; if (1 && (*p * 3 != 1)) r = 1; else r = 2; P("ap30"); }
+{ B const double carr[2] = { 1.0 / 3, f(1) }; if (1 && (*carr * 3 != 1)) r = 1; else r = 2; P("ap31"); }
+{ B const double carr[2] = { f(1), 1.0 / 3 }; if (1 && (*(carr + 1) * 3 != 1)) r = 1; else r = 2; P("ap32"); }
+{ B const double carr[2] = { 1.0 / 3, f(1) }; if (1 && (*(carr + 1) * (1.0 / 3) * 3 != 1)) r = 1; else r = 2; P("ap33"); }
+{ B const volatile double carr[2] = { 1.0 / 3, 2 }; if (1 && (*carr * 3 != 1)) r = 1; else r = 2; P("ap34"); }
+{ B const struct { volatile double d; int i; } vs = { 1.0 / 3, 1 }; if (1 && ((&vs)->d * 3 != 1)) r = 1; else r = 2; P("ap35"); }
+{ B const double carr[2] = { 1.0 / 3, 2 }; if (1 && (*(const volatile double *)carr * 3 != 1)) r = 1; else r = 2; P("ap36"); }
+{ B const struct { volatile double d; int i; } vs = { 1.0 / 3, 1 }; if (1 && (*(const double *)&vs.d * 3 != 1)) r = 1; else r = 2; P("ap37"); }
+{ B const struct { int i; volatile double a[2]; } vs = { 1, { 1.0 / 3, 2 } }; if (1 && (((const double *)&vs)[1] * 3 != 1)) r = 1; else r = 2; P("ap38"); }
+{ B const vstruct vs = { 1.0 / 3, 1 }; if (1 && ((&vs)->d * 3 != 1)) r = 1; else r = 2; P("ap39"); }
+{ B const double gcarr[2] = { 1, 2 }; if ((pgc != gcarr) && X) r = 1; else r = 2; P("ap40"); }
+{ B const double gcarr[2] = { 1, 2 }; if ((pgc == gcarr) || X) r = 1; else r = 2; P("ap41"); }
+{ B static const double carr[2] = { 1.0 / 3, 2 }; if (1 && (*carr * 3 != 1)) r = 1; else r = 2; P("ap42"); }
+{ B static const double sarr[2] = { 1.0 / 3, 2 }; if ((sarr - 1 + 1 == sarr) && X) r = 1; else r = 2; P("ap43"); }
+{ B static _Thread_local const double carr[2] = { 1.0 / 3, 2 }; if (1 && (*carr * 3 != 1)) r = 1; else r = 2; P("ap46"); }
+{ B static _Thread_local double tl; if (&tl && X) r = 1; else r = 2; P("ap47"); }

@@ -175,9 +175,11 @@ defined value.
 Where an array size is folded as GNU's extension folds it (`CTypes.folds_consts`), clang's evaluator
 reads a pointer as a value: null, or a base object and a byte offset into it (`CPointerValue`). The
 bases are an object of static storage, a function and a string literal; an automatic or thread-local
-object's address is no value. A `const` pointer's initializer, and a pointer item of a `const`
-aggregate, are recorded as such values (`c_const_init`), so a read of one gives its value, and an
-item its initializer leaves out is null. A non-`const` or `volatile` pointer, or one with no
+object's address is no value, but in a condition (`c_condition_value`) it is one, as clang's
+evaluator folds it in the function's own frame. A `const` pointer's initializer, and a pointer
+item of a `const` aggregate, are recorded as such values (`c_const_init`) with no automatic or
+thread-local object's address among them, so a read of one gives its value, and an item its
+initializer leaves out is null. A non-`const` or `volatile` pointer, or one with no
 initializer, is no value, and the size stays clang's error.
 
 A value is used where clang's evaluator uses it: as a truth value (`!`, `&&`, `||`, a `?:`
@@ -188,7 +190,8 @@ objects as unequal unless one pointer is one past its object's end; `<`, `<=`, `
 fold only within one object. A read through a value - `*p`, `p[i]`, `p->m` - walks the base
 object's type down to the scalar item the offset names and reads it as a `const` object's member or
 element is read: a string literal's byte, a `const` scalar, an item of a `const` aggregate, a
-union's initialized member only; any other read, or one out of the object's bounds, does not fold.
+union's initialized member only; any other read, one out of the object's bounds, or one through a
+value whose arithmetic left its object on the way (`*(a - 1 + 1)`), does not fold.
 
 ## 148. Conditions clang's code generation folds {#c-consts-condition-folds}
 
@@ -208,8 +211,8 @@ function, a string literal, a null or integer pointer. The evaluator (`c_conditi
 integer expression without a side effect, reading `const` objects, pointers' truth and commas as it
 does for an array size, in the direction in force at the expression. A read gives a `const`
 scalar's fold, a string literal's byte, or a scalar item of a `const` array or record - by `.` and
-constant indexes, or through a pointer into an object of static storage - as its initializer folded
-in the direction in force there; an automatic aggregate whose initializer holds an item the
+constant indexes, or through a pointer into an object of static, automatic or thread storage - as
+its initializer folded in the direction in force there; an automatic aggregate whose initializer holds an item the
 evaluator does not fold gives none (`c_fold_const_object`). A volatile read gives none: an item
 whose type is volatile-qualified - by its own qualifier or by a member or element it lies in, a
 cast to a pointer to volatile, a string literal's byte read so included - or one a pointer reaches
