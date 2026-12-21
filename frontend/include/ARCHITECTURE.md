@@ -38,7 +38,7 @@ program's `setjmp` reaches the C-IR as `_setjmp`, as it does over glibc.
 result type, a C type read as `crt` spells it: `char` is `uint8`, `int` is `int`, `unsigned int`
 is `uint`, `long` and `long long` are `int64`, `unsigned long` and `unsigned long long` are
 `uint64`, `float` and `double`
-themselves; a pointer adds `?` and keeps the pointee's `const`; a pointer to `void` or to a record
+themselves, `long double` `double`; a pointer adds `?` and keeps the pointee's `const`; a pointer to `void` or to a record
 (`FILE *`, `struct tm *`) is `void?`. A typedef name is read as the type its header declares it
 as, through every typedef between, down to a C type or a predefined type macro pinned at the width
 both dialects give it (`__SIZE_TYPE__` is `uint64`, `__INT64_TYPE__` is `int64`): `time_t` is
@@ -66,13 +66,14 @@ spelled as glibc spells them (`EWOULDBLOCK` is `EAGAIN`, `EDEADLOCK` is `EDEADLK
 (wasm3's WASI layer 77 of them, doomgeneric `EISDIR`, PureDOOM `EWOULDBLOCK`), the preprocessor
 corpus of `compare/pp` (repo root) every one but `ENOTSUP`, and a name the header lacked was a
 refusal of a program clang takes over glibc's. No test bounds this part; the checklist does. A macro whose expansion calls a function exists only over a name the emitter maps:
-`errno`, `assert`, `HUGE_VAL` (`__builtin_huge_val`), `signbit` (`__builtin_signbit`), `alloca`
+`errno`, `assert`, `HUGE_VAL` and `HUGE_VALF` (`__builtin_huge_val`, `__builtin_huge_valf`),
+`signbit` (`__builtin_signbit`), `alloca`
 (`__builtin_alloca`, in `<alloca.h>`, which `<stdlib.h>` includes as glibc's does), `offsetof` and
 the `va_` macros. So `<math.h>` has no `NAN`, `INFINITY` or `isnan`, whose builtins nothing
 lowers, and `<float.h>` no `FLT_ROUNDS`, clang's `(__builtin_flt_rounds())`. `<float.h>` holds
 every other limit of C11 5.2.4.2.2 and C23's `_NORM_MAX` ones, as clang's own spells them: the
 `LDBL_` ones are the `double` values, `long double` being `double` to the converter (the
-`-mlong-double-64` model). Section 6 holds the one macro outside this.
+`-mlong-double-64` model).
 
 `<unistd.h>`, `<fcntl.h>` and `<endian.h>` declare nothing: no function of theirs is bound, and a
 converted project includes them and uses none (doomgeneric the first two; wasm3 the last, on the
@@ -192,8 +193,4 @@ clang gives under the `linux` triple and clang's own headers under the `msvc` on
 
 ## 6. Exception ledger
 
-- `REVIEW.md`, the rule that a macro calls only a name the emitter maps, fires on `HUGE_VALF`
-  (`__builtin_huge_valf`, which nothing lowers). Lua's `luaconf.h` takes a libm with `HUGE_VAL`
-  and no `HUGE_VALF` for a C89 one and then defines `l_mathop` and `lua_str2number` another way,
-  so without the macro every Lua unit that calls `<math.h>` converts to other text. A program that
-  uses `HUGE_VALF` itself is refused by the emitter, as it is over glibc.
+None.

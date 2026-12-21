@@ -292,3 +292,15 @@ def test_float_h_limits(t : T?) {
     }
     rmdir_rec(work_root)
 }
+
+[test]
+def test_float_builtins(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_float_builtins", dir_error)
+    t |> equal(dir_error, "")
+    t |> run("`__builtin_inf`, `__builtin_huge_val` and `HUGE_VALF` are the positive infinity of their type, `__builtin_fabs` and `fabsf` / `fabsl` the magnitude, a negative zero's included, and `__builtin_isinf`, `isfinite`, `isnan`, `isnormal` and `signbit` (`f`, `l`) classify a zero, a subnormal, an infinity and a NaN of each floating type, at run time and of constant operands, through both dumpers on the four tiers as the -mlong-double-64 native build") @(t : T?) {
+        tiers_native(t, work_root, "builtin_inf_fabs_class")
+        tiers_native(t, work_root, "builtin_inf_fabs_class", "c")
+    }
+    rmdir_rec(work_root)
+}
