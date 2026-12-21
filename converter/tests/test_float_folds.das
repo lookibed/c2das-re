@@ -325,10 +325,8 @@ def test_condition_folds(t : T?) {
         occurs(t, res.das_text, "one + 1 == 2) \{", 1)
         occurs(t, res.das_text, "1.0lf / 3.0lf * 3.0lf != 1.0lf", 1)
     }
-    t |> run("a condition clang folds in a list item the dump's semantic form places apart from libclang's is refused, never left unfolded") @(t : T?) {
-        let paths <- written(work_root, "list", [("list.c", "static int f(int v) \{ return v; \}\nint main(void) \{\n#pragma STDC FENV_ROUND FE_UPWARD\n    int a[2] = \{ [1] = (1.0 / 3 * 3 != 1) && f(1), [0] = 2 \};\n    return a[1];\n\}\n")])
-        let res <- convert(paths[0], path_join(work_root, "list_out"), "linux", "", "")
-        t |> success(res.error |> contains("a condition clang folds under `#pragma STDC FENV_ROUND` at a node the dump's tree parts from libclang's at"), res.error)
+    t |> run("a condition clang folds in an initializer list item - a missing field, an array filler, designated items out of order, brace elision, nested and compound literal lists, beside a call - is its fold through Dumper A, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_conditions_lists")
     }
     rmdir_rec(work_root)
 }

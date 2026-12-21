@@ -1875,6 +1875,8 @@ struct CondNode {
     value : int64
     // a read of a variable whose initializer comes after the function clang generates at its definition
     late : bool
+    // an initializer list item's first token (`note_list_items`)
+    at : string
 }
 
 // the fold a dump node is paired with (`pair_folds`): the cursor's type tag and clang's value
@@ -3535,6 +3537,7 @@ def private register_full_expression(var d : Dumper; var root : CXCursor; fn : s
     var nodes : array<CondNode>
     var cursors : array<CXCursor>
     record_condition_node(root, nodes, cursors)
+    note_list_items(d, nodes, cursors)
     if (d.condition_eager) {
         for (n, c in nodes, cursors) {
             n.late = reads_later_definition(d, c)
@@ -3582,6 +3585,49 @@ def private record_condition_node(var c : CXCursor; var nodes : array<CondNode>;
     nodes[at].kids <- kids
     nodes[at].others = others
     return at
+}
+
+// the first token of each initializer list item's value (`list_item_value`) among condition nodes
+// `nodes`, by which the dump's semantic list, in its own order, holds it
+def private note_list_items(var d : Dumper; var nodes : array<CondNode>; var cursors : array<CXCursor>) {
+    for (n in range(length(nodes))) {
+        if (nodes[n].kind == "InitListExpr") {
+            for (k in nodes[n].kids) {
+                let v = list_item_value(nodes, k)
+                nodes[v].at = extent_key(d, cursors[v])
+            }
+        }
+    }
+}
+
+// the value of initializer list item `k`: a designated item's last expression, libclang exposing
+// the designation as an `UnexposedExpr` over its index expressions and the value
+def private list_item_value(nodes : array<CondNode>; k : int) : int => nodes[k].kind == "UnexposedExpr" && !is_condition_wrapper(nodes[k]) && !empty(nodes[k].kids) ? nodes[k].kids.back() : k
+
+// the entries of the dump's initializer list `js` (`list_entries`) whose first token is `at`, in the
+// list's order into `found`, a list a brace elision leaves implicit (`elided_list`) searched through
+// unless `list` asks for a list; a macro spelling several items gives them one first token
+def private dump_list_items(var d : Dumper; js : JsonValue?; at : string; list : bool; var found : array<JsonValue?>) {
+    for (kid in list_entries(js)) {
+        let k = node_kind(kid)
+        if (k != "ImplicitValueInitExpr" && begin_key(d, kid) == at && (k == "InitListExpr") == list) {
+            found |> push(kid)
+        } elif (k == "InitListExpr" && !list && elided_list(d, kid)) {
+            dump_list_items(d, kid, at, list, found)
+        }
+    }
+}
+
+// whether the dump's initializer list `js` is one a brace elision leaves implicit: it begins at an
+// entry's first token, where a list in braces begins at its brace
+def private elided_list(var d : Dumper; js : JsonValue?) : bool {
+    let begin = begin_key(d, js)
+    for (kid in list_entries(js)) {
+        if (node_kind(kid) != "ImplicitValueInitExpr" && begin_key(d, kid) == begin) {
+            return true
+        }
+    }
+    return false
 }
 
 // whether condition node `n` is an implicit conversion libclang exposes as an `UnexposedExpr`
@@ -7658,6 +7704,24 @@ def private join_condition_node(var d : Dumper; js : JsonValue?; nodes : array<C
         return
     }
     let kind = node_kind(js)
+    if (kind == "InitListExpr" && nodes[n].kind == "InitListExpr") {
+        var designated = false
+        for (k in nodes[n].kids) {
+            designated = designated || list_item_value(nodes, k) != k
+        }
+        var seen : table<string; int>
+        for (k in nodes[n].kids) {
+            let at = list_item_value(nodes, k)
+            let ordinal = seen?[nodes[at].at] ?? 0
+            seen[nodes[at].at] = ordinal + 1
+            var found : array<JsonValue?>
+            dump_list_items(d, js, nodes[at].at, nodes[at].kind == "InitListExpr", found)
+            if (ordinal < length(found) && (!designated || length(found) == 1)) {
+                join_condition_node(d, found[ordinal], nodes, at, found[ordinal], false, 0l)
+            }
+        }
+        return
+    }
     let op = kind == "BinaryOperator" || kind == "CompoundAssignOperator" ? js?["opcode"] ?? "" : ""
     let parts = nodes[n].kind != cursor_kind_of(kind) || nodes[n].op != op
     if ((parts && (holds || holds_folds(nodes, n))) || (!parts && length(nodes[n].kids) != child_count(js) && holds_folds(nodes, n) && !nodes[n].folds)) {
