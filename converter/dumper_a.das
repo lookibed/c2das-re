@@ -1913,8 +1913,9 @@ def private is_floating(var t : CXType) : bool {
 }
 
 // value `x` of type `from` converted to type `t` as C converts it (C11 6.3.1): an integer held in
-// its width, a floating value truncated toward zero, which must fit; false where no constant
-// results (an address into a string turned into an integer)
+// its width, a floating value truncated toward zero, which must fit (C11 6.3.1.4: no NaN, no
+// infinity, the truncation inside the type; `_Bool` takes any value, a nonzero one as 1); false
+// where no constant results (an address into a string turned into an integer)
 def private converted_value(var t : CXType; var from : CXType; x : ContextValue; var out : ContextValue&) : bool {
     var w = 0
     var is_signed = false
@@ -1934,12 +1935,20 @@ def private converted_value(var t : CXType; var from : CXType; x : ContextValue;
         return clang_getCanonicalType(t).kind == CXTypeKind.Pointer
     }
     if (x.k == CV_FLOAT) {
-        let limit = w >= 64 ? 9223372036854775808.0lf : double(1l << int64(w - (is_signed ? 1 : 0)))
-        let low = is_signed ? -limit : -1.0lf
-        if (w > 1 && (x.f <= low - 1.0lf || x.f >= limit || (w >= 64 && !is_signed && x.f < 0.0lf))) {
+        if (w == 1) {
+            out = ContextValue(k = CV_INT, i = x.f != 0.0lf ? 1l : 0l)
+            return true
+        }
+        // the truncation and the powers of two compare exactly in double, a float's and a 64-bit
+        // long double's value included; an `__int128` target is held to the signed 64-bit range
+        let whole = math::trunc(x.f)
+        let bits = w > 64 ? 63 : w - (is_signed ? 1 : 0)
+        let limit = 2.0lf * double(1ul << uint64(bits - 1))
+        let low = is_signed ? -limit : 0.0lf
+        if (is_nan(x.f) || whole < low || whole >= limit) {
             return false
         }
-        out = ContextValue(k = CV_INT, i = w == 1 ? (x.f != 0.0lf ? 1l : 0l) : int64(x.f))
+        out = ContextValue(k = CV_INT, i = whole >= 9223372036854775808.0lf ? int64(uint64(whole)) : int64(whole))
         return true
     }
     out = ContextValue(k = CV_INT, i = w == 1 ? (x.i != 0l ? 1l : 0l) : held_in(CirType(k = "int", w = w, is_signed = is_signed), x.i))
