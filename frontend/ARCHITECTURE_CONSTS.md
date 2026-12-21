@@ -190,23 +190,26 @@ of it (`*`, `&(*(struct S *)0).y`) folds nothing.
 A value is used where clang's evaluator uses it: as a truth value (`!`, `&&`, `||`, a `?:`
 condition, a conversion to `_Bool`) it is true when it has an object or a nonzero offset; converted
 to an integer a pointer with no object folds to its offset held in the integer type, and an address
-is clang's error. Pointer arithmetic moves the offset by the pointee's size. A value also holds the
-subobject its arithmetic steps in, as clang's designator does: the object for an object's address,
-the member for a member's, the array for an array's decay, a non-array object counted as an array of
-one element. A step out of that subobject (one past its end is still in it), a member or an array
-entered from one past its end (`(sa[0] + 1)->x`), and a cast between pointers that changes more than
-qualifiers (`BitCast`: through `char *` or `void *`, from a record to its member's type, from an
-array to its element's) make it a value the evaluator reads nothing through; a cast of qualifiers
-only keeps it. `==` and `!=` compare two pointers into one object, or two with no object, by offset,
-and two distinct objects - or an object and null - as unequal unless one pointer is one past its
-object's end; an object's address and a pointer with no object at a nonzero offset do not fold; `-`
-folds within one object, or between two with no object, and a difference of no whole elements
-truncates toward zero (`(int *)10 - (int *)8` is 0); `<`, `<=`, `>`, `>=` fold between two with no
-object, and within one object while both offsets lie in it or one past its end, whatever subobject
-they step in (`a + 3 > a` of `int a[2]` does not fold,
-`m[0] + 3 > m[0]` of `int m[2][2]` does). A read through a value - `*p`, `p[i]`, `p->m` - folds only through
-a value the evaluator reads through and at an item inside the subobject it steps in (`*(m[0] + 2)`
-and `*(m[1] - 1 + 1)` of `double m[2][2]` do not fold, `*(m[0] + 2 - 1)` does). It walks the base
+is clang's error. Pointer arithmetic moves the offset by the pointee's size, 1 byte for a function
+or `void` as GNU sizes both (`step_size`), so `(char *)(f + 1)` is `(char *)f + 1` while an array of
+function pointers steps by the pointer's 8. A value also holds the subobject its arithmetic steps
+in, as clang's designator does: the object for an object's address, the member for a member's, the
+array for an array's decay, a non-array object counted as an array of one element. A step out of
+that subobject (one past its end is still in it), a member or an array entered from one past its end
+(`(sa[0] + 1)->x`), and a cast between pointers that changes more than qualifiers (`BitCast`:
+through `char *` or `void *`, from a record to its member's type, from an array to its element's)
+make it a value the evaluator reads nothing through; a cast of qualifiers only keeps it. `==` and
+`!=` compare two pointers into one object, or two with no object, by offset, and two distinct
+objects - or an object and null - as unequal unless one pointer is one past its object's end, which
+a function's address never is; an object's address and a pointer with no object at a nonzero offset
+do not fold. `-` folds within one object, or between two with no object, and a difference of no
+whole elements truncates toward zero (`(int *)10 - (int *)8` is 0). `<`, `<=`, `>`, `>=` fold
+between two with no object, and within one object while both offsets lie in it or one past its end,
+a function's only at offset 0 (`order_extent`), whatever subobject they step in (`a + 3 > a` of
+`int a[2]` does not fold, `m[0] + 3 > m[0]` of `int m[2][2]` does). A read through a value - `*p`,
+`p[i]`, `p->m` - folds only through a value the evaluator reads through and at an item inside the
+subobject it steps in (`*(m[0] + 2)` and `*(m[1] - 1 + 1)` of `double m[2][2]` do not fold,
+`*(m[0] + 2 - 1)` does). It walks the base
 object's type down to the scalar item the offset names and reads it as a `const` object's member or
 element is read: a string literal's byte, a `const` scalar, an item of a `const` aggregate, a
 union's initialized member only; any other read does not fold.
