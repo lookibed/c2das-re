@@ -19,14 +19,15 @@ require suite_files public
 //! under the `linux` dialect, run under `--tier` (the interpreter unless given), and judged by
 //! the suite's own verdict; `expected_pass.txt` is the interpreter's ratchet,
 //! `expected_pass_jit.txt` the JIT's and `expected_pass_exe.txt` the exe tier's (a listed id that stops passing fails the run, a newly passing
-//! one is reported and `--update` under the tier records it) and `skip.txt` the ledger of the ids
-//! never run. A suite is a `SuiteSpec` and a verdict function.
+//! one is reported and `--update` under the tier records it), Dumper A's; Dumper C's are
+//! `expected_pass_c.txt`, `expected_pass_c_jit.txt` and `expected_pass_c_exe.txt`; `skip.txt` is
+//! the ledger of the ids never run. A suite is a `SuiteSpec` and a verdict function.
 
 [CommandLineArgs]
 struct Args {
     @clarg_doc = "run only the tests whose id contains this text"
     filter : string = ""
-    @clarg_doc = "rewrite the tier's ratchet (expected_pass.txt, expected_pass_jit.txt under --tier jit, expected_pass_exe.txt under --tier exe) with every test that passed"
+    @clarg_doc = "rewrite the tier's ratchet of the dumper (expected_pass.txt, expected_pass_jit.txt under --tier jit, expected_pass_exe.txt under --tier exe; expected_pass_c*.txt under --dumper c) with every test that passed"
     update : bool
     @clarg_doc = "print the reason of every non-passing test"
     verbose : bool
@@ -36,7 +37,7 @@ struct Args {
     tier : string = "interp"
     @clarg_doc = "run only the ids skip.txt lists, writing work/skip_audit.tsv; the ratchet is not judged, and only --update writes it, adding the audited ids that pass"
     audit_skips : bool
-    @clarg_doc = "the frontend: a (Dumper A, the default) or c (Dumper C); the ratchet is Dumper A's, so --update needs a"
+    @clarg_doc = "the frontend: a (Dumper A, the default) or c (Dumper C); each keeps its own ratchet, and --audit-skips needs a"
     dumper : string = "a"
     @clarg_short = "?"
     @clarg_name = "show-help"
@@ -51,10 +52,16 @@ let SUITE_TIERS <- ["interp", "jit", "exe"]
 //! tier keeps a ratchet of its own, which `--update` under the tier records.
 def tier_refusal(tier : string) : string => has_value(SUITE_TIERS, tier) ? "" : "unknown tier `{tier}`: one of {join(SUITE_TIERS, ", ")}"
 
+// `path`, a `.txt`, as `<stem>_<suffix>.txt`
+def private suffixed(path, suffix : string) : string => "{slice(path, 0, length(path) - 4)}_{suffix}.txt"
+
+//! The interpreter's ratchet of `dumper` beside Dumper A's `expected_pass` (a `.txt`): Dumper A's
+//! is `expected_pass` itself, Dumper C's `<stem>_c.txt`.
+def dumper_ratchet(expected_pass, dumper : string) : string => dumper == "a" ? expected_pass : suffixed(expected_pass, dumper)
+
 //! The ratchet file of `tier` beside the interpreter's `expected_pass` (a `.txt`): the
 //! interpreter's is `expected_pass` itself, another tier's `<stem>_<tier>.txt`.
-def tier_ratchet(expected_pass, tier : string) : string =>
-    tier == "interp" ? expected_pass : "{slice(expected_pass, 0, length(expected_pass) - 4)}_{tier}.txt"
+def tier_ratchet(expected_pass, tier : string) : string => tier == "interp" ? expected_pass : suffixed(expected_pass, tier)
 
 //! The ratchet a run under `tier` is judged by: the tier's own (`tier_ratchet`) once a file,
 //! the interpreter's `expected_pass` before that and under a tier with none.
@@ -64,13 +71,18 @@ def judged_ratchet(expected_pass, tier : string) : string {
 }
 
 //! Why a run with `dumper` is refused, "" when it is not: a dumper other than `a` and `c`, or `c`
-//! with `records` (`--update` or `--audit-skips`), which write Dumper A's ratchet.
-def dumper_refusal(dumper : string; records : bool) : string {
+//! with `audits` (`--audit-skips`), whose ledger and ratchet are Dumper A's.
+def dumper_refusal(dumper : string; audits : bool) : string {
     if (dumper != "a" && dumper != "c") {
         return "unknown dumper `{dumper}`: a or c"
     }
-    return records && dumper == "c" ? "--update and --audit-skips record Dumper A's ratchet; run them with --dumper a" : ""
+    return audits && dumper == "c" ? "--audit-skips audits Dumper A's skip ledger into Dumper A's ratchet; run it with --dumper a" : ""
 }
+
+//! What a run judged by the ratchet file `judged` logs when no such file exists, "" when it does:
+//! every pass is then newly passing and the run exits 0 unless the runner itself fails.
+def missing_ratchet_note(judged, tier, dumper : string) : string =>
+    fexist(judged) ? "" : "no ratchet for the {tier} tier under Dumper {to_upper(dumper)}: {judged} does not exist, so only the counts are reported"
 
 // `path`, a file or folder under the repository root (this file's folder's parent), relative to it;
 // anything else as it is, so a logged line holds no machine path
@@ -171,7 +183,7 @@ def record(var tally : Tally; ratchet : Ratchet; out : Outcome; verbose : bool) 
 //! `ratchet_ids` (which arrive sorted) become the tier's ratchet beside `expected_pass`
 //! (`tier_ratchet`) under `update` unless the run was `filtered`, and the exit code is 1 when a
 //! listed id stopped passing.
-def finish_run(name, expected_pass : string; tally : Tally; update, filtered : bool; ratchet_ids : array<string>; tier : string) : int {
+def finish_run(name, expected_pass : string; tally : Tally; update, filtered : bool; ratchet_ids : array<string>; tier : string; dumper : string = "a") : int {
     let summary = join([for (k, v in keys(tally.counts), values(tally.counts)); "{k} {v}"], ", ")
     to_log(LOG_INFO, "{name}: {summary}\n")
     let write = update && !filtered
@@ -180,7 +192,7 @@ def finish_run(name, expected_pass : string; tally : Tally; update, filtered : b
         to_log(LOG_INFO, "newly passing: {join(tally.gained, " ")} ({how})\n")
     }
     if (write) {
-        write_ratchet(name, tier_ratchet(expected_pass, tier), ratchet_ids, tier)
+        write_ratchet(name, tier_ratchet(expected_pass, tier), ratchet_ids, tier, dumper)
     }
     if (!empty(tally.regressions)) {
         to_log(LOG_ERROR, "ratchet broken, these passed before: {join(tally.regressions, " ")}\n")
@@ -189,11 +201,12 @@ def finish_run(name, expected_pass : string; tally : Tally; update, filtered : b
     return 0
 }
 
-//! `ids`, sorted, written as the ratchet `path` of suite `name` under `tier`.
-def write_ratchet(name, path : string; ids : array<string>; tier : string) {
+//! `ids`, sorted, written as the ratchet `path` of suite `name` under `tier` and `dumper`.
+def write_ratchet(name, path : string; ids : array<string>; tier : string; dumper : string = "a") {
     let lines <- [for (id in ids); "{id}\n"]
     let under = tier == "interp" ? "the interpreter" : "the {tier} tier"
-    fwrite(path, "# {name} tests that pass under {under}; the ratchet, kept sorted\n{join(lines, "")}")
+    let by = dumper == "a" ? "" : " converted by Dumper {to_upper(dumper)}"
+    fwrite(path, "# {name} tests that pass under {under}{by}; the ratchet, kept sorted\n{join(lines, "")}")
 }
 
 //! A C file converted into `work` under `target` and, when it converts, run under `tier` (one of
@@ -417,7 +430,7 @@ def run_suite_main(spec : SuiteSpec; verdict : function<(id : string; c_path : s
 
 //! `run_suite_main` over the command line `args` already read: the exit code.
 def run_suite_with(spec : SuiteSpec; args : Args; verdict : function<(id : string; c_path : string; rc : int; output : string) : Outcome>) : int {
-    let refusal = empty(tier_refusal(args.tier)) ? dumper_refusal(args.dumper, args.update || args.audit_skips) : tier_refusal(args.tier)
+    let refusal = empty(tier_refusal(args.tier)) ? dumper_refusal(args.dumper, args.audit_skips) : tier_refusal(args.tier)
     if (!empty(refusal)) {
         to_log(LOG_ERROR, "{refusal}\n")
         return 2
@@ -437,7 +450,13 @@ def run_suite_with(spec : SuiteSpec; args : Args; verdict : function<(id : strin
         }
         return 0
     }
-    let ratchet <- read_ratchet(judged_ratchet(spec.expected_pass, args.tier), spec.skip_ledger)
+    let own = dumper_ratchet(spec.expected_pass, args.dumper)
+    let judged = judged_ratchet(own, args.tier)
+    let note = missing_ratchet_note(judged, args.tier, args.dumper)
+    if (!empty(note)) {
+        to_log(LOG_WARNING, "{note}\n")
+    }
+    let ratchet <- read_ratchet(judged, spec.skip_ledger)
     var tally : Tally
     for (id in c_file_ids(spec.tests_dir, args.filter)) {
         if (key_exists(ratchet.skips, id)) {
@@ -446,7 +465,7 @@ def run_suite_with(spec : SuiteSpec; args : Args; verdict : function<(id : strin
         }
         record(tally, ratchet, run_one(spec, id, args.target, args.tier, verdict, args.dumper), args.verbose)
     }
-    return finish_run(spec.name, spec.expected_pass, tally, args.update, !empty(args.filter), tally.passed, args.tier)
+    return finish_run(spec.name, own, tally, args.update, !empty(args.filter), tally.passed, args.tier, args.dumper)
 }
 
 //! The seconds since `t0`, a `ref_time_ticks` reading.
