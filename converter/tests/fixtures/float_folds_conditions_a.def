@@ -1,0 +1,22 @@
+{ B if (X != 0) { r = 1; } else { L1: r = 2; } if (k++ == 0 && r == 0) goto L1; P("lb1"); }
+{ B if (X == 0) { L2: r += 1; } else r += 10; if (k++ == 0) goto L2; P("lb2"); }
+{ B if (2147483647 + (int)(X != 0) < 0) r = 1; else r = 2; P("ub1"); }
+{ B if (2147483646 + (int)(X != 0) == 2147483647) r = 1; else r = 2; P("ub1t"); }
+{ B if (1 && ((int)(X * 1e17) + 2147483647 < 0)) r = 1; else r = 2; P("ub2"); }
+{ B if (-2147483647 - 1 - (int)(X != 0) > 0) r = 1; else r = 2; P("ub3"); }
+{ B if ((int)(X != 0) * 2147483647 * 2 < 0) r = 1; else r = 2; P("ub4"); }
+{ B if ((int)(X != 0) * 1073741823 * 2 == 2147483646) r = 1; else r = 2; P("ub4t"); }
+{ B if (9223372036854775807LL + (long long)(X != 0) < 0) r = 1; else r = 2; P("ub5"); }
+{ B if (9223372036854775806LL + (long long)(X != 0) == 9223372036854775807LL) r = 1; else r = 2; P("ub5t"); }
+{ B if ((-9223372036854775807LL - 1) - (long long)(X != 0) > 0) r = 1; else r = 2; P("ub6"); }
+{ B if ((long long)(X != 0) * 9223372036854775807LL * 2 < 0) r = 1; else r = 2; P("ub7"); }
+{ B if ((int)((X + 1) * 1e10) > 0) r = 1; else r = 2; P("cv1"); }
+{ B if ((int)(X * 1e17) != 0) r = 1; else r = 2; P("cv1t"); }
+{ B if ((g++, X != 0)) r = 1; else r = 2; P("se1"); }
+{ B if ((ga, X != 0)) r = 1; else r = 2; P("se2"); }
+{ B if ((gc, X != 0)) r = 1; else r = 2; P("se2t"); }
+{ B r = (X != 0) && (g = 1); P("se3"); }
+{ B while (X != 0) { if (++n >= 3) break; } P("wh1"); }
+{ B while ((X != 0) && n < 3) n++; P("wh2"); }
+{ B r = f(1) && (X != 0); P("rv1"); }
+{ B r = !(X != 0); P("nv1"); }

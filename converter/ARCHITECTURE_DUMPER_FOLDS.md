@@ -7,7 +7,8 @@ Companion to `ARCHITECTURE.md` in this folder, continuing section 3 of `ARCHITEC
 Clang folds the initializer of a static-storage variable at translation time, in the rounding
 mode a `#pragma STDC FENV_ROUND` sets there (to the end of the unit at file scope, to the end of
 the block in a block); in a function the pinned clang's -O0 build folds what
-[the local folds](#local-folds) name and computes every other expression at run time in the
+[the local folds](#local-folds) and [the condition folds](#condition-folds) name and computes
+every other expression at run time in the
 hardware's default mode, its constrained intrinsics' `round.upward` notwithstanding, and reads a
 literal in the pragma's mode. The converted program computes in das, in the default mode.
 
@@ -121,6 +122,40 @@ the NaN sign clang's `APFloat` gives, the `FENV_ROUND` direction, under `FENV_AC
 operation; over a `long double` operand it is the `double` twin's fold, the libclang pass laying
 the type out as `double`. One whose dumped operands are not the constants `constant_operand` reads
 is refused.
+
+### A condition clang's -O0 build folds in a directed rounding is its fold {#condition-folds}
+
+In a block whose `#pragma STDC FENV_ROUND` sets a directed rounding (`FE_UPWARD`, `FE_DOWNWARD`,
+`FE_TOWARDZERO`, `FE_TONEARESTFROMZERO`; `FE_DYNAMIC` and `FE_TONEAREST` round to nearest, and
+under `FENV_ACCESS ON` it folds none) clang's -O0 code generation asks its evaluator for an
+integer value at fixed places of a function's code and emits only the path that value takes, the
+value computed in the pragma's direction, where the converted program computes to nearest. The
+dump writes such a value at these places: the whole condition of an `if`, unless the arm it drops
+holds a label, a `case` or `default` label included; the condition of a `?:` computed as a value;
+the left operand of `&&` and `||` computed as a value, inside a `while`, `do` or `for` condition
+too; and in a branch - an `if` condition that does not fold whole, an operand of a `&&`, `||` or
+`!` in one, a `?:`'s condition - the left operand of `&&` or `||` folding to the operator's
+identity (1 for `&&`, 0 for `||`). A whole `while`, `do` or `for` condition, a `!` computed as a
+value and a right operand of `&&` or `||` computed as a value compute at run time natively too.
+A value is one where the node holds a floating operation (a floating
+node but a lone literal, or a conversion of a floating operand), clang's evaluator gives it an
+integer (`clang_Cursor_Evaluate`; a floating or pointer node it gives none), it has no side effect the evaluator meets (`evaluated_effect`),
+and none of its operations is one C leaves undefined and the evaluator gives a value, which code
+generation computes at run time: a signed `+`, `-` or `*` past its type, a conversion of a floating
+value outside its integer type (`defined_operations`). An operand of `sizeof`, `_Alignof` or
+`_Generic`, an initializer list and a GNU `x ?: y`, whose common operand libclang's tree holds three
+times, hold no such value.
+
+The libclang pass, in a unit whose main file or an included program file spells `FENV_ROUND`,
+decides these values on the cursor tree of each full expression of a function
+definition - an expression of a statement or an automatic variable's initializer; a `case` label,
+a `static`'s initializer and a type's expressions are no full expression - and records the tree by
+the function, the expression's first token and its index among the function's full expressions
+there (`register_condition_folds`). The dump walks a function's body the same way before dumping
+it, joins each full expression to its tree by position as [the join](#fold-join) does, and where
+the block's `fpoptions` hold a directed `ConstRoundingMode` and no `AllowFEnvAccess` it writes each
+value as the decimal literal of its node's type, both arms of the `if` or `?:` kept
+(`join_condition_folds`, `condition_fold`). A value whose node the trees part over fails closed.
 
 ### An integer static initializer is clang's fold where das computes another value {#integer-folds}
 
