@@ -361,6 +361,8 @@ def run_tier(das_path : string; tier : string; work_dir : string; var output : s
         cmd |> push_from(daslang_cmd(dirs), flags)
         if (tier == "jit") {
             cmd |> push("-jit")
+            // TEMPORARY: lookibed/daScript#124, fixed upstream by GaijinEntertainment/daScript PR 5157 (the pin's JIT cache key ignores the place of solid_context globals); remove at the repin, fix queue row 284
+            cmd |> push("-jit-no-cache")
         }
         cmd |> push(from_caller(das_path, cwd))
         if (!empty(program_args)) {

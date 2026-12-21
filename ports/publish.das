@@ -558,8 +558,13 @@ def private build_lanes(port : Port; variants : array<Variant>; lanes : array<st
         } elif (runs_module(lane)) {
             let flag = lane_tier(lane) == "jit" ? "-jit" : ""
             run.argv <- das_lane_command(lane_module(port, variants, lane), flag, modules)
+            // TEMPORARY: lookibed/daScript#124, fixed upstream by GaijinEntertainment/daScript PR 5157 (the pin's JIT cache key ignores the place of solid_context globals); remove at the repin, fix queue row 284
+            let no_cache = empty(flag) ? "" : "-jit-no-cache"
+            if (!empty(no_cache)) {
+                run.argv |> push(no_cache, length(run.argv) - 1)
+            }
             run.argv |> push("--")
-            shown = join(["daslang -load_module <c2das-re>/dasCRuntime -load_module <c2das-re>/c_runtime", flag, "{lane_variant(lane)}/{port.runs}/{port.runs}.das --"], " ") |> replace("  ", " ")
+            shown = join(["daslang -load_module <c2das-re>/dasCRuntime -load_module <c2das-re>/c_runtime", strip("{flag} {no_cache}"), "{lane_variant(lane)}/{port.runs}/{port.runs}.das --"], " ") |> replace("  ", " ")
             run.error = warm_up(run.argv, "", empty_script)
         } else {
             var error : string
