@@ -49,10 +49,10 @@ value. `tests/test_c_consts.das` holds each form and refusal.
 Both are Dumper A's `alignof_v`: typed `size_t`, the value in `trait_v`, `of_t` the operand type,
 an operand expression's types interned after the node's as `sizeof_v`'s are. `_Alignof` is the
 type's alignment as Dumper A computes it from the C-IR type (`c_type_align`). GNU `__alignof__`
-is clang's preferred alignment, which is that same value on both dialects but for linux's
-`long double`, x87's type, 16. `_Alignof` of linux's `long double` (or an array of it) is
-refused: clang's 16 is not the 8 Dumper A computes from the C-IR's 64-bit type. A record holding
-one has its layout's alignment, 16 (`ARCHITECTURE_RECORDS.md` section 63), which both give.
+is clang's preferred alignment, which is that same value on both dialects. `long double` is the
+C-IR's 64-bit `double`, aligned to 8 under both spellings, as the `-mlong-double-64` build has it;
+a record holding one has its layout's alignment, its `double` twin's (`ARCHITECTURE_RECORDS.md`
+section 63).
 
 clang gives an expression that names a declaration the declaration's own alignment, which an
 `aligned` attribute or `_Alignas` raises and a packed record lowers; the pool's types hold

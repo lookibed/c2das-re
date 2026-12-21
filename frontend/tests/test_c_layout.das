@@ -76,7 +76,7 @@ def test_natural(t : T?) {
         t |> equal(laid(record([plain("a", 1l, 1), plain("b", 4l, 4), plain("c", 1l, 1)])), "size 12 align 4 at 0 32 64")
         // struct Tail { double d; char c; };
         t |> equal(laid(record([plain("d", 8l, 8), plain("c", 1l, 1)])), "size 16 align 8 at 0 64")
-        // struct LongDouble { char c; long double x; };
+        // a char, then a 16-byte member aligned 16 (long double itself is 8 / 8 here)
         t |> equal(laid(record([plain("c", 1l, 1), plain("x", 16l, 16)])), "size 32 align 16 at 0 128")
         // struct Array { char c; short s[3]; };
         t |> equal(laid(record([plain("c", 1l, 1), plain("s", 6l, 2)])), "size 8 align 2 at 0 16")
@@ -239,7 +239,7 @@ def test_ms_struct(t : T?) {
 [test(description = "a union holds every member at 0, its size the largest member rounded to its alignment")]
 def test_unions(t : T?) {
     t |> run("Union, PackedUnion, UnionBits, UnionUnnamed") @(t : T?) {
-        // union Union { char a; int b : 9; long double ld; };
+        // a char, a 9-bit field and a 16-byte member aligned 16 (long double itself is 8 / 8 here)
         t |> equal(laid(union_of([plain("a", 1l, 1), bits("b", 4l, 9), plain("ld", 16l, 16)])), "size 16 align 16 at 0 0 0")
         // union __attribute__((packed)) PackedUnion { char a; int b; };
         t |> equal(laid(with_packed(union_of([plain("a", 1l, 1), plain("b", 4l, 4)]))), "size 4 align 1 at 0 0")

@@ -179,9 +179,8 @@ def private ms_builtin_align(b : CTypes; t : int) : int {
     return size > 0l && (size & (size - 1l)) == 0l ? int(size) : 0
 }
 
-// the alignment clang gives a member of pool type `t` below any `aligned` typedef: an x87 `long
-// double`'s 16
-def private member_align(b : CTypes; t : int) : int => c_is_x87(b, t) ? 16 : max(c_type_align(b, t), 1)
+// the alignment clang gives a member of pool type `t` below any `aligned` typedef
+def private member_align(b : CTypes; t : int) : int => max(c_type_align(b, t), 1)
 
 //! The `aligned` value a typedef declaration's specifier list `specs` and its init-declarator's
 //! attribute list `attrs` give it, 0 for none; -1 with the error set for one the builder refuses (a
@@ -288,7 +287,7 @@ def private add_member(var b : CTypes; var p : CParser; t : int; name : string; 
     let flexible = width < 0 && b.pool[u].k == "array" && b.pool[u].count < 0
     let typed = aligns.x <= 0 ? member_align(b, t) : is_msvc(b.tu.target) ? aligns.y : aligns.x
     let align = rec.ms_struct && width < 0 ? max(typed, ms_builtin_align(b, t)) : typed
-    var m = CLayoutMember(name = name, size = c_clang_size(b, t), align = align, is_bitfield = width >= 0, width = max(width, 0), is_flexible = flexible, packed = packed, aligned = aligned, required_align = max(required_align(b, t), aligns.x), at = c_where(p.unit, tok))
+    var m = CLayoutMember(name = name, size = c_type_size(b, t), align = align, is_bitfield = width >= 0, width = max(width, 0), is_flexible = flexible, packed = packed, aligned = aligned, required_align = max(required_align(b, t), aligns.x), at = c_where(p.unit, tok))
     rec.members |> push(m)
     var f = CirField(name = name, t = t, is_bitfield = width >= 0, bit_w = max(width, 0))
     f.dims <- dims

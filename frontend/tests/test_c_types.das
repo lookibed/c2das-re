@@ -1217,6 +1217,7 @@ def test_attribute_errors_vector_size(t : T?) {
     // clang accepts: the type stays refused at the declared name, as Dumper A refuses its spelling
     for (row in [("typedef int v4 __attribute__((vector_size(16)));", "1:13"), ("typedef int v3ok __attribute__((vector_size(12)));", "1:13"),
                  ("typedef char vb __attribute__((vector_size(1 << 30)));", "1:14"), ("typedef long double vl __attribute__((vector_size(32)));", "1:21"),
+                 ("typedef long double vl __attribute__((vector_size(8)));", "1:21"),
                  ("typedef int vx __attribute__((vector_size(sizeof(int) * 4)));", "1:13")]) {
         t |> equal(types_of(row._0), "error: t.c:{row._1}: the attribute 'vector_size', which changes a type, is not typed yet", row._0)
     }
@@ -1263,8 +1264,8 @@ def test_attribute_errors_vector_size(t : T?) {
         ("typedef struct \{ int a; \} S_t; typedef S_t vs __attribute__((vector_size(8)));", "1:62: invalid vector element type 'S_t'"),
         // clang refuses, probe: j2d_vs_tdint
         ("typedef int I; typedef I vi __attribute__((vector_size(6)));", "1:44: vector size not an integral multiple of component size"),
-        // clang refuses, probe: j2d_vs_ld_bad
-        ("typedef long double vl __attribute__((vector_size(8)));", "1:39: vector size not an integral multiple of component size"),
+        // clang refuses under -mlong-double-64, long double 8 bytes: record row367-fce86e7d native_checks/vs_ld.c
+        ("typedef long double vl __attribute__((vector_size(12)));", "1:39: vector size not an integral multiple of component size"),
         // clang refuses, probe: j2d_vs_ld_bad (float)
         ("typedef float vfl __attribute__((vector_size(6)));", "1:34: vector size not an integral multiple of component size"),
         // clang refuses, probe: j2d_vs_member
