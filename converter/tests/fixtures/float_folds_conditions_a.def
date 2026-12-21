@@ -10,6 +10,16 @@
 { B if (9223372036854775806LL + (long long)(X != 0) == 9223372036854775807LL) r = 1; else r = 2; P("ub5t"); }
 { B if ((-9223372036854775807LL - 1) - (long long)(X != 0) > 0) r = 1; else r = 2; P("ub6"); }
 { B if ((long long)(X != 0) * 9223372036854775807LL * 2 < 0) r = 1; else r = 2; P("ub7"); }
+{ B if ((int)((X + 1) * 1e10) > 0) r = 1; else r = 2; P("cv1"); }
+{ B if ((int)(X * 1e17) != 0) r = 1; else r = 2; P("cv1t"); }
+{ B if ((g++, X != 0)) r = 1; else r = 2; P("se1"); }
+{ B if ((ga, X != 0)) r = 1; else r = 2; P("se2"); }
+{ B if ((gc, X != 0)) r = 1; else r = 2; P("se2t"); }
+{ B r = (X != 0) && (g = 1); P("se3"); }
+{ B while (X != 0) { if (++n >= 3) break; } P("wh1"); }
+{ B while ((X != 0) && n < 3) n++; P("wh2"); }
+{ B r = f(1) && (X != 0); P("rv1"); }
+{ B r = !(X != 0); P("nv1"); }
 { B if (-(-2147483647 - (int)(X != 0)) > 0) r = 1; else r = 2; P("ub8"); }
 { B if (-(-2147483646 - (int)(X != 0)) == 2147483647) r = 1; else r = 2; P("ub8t"); }
 { B if ((-2147483647 - (int)(X != 0)) / -1 > 0) r = 1; else r = 2; P("ub9"); }
@@ -30,13 +40,3 @@
 { B r = (-(-2147483647 - (int)(X != 0)) > 0) ? 1 : 2; P("ub18"); }
 { B r = (-(-2147483647 - (int)(X != 0)) > 0) && f(1); P("ub19"); }
 { B while ((-(-2147483647 - (int)(X != 0)) > 0) && n < 3) n++; P("ub20"); }
-{ B if ((int)((X + 1) * 1e10) > 0) r = 1; else r = 2; P("cv1"); }
-{ B if ((int)(X * 1e17) != 0) r = 1; else r = 2; P("cv1t"); }
-{ B if ((g++, X != 0)) r = 1; else r = 2; P("se1"); }
-{ B if ((ga, X != 0)) r = 1; else r = 2; P("se2"); }
-{ B if ((gc, X != 0)) r = 1; else r = 2; P("se2t"); }
-{ B r = (X != 0) && (g = 1); P("se3"); }
-{ B while (X != 0) { if (++n >= 3) break; } P("wh1"); }
-{ B while ((X != 0) && n < 3) n++; P("wh2"); }
-{ B r = f(1) && (X != 0); P("rv1"); }
-{ B r = !(X != 0); P("nv1"); }
