@@ -491,9 +491,10 @@ def private truth_value(r : CIr; x : CirExpr?; var v : int64&) : bool {
         return true
     }
     return c_fold(r, x, v) if (x == null || !is_ptr(r, x.t))
-    let state = r.folds_consts ? pointer_value(r, x, r.folds_automatic).state : -1
-    v = state == 0 ? 1l : 0l
-    return state >= 0
+    return false if (!r.folds_consts)
+    let p <- pointer_value(r, x, r.folds_automatic)
+    v = p.state == 0 || p.offset != 0l ? 1l : 0l
+    return p.state >= 0
 }
 
 // the `CConstInit` of the `const` aggregate or pointer reference `x` names, -1 for none
@@ -629,7 +630,8 @@ def private pointer_value(r : CIr; x : CirExpr?; frame : bool = false) : CPointe
     if (x == null) {
         return <- CPointerValue()
     } elif (x.e == "cast" && x.a != null && is_int(r, x.a.t)) {
-        return <- CPointerValue(state = c_fold(r, x.a, n) && n == 0l ? 1 : -1)
+        // an integer's pointer has no object: its integer value is its offset
+        return <- CPointerValue(state = c_fold(r, x.a, n) ? 1 : -1, offset = n)
     } elif (x.e == "cast" && x.cast_kind == "ArrayToPointerDecay") {
         var p <- object_address(r, x.a, frame)
         narrow(r, p, x.a.t)
@@ -658,7 +660,7 @@ def private pointer_value(r : CIr; x : CirExpr?; frame : bool = false) : CPointe
 def private advance(r : CIr; var p : CPointerValue&; t : int; i : CirExpr?; back : bool) {
     var n = 0l
     let size = c_type_size(r, r.pool[unq(r, t)].to)
-    if (p.state != 0 || size <= 0l || !c_fold(r, i, n)) {
+    if (p.state < 0 || size <= 0l || !c_fold(r, i, n)) {
         p.state = -1
         return
     }
@@ -705,7 +707,10 @@ def private object_address(r : CIr; x : CirExpr?; frame : bool = false) : CPoint
         narrow(r, p, x.t)
         return <- p
     } elif (x.e == "un" && x.op == "deref") {
-        return <- pointer_value(r, x.a, frame)
+        var p <- pointer_value(r, x.a, frame)
+        // clang's evaluator dereferences no pointer without an object
+        p.state = p.state == 1 ? -1 : p.state
+        return <- p
     }
     return <- CPointerValue()
 }
@@ -843,7 +848,7 @@ def private fold_pointer_bin(r : CIr; x : CirExpr?; var v : int64&) : bool {
     let same = (a.state == 1 && b.state == 1) || (a.state == 0 && b.state == 0 && a.base == b.base)
     return false if (a.state < 0 || b.state < 0)
     if (x.op == "eq" || x.op == "ne") {
-        return false if (!same && (!inside(r, a) || !inside(r, b)))
+        return false if (!same && (!inside(r, a) || !inside(r, b) || (a.state == 1 && a.offset != 0l) || (b.state == 1 && b.offset != 0l)))
         v = (same && a.offset == b.offset) == (x.op == "eq") ? 1l : 0l
         return true
     } elif (x.op == "sub") {
@@ -935,10 +940,12 @@ def private fold_cast(r : CIr; x : CirExpr?; var v : int64&) : bool {
             return r.folds_saturated && c_float_clamped(r, f, x.t, v)
         }
     } elif (x.a != null && is_ptr(r, x.a.t)) {
-        // GNU's extension folds a pointer's truth, and a null pointer's integer value 0
-        let state = r.folds_consts ? pointer_value(r, x.a, r.folds_automatic).state : -1
-        return false if (state < 0 || (state == 0 && !is_bool(r, x.t)))
-        v = state == 0 ? 1l : 0l
+        // GNU's extension folds a pointer's truth, and the integer value of a pointer with no object:
+        // its offset, from null or an integer, held in the integer type
+        return false if (!r.folds_consts)
+        let p <- pointer_value(r, x.a, r.folds_automatic)
+        return false if (p.state < 0 || (p.state == 0 && !is_bool(r, x.t)))
+        v = is_bool(r, x.t) ? (p.state == 0 || p.offset != 0l ? 1l : 0l) : held_in(r, x.t, p.offset)
         return true
     } elif (x.a == null || !is_int(r, x.a.t) || !c_fold(r, x.a, inner)) {
         return false

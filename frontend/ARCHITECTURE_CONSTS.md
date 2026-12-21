@@ -173,7 +173,7 @@ defined value.
 ## 122. Pointer values in a folded size {#c-consts-pointer-values}
 
 Where an array size is folded as GNU's extension folds it (`CTypes.folds_consts`), clang's evaluator
-reads a pointer as a value: null, or a base object and a byte offset into it (`CPointerValue`). The
+reads a pointer as a value: one with no object, or a base object and a byte offset into it (`CPointerValue`). The
 bases are an object of static storage, a function and a string literal; an automatic or thread-local
 object's address is no value, but in a condition (`c_condition_value`) it is one, as clang's
 evaluator folds it in the function's own frame. A `const` pointer's initializer, and a pointer
@@ -182,22 +182,29 @@ thread-local object's address among them, so a read of one gives its value, and 
 initializer leaves out is null. A non-`const` or `volatile` pointer, or one with no
 initializer, is no value, and the size stays clang's error.
 
+A pointer with no object is null or an integer converted to a pointer (`(struct S *)16`); its offset
+is that integer, and a member (`->`, `.`), an index or arithmetic moves it by the record's layout or
+the pointee's size as for an object, so `(long)&((struct S *)0)->y` is `y`'s offset; a dereference
+of it (`*`, `&(*(struct S *)0).y`) folds nothing.
+
 A value is used where clang's evaluator uses it: as a truth value (`!`, `&&`, `||`, a `?:`
-condition, a conversion to `_Bool`) it is true when it is not null; converted to an integer only
-null folds, to 0, and an address is clang's error. Pointer arithmetic moves the offset by the
-pointee's size. A value also holds the subobject its arithmetic steps in, as clang's designator
-does: the object for an object's address, the member for a member's, the array for an array's
-decay, a non-array object counted as an array of one element. A step out of that subobject (one
-past its end is still in it), a member or an array entered from one past its end
-(`(sa[0] + 1)->x`), and a cast between pointers that changes more than qualifiers (`BitCast`:
-through `char *` or `void *`, from a record to its member's type, from an array to its element's)
-make it a value the evaluator reads nothing through; a cast of qualifiers only keeps it. `==` and `!=` compare two pointers into one object by offset, and two
-distinct objects as unequal unless one pointer is one past its object's end; `-` folds within one
-object; `<`, `<=`, `>`, `>=` fold within one object while both offsets lie in it or one past its
-end, whatever subobject they step in (`a + 3 > a` of `int a[2]` does not fold, `m[0] + 3 > m[0]` of
-`int m[2][2]` does). A read through a value - `*p`, `p[i]`, `p->m` - folds only through a value
-the evaluator reads through and at an item inside the subobject it steps in (`*(m[0] + 2)` and
-`*(m[1] - 1 + 1)` of `double m[2][2]` do not fold, `*(m[0] + 2 - 1)` does). It walks the base
+condition, a conversion to `_Bool`) it is true when it has an object or a nonzero offset; converted
+to an integer a pointer with no object folds to its offset held in the integer type, and an address
+is clang's error. Pointer arithmetic moves the offset by the pointee's size. A value also holds the
+subobject its arithmetic steps in, as clang's designator does: the object for an object's address,
+the member for a member's, the array for an array's decay, a non-array object counted as an array of
+one element. A step out of that subobject (one past its end is still in it), a member or an array
+entered from one past its end (`(sa[0] + 1)->x`), and a cast between pointers that changes more than
+qualifiers (`BitCast`: through `char *` or `void *`, from a record to its member's type, from an
+array to its element's) make it a value the evaluator reads nothing through; a cast of qualifiers
+only keeps it. `==` and `!=` compare two pointers into one object, or two with no object, by offset,
+and two distinct objects - or an object and null - as unequal unless one pointer is one past its
+object's end; an object's address and a pointer with no object at a nonzero offset do not fold; `-`
+folds within one object; `<`, `<=`, `>`, `>=` fold within one object while both offsets lie in it or
+one past its end, whatever subobject they step in (`a + 3 > a` of `int a[2]` does not fold,
+`m[0] + 3 > m[0]` of `int m[2][2]` does). A read through a value - `*p`, `p[i]`, `p->m` - folds only through
+a value the evaluator reads through and at an item inside the subobject it steps in (`*(m[0] + 2)`
+and `*(m[1] - 1 + 1)` of `double m[2][2]` do not fold, `*(m[0] + 2 - 1)` does). It walks the base
 object's type down to the scalar item the offset names and reads it as a `const` object's member or
 element is read: a string literal's byte, a `const` scalar, an item of a `const` aggregate, a
 union's initialized member only; any other read does not fold.

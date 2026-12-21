@@ -564,6 +564,34 @@ def test_unfolded_pointer_sizes(t : T?) {
     }
 }
 
+[test(description = "a pointer with no object - from null or an integer, through members, indexes and arithmetic - folds in an array size as clang's evaluator folds it: its integer value is the offset, its truth the offset's being nonzero, it equals another such pointer by offset; a dereference of one and its equality with an object's address at a nonzero offset are clang's error (clang 22.1.8 at each row: fix queue row 421)")]
+def test_null_based_pointer_sizes(t : T?) {
+    let sm = "struct SM \{ int x; int y; };"
+    let rows <- [
+
+        ("{sm} int a[(long)&((struct SM *)0)->y + 1];", "tag:0 int:32:true:int array:1:5"),
+        ("{sm} int a[(int)&((struct SM *)0)->y + 1];", "tag:0 int:32:true:int array:1:5"),
+        ("{sm} int a[(char *)&((struct SM *)0)->y - (char *)0 + 1];", "tag:0 int:32:true:int array:1:5"),
+        ("struct I \{ int a; short b; }; struct N \{ char c; struct I in; }; int a[(long)&((struct N *)0)->in.b + 1];", "tag:0 int:32:true:int int:16:true:short tag:1 int:8:false:char array:1:9"),
+        ("struct R \{ int h; int a[4]; }; int a[(long)&((struct R *)0)->a[2] + 1];", "tag:0 int:32:true:int array:1:4 array:1:13"),
+        ("{sm} int a[(long)&((struct SM *)0)[1].y + 1];", "tag:0 int:32:true:int array:1:13"),
+        ("{sm} int a[(long)&((struct SM *)16)->y + 1];", "tag:0 int:32:true:int array:1:21"),
+        ("{sm} int a[(int)(long)&((struct SM *)0x100000000)->y + 1];", "tag:0 int:32:true:int array:1:5"),
+        ("int a[(long)((int *)0 + 3) + 1]; int b[(long)((int *)8 - 1) + 1];", "int:32:true:int array:0:13 array:0:5"),
+        ("{sm} int a[&((struct SM *)0)->y ? 2 : 3]; int b[!&((struct SM *)0)->x + 1]; int c[!&((struct SM *)0)->y + 1];", "tag:0 int:32:true:int array:1:2 array:1:1"),
+        ("{sm} int a[(_Bool)&((struct SM *)0)->x + 1]; int b[(&((struct SM *)0)->y && 1) + 1]; int c[(_Bool)&((struct SM *)0)->y + 2];", "tag:0 int:32:true:int array:1:1 array:1:2 array:1:3"),
+        ("{sm} int a[((struct SM *)16 == (struct SM *)16) + 1]; int b[(&((struct SM *)0)->y == (int *)4) + 1]; int c[(&((struct SM *)0)->y > (int *)2) + 1];", "tag:0 int:32:true:int array:1:2"),
+        ("int g; int a[(&g == (int *)0) + 1];", "int:32:true:int array:0:1"),
+        ("{sm} int a[(long)&(*(struct SM *)0).y + 1];", "error: t.c:1:34: variable length array declaration not allowed at file scope"),
+        ("int a[(long)&*(int *)8 + 1];", "error: t.c:1:5: variable length array declaration not allowed at file scope"),
+        ("int g; int a[(&g == (int *)4) + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("int g; int a[(&g != (int *)4) + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+    ]
+    for (row in rows) {
+        t |> equal(types_of(row._0), row._1)
+    }
+}
+
 [test(description = "the attribute table: each attribute's verdict at each kind of declaration, the refused ones only where clang attaches them, either spelling; `weak` refused only on a function or static object the unit never defines")]
 def test_attribute_verdicts(t : T?) {
     let F = CAttrSite.FUNCTION
