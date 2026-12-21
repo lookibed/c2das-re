@@ -19,7 +19,13 @@ output (`<suite>/work/`) are gitignored; only the runner and its two state files
   JIT's and `expected_pass_exe.txt` the exe's (`tier_ratchet`), each recorded by `--update` under
   its tier, since a tier judged by a list no run of it records hides its own regressions; a run is
   judged by its tier's list once the file exists, by the interpreter's before (`judged_ratchet`),
-  and `tier_refusal` refuses an unknown tier (exit 2). The run's children log at `warning` whatever `DAS_LOG_LEVEL`
+  and `tier_refusal` refuses an unknown tier (exit 2). Those lists are Dumper A's; a `--dumper c`
+  run keeps its own beside them (`dumper_ratchet`: `expected_pass_c.txt`, `expected_pass_c_jit.txt`,
+  `expected_pass_c_exe.txt`) under the same rule and the same code, `--update` writing Dumper C's
+  list of the tier, so a Dumper C regression is told from the units it is known to be behind on;
+  it never falls back to a Dumper A list. A run whose judged list does not exist, for either
+  dumper, logs `missing_ratchet_note` and judges by none: every pass is newly passing and it exits
+  0 unless the runner itself fails. The run's children log at `warning` whatever `DAS_LOG_LEVEL`
   the runner has: the JIT and the exe build report themselves at `info`, and their lines would join
   the output a verdict judges. Every tier writes the same `work/<id>/` folders and `work/skip_audit.tsv` (csmith: `work/<seed>/` and its verdict), so two
   runs of one suite under different tiers never run at the same time. Each test ends in one status: `pass`, `convert` (the dumper, the emitter or the
@@ -122,13 +128,14 @@ output (`<suite>/work/`) are gitignored; only the runner and its two state files
 - `csmith/reduce.sh <seed> [reducer]` - the minimization harness (section 3, `ARCHITECTURE_CSMITH.md`): judges the seed
   afresh, writes the interestingness test `work/<seed>/interesting.sh`, runs the reducer (cvise
   by default) and leaves the result at `work/<seed>/min.c`.
-- `<suite>/expected_pass.txt` - the ratchet: the sorted ids that pass.
+- `<suite>/expected_pass.txt` - the ratchet: the sorted ids that pass; `expected_pass_c.txt` is
+  Dumper C's (c-testsuite and gcc-torture).
 - `<suite>/dumper_c_identical.txt` - the ratchet of Dumper C (c-testsuite and gcc-torture): the
   sorted `<dialect> <id>` lines whose Dumper C C-IR is Dumper A's byte for byte, which
   `compare/types/run.das` holds for every suite unit it compares and `--update-ratchet` writes
   (`compare/types/ARCHITECTURE.md`). `suite_runner.das`'s `--dumper c` converts with Dumper C;
-  `dumper_refusal` refuses another value and `--update` or `--audit-skips` with it, since
-  `expected_pass.txt` is Dumper A's.
+  `dumper_refusal` refuses another value and `--audit-skips` with it, since `skip.txt` and the
+  ratchet an audit joins (which `gcc_torture/filter.das` rewrites the ledger from) are Dumper A's.
 - `<suite>/skip.txt` - the ledger of tests never run: one tab-separated line per id with the
   feature, the reason and the ledger row (`P<n>.<m>`) or phase that unblocks it, `never` for a
   feature no row will lift.
