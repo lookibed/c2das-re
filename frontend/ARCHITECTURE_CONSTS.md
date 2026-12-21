@@ -202,6 +202,14 @@ object's type down to the scalar item the offset names and reads it as a `const`
 element is read: a string literal's byte, a `const` scalar, an item of a `const` aggregate, a
 union's initialized member only; any other read does not fold.
 
+These rules - the subobject, the reinterpreting cast, the order's bounds, the read - hold wherever
+the builder folds a pointer value: in a condition, over an object of static, automatic or
+thread-local storage, and in an array size and every other site `folds_consts` folds, over an
+object of static storage, a function and a string literal. There a read or an order they do not
+fold leaves the size clang's error, as clang refuses it: `int a[*(gcm[0] + 2)];` and
+`int a[(garr + 3 > garr) + 1];` at file scope are "variable length array declaration not allowed
+at file scope" (`tests/test_c_types.das`).
+
 ## 148. Conditions clang's code generation folds {#c-consts-condition-folds}
 
 Under a directed rounding (`c_round_mode`: `FE_UPWARD`, `FE_DOWNWARD`, `FE_TOWARDZERO`,
