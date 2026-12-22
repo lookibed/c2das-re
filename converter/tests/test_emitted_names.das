@@ -107,7 +107,7 @@ def test_every_emitted_name(t : T?) {
         }
     }
     sort(names)
-    t |> equal(length(names), 123, "EMITTED_NAMES and C_RUNTIME_EXPORTS, C main aside: a new name joins the enumeration")
+    t |> equal(length(names), 128, "EMITTED_NAMES and C_RUNTIME_EXPORTS, C main aside: a new name joins the enumeration")
     let root = path_join(test_temp_dir(), "every_name")
     for (kind in KINDS) {
         let c_path = write_unit(path_join(root, kind), kind_program(kind, names))

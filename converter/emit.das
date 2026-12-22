@@ -418,7 +418,7 @@ let EMITTED_NAMES <- [VOLATILE_LOAD, VOLATILE_STORE, VA_BEGIN, VA_INT, VA_DOUBLE
 //! The public names of the c_runtime modules a converted module may require, each top-level
 //! function, global, type and call macro of `c_runtime/c_runtime/*.das` (repo root);
 //! `converter/tests/test_link.das` fails when a definition there is missing from it.
-let C_RUNTIME_EXPORTS <- ["BitAccess", "BitStore", "CBitfieldsAnnotation", "CCompare", "CDoWhileMacro", "CFormatDirective", "CFunctionAnnotation", "CJmpBuf", "CMacroAnnotation", "CSignalHandler", "CStorage", "CSwitchMacro", "CUnionAnnotation", "CVaCursor", "CVaList", "CVaRecord", "CVal", "CVolatileLoadMacro", "C_EINVAL", "C_EOF", "C_SIGNAL_LIMIT", "C_SIG_ERR_BITS", "C_SIG_IGN_BITS", "C_STORAGES", "CstrArrayMacro", "CstrMacro", "EnumFromIntMacro", "IntOfMacro", "VaNone", "VariadicAnnotation", "VariadicCallMacro", "add_bit_pair", "bit_getter", "bit_setter", "c_abort", "c_add_overflow", "c_argc", "c_argv", "c_assert_fail", "c_atexit", "c_bsearch", "c_bswap16", "c_bswap32", "c_bswap64", "c_clrsb", "c_clz", "c_copysign", "c_ctz", "c_dialect_spec", "c_do_while", "c_exit", "c_ffs", "c_is_float_conversion", "c_is_int_conversion", "c_is_wide_length", "c_isgreater", "c_isgreaterequal", "c_isless", "c_islessequal", "c_islessgreater", "c_isunordered", "c_jmp_rethrow", "c_jmp_target", "c_long_bits", "c_longjmp", "c_mul_overflow", "c_parity", "c_parse_directive", "c_popcount", "c_prefetch", "c_qsort", "c_run_atexit", "c_runtime_init", "c_signal", "c_signal_msvc", "c_signbit", "c_sub_overflow", "c_switch", "c_unit_bytes", "c_unreachable", "c_vformat", "c_vfprintf", "c_vfscanf", "c_volatile_load", "c_volatile_load_jit", "c_volatile_read", "c_volatile_store", "c_vprintf", "c_vscanf", "c_vsnprintf", "c_vsprintf", "c_vsscanf", "cstr", "cstr_array", "end_index", "enum_from_int", "field_index", "fprintf", "fscanf", "int_of", "printf", "register_llvm_code_generators", "scanf", "snprintf", "sprintf", "sscanf", "storage_of", "storage_of_bytes", "to_cvalist", "va_args", "va_begin", "va_d", "va_i", "va_p", "va_r", "va_rest"]
+let C_RUNTIME_EXPORTS <- ["BitAccess", "BitStore", "CBitfieldsAnnotation", "CCompare", "CDoWhileMacro", "CFormatDirective", "CFunctionAnnotation", "CJmpBuf", "CMacroAnnotation", "CSignalHandler", "CStorage", "CSwitchMacro", "CUnionAnnotation", "CVaCursor", "CVaList", "CVaRecord", "CVal", "CVolatileLoadMacro", "C_EINVAL", "C_EOF", "C_SIGNAL_LIMIT", "C_SIG_ERR_BITS", "C_SIG_IGN_BITS", "C_STORAGES", "CstrArrayMacro", "CstrMacro", "EnumFromIntMacro", "IntOfMacro", "VaNone", "VariadicAnnotation", "VariadicCallMacro", "add_bit_pair", "bit_getter", "bit_setter", "c_abort", "c_add_overflow", "c_argc", "c_argv", "c_assert_fail", "c_atexit", "c_bsearch", "c_bswap16", "c_bswap32", "c_bswap64", "c_clrsb", "c_clz", "c_copysign", "c_ctz", "c_dialect_spec", "c_do_while", "c_exit", "c_fabs", "c_ffs", "c_is_float_conversion", "c_is_int_conversion", "c_is_wide_length", "c_isfinite", "c_isgreater", "c_isgreaterequal", "c_isinf", "c_isless", "c_islessequal", "c_islessgreater", "c_isnan", "c_isnormal", "c_isunordered", "c_jmp_rethrow", "c_jmp_target", "c_long_bits", "c_longjmp", "c_mul_overflow", "c_parity", "c_parse_directive", "c_popcount", "c_prefetch", "c_qsort", "c_run_atexit", "c_runtime_init", "c_signal", "c_signal_msvc", "c_signbit", "c_sub_overflow", "c_switch", "c_unit_bytes", "c_unreachable", "c_vformat", "c_vfprintf", "c_vfscanf", "c_volatile_load", "c_volatile_load_jit", "c_volatile_read", "c_volatile_store", "c_vprintf", "c_vscanf", "c_vsnprintf", "c_vsprintf", "c_vsscanf", "cstr", "cstr_array", "end_index", "enum_from_int", "field_index", "fprintf", "fscanf", "int_of", "printf", "register_llvm_code_generators", "scanf", "snprintf", "sprintf", "sscanf", "storage_of", "storage_of_bytes", "to_cvalist", "va_args", "va_begin", "va_d", "va_i", "va_p", "va_r", "va_rest"]
 
 //! The names no identifier of the program keeps: each the emitter spells bare (`EMITTED_NAMES`;
 //! C `main` is the wrapper's `c_main`) and each public name of the c_runtime modules
@@ -512,6 +512,11 @@ let C_RUNTIME_CALLS <- {
     "__builtin_bswap64" => RuntimeCall(piece = "c_runtime/c_builtins", das_name = "c_bswap64"),
     "__builtin_signbit" => RuntimeCall(piece = "c_runtime/c_builtins", das_name = "c_signbit"),
     "__builtin_signbitf" => RuntimeCall(piece = "c_runtime/c_builtins", das_name = "c_signbit"),
+    "__builtin_signbitl" => RuntimeCall(piece = "c_runtime/c_builtins", das_name = "c_signbit"),
+    "__builtin_isinf" => RuntimeCall(piece = "c_runtime/c_builtins", das_name = "c_isinf"),
+    "__builtin_isfinite" => RuntimeCall(piece = "c_runtime/c_builtins", das_name = "c_isfinite"),
+    "__builtin_isnan" => RuntimeCall(piece = "c_runtime/c_builtins", das_name = "c_isnan"),
+    "__builtin_isnormal" => RuntimeCall(piece = "c_runtime/c_builtins", das_name = "c_isnormal"),
     "__builtin_copysignf" => RuntimeCall(piece = "c_runtime/c_builtins", das_name = "c_copysign"),
     "__builtin_copysignl" => RuntimeCall(piece = "c_runtime/c_builtins", das_name = "c_copysign"),
     "__builtin_isgreater" => RuntimeCall(piece = "c_runtime/c_builtins", das_name = "c_isgreater"),
@@ -551,6 +556,8 @@ let C_RUNTIME_CALLS <- {
     "floor" => RuntimeCall(piece = "math", das_name = "math::floor"),
     "ceil" => RuntimeCall(piece = "math", das_name = "math::ceil"),
     "fabs" => RuntimeCall(piece = "math", das_name = "math::abs"),
+    "fabsl" => RuntimeCall(piece = "math", das_name = "math::abs"),
+    "fabsf" => RuntimeCall(piece = "c_runtime/c_builtins", das_name = "c_fabs"),
     "sqrt" => RuntimeCall(piece = "math", das_name = "math::sqrt"),
     "sin" => RuntimeCall(piece = "math", das_name = "math::sin"),
     "cos" => RuntimeCall(piece = "math", das_name = "math::cos"),
@@ -600,8 +607,10 @@ def private crt_object(em : Emitter; x : CirExpr const?) : string {
     return CRT_OBJECTS?[at.name] ?? ""
 }
 
-// the builtins that are a constant of the crt module (`HUGE_VAL` expands to one)
-let CRT_CONSTANT_CALLS <- {"__builtin_huge_val" => "crt::HUGE_VAL"}
+// the builtins that are a constant of the crt module (`HUGE_VAL` expands to one): the positive
+// infinity of each floating type, a `long double` one the `double` one
+let CRT_CONSTANT_CALLS <- {"__builtin_huge_val" => "crt::HUGE_VAL", "__builtin_huge_vall" => "crt::HUGE_VAL", "__builtin_inf" => "crt::HUGE_VAL", "__builtin_infl" => "crt::HUGE_VAL",
+    "__builtin_huge_valf" => "float(crt::HUGE_VAL)", "__builtin_inff" => "float(crt::HUGE_VAL)"}
 
 let SETJMP_NAMES <- {"setjmp", "_setjmp", "__sigsetjmp"}
 

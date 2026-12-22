@@ -38,6 +38,8 @@ double log2(double);
 double modf(double, double *);
 double cbrt(double);
 double fabs(double);
+float fabsf(float);
+long double fabsl(long double);
 double hypot(double, double);
 double pow(double, double);
 double sqrt(double);
