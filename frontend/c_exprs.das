@@ -72,6 +72,21 @@ let BUILTIN_FUNCTIONS <- [
     (name = "__builtin_popcountll", ret = "int", params = ["unsigned long long"], variadic = false, custom = false),
     (name = "__builtin_parityll", ret = "int", params = ["unsigned long long"], variadic = false, custom = false),
     (name = "__builtin_signbit", ret = "int", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_signbitf", ret = "int", params = ["float"], variadic = false, custom = false),
+    (name = "__builtin_signbitl", ret = "int", params = ["long double"], variadic = false, custom = false),
+    (name = "__builtin_isinf", ret = "int", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_isfinite", ret = "int", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_isnan", ret = "int", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_isnormal", ret = "int", params = array<string>(), variadic = false, custom = true),
+    (name = "__builtin_inf", ret = "double", params = array<string>(), variadic = false, custom = false),
+    (name = "__builtin_inff", ret = "float", params = array<string>(), variadic = false, custom = false),
+    (name = "__builtin_infl", ret = "long double", params = array<string>(), variadic = false, custom = false),
+    (name = "__builtin_huge_val", ret = "double", params = array<string>(), variadic = false, custom = false),
+    (name = "__builtin_huge_valf", ret = "float", params = array<string>(), variadic = false, custom = false),
+    (name = "__builtin_huge_vall", ret = "long double", params = array<string>(), variadic = false, custom = false),
+    (name = "__builtin_fabs", ret = "double", params = ["double"], variadic = false, custom = false),
+    (name = "__builtin_fabsf", ret = "float", params = ["float"], variadic = false, custom = false),
+    (name = "__builtin_fabsl", ret = "long double", params = ["long double"], variadic = false, custom = false),
     (name = "__builtin_add_overflow", ret = "_Bool", params = array<string>(), variadic = false, custom = true),
     (name = "__builtin_sub_overflow", ret = "_Bool", params = array<string>(), variadic = false, custom = true),
     (name = "__builtin_mul_overflow", ret = "_Bool", params = array<string>(), variadic = false, custom = true),
@@ -1968,6 +1983,9 @@ def private finished_call(var r : CIr; var p : CParser; var x : CirExpr?; sym : 
 // the quiet comparisons, which clang checks itself
 let private QUIET_COMPARES <- {"__builtin_isgreater", "__builtin_isgreaterequal", "__builtin_isless", "__builtin_islessequal", "__builtin_islessgreater", "__builtin_isunordered"}
 
+// the type-generic builtins of one floating operand
+let private FLOAT_CLASSIFIERS <- {"__builtin_signbit", "__builtin_isinf", "__builtin_isfinite", "__builtin_isnan", "__builtin_isnormal"}
+
 // the copysign builtins, whose call of constant operands clang folds as the comparisons'
 let private COPYSIGNS <- {"__builtin_copysign", "__builtin_copysignf", "__builtin_copysignl"}
 
@@ -2033,14 +2051,14 @@ def private inexact_operand(var r : CIr; x : CirExpr?) : bool {
 }
 
 // false with the error set when call `x` of builtin `name` breaks a check clang makes of its
-// operands itself: `__builtin_signbit` takes one floating value; a quiet comparison two arithmetic
+// operands itself: `__builtin_signbit` and the classifications take one floating value; a quiet comparison two arithmetic
 // values, converted to their common type, which is floating; the overflow builtins two integers
 // and a pointer to a non-const integer; `__builtin_va_start` two operands in a function taking `...`
 [arch(at="ARCHITECTURE_SUBSET.md#c-subset-builtins")]
 def private builtin_operands(var r : CIr; p : CParser; name : string; var x : CirExpr?; tok : int) : bool {
     let n = length(x.args)
     var ok = true
-    if (name == "__builtin_signbit") {
+    if (key_exists(FLOAT_CLASSIFIERS, name)) {
         ok = n == 1 && is_float(r, x.args[0].t)
     } elif (key_exists(QUIET_COMPARES, name)) {
         // the usual arithmetic conversions of the two, whose common type is floating

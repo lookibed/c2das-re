@@ -256,11 +256,11 @@ frame frees them with it. Every alloca goes through the arena, a constant size i
 a fixed array hoisted inside a loop body would die with the iteration (F24). The limit is the
 sidecar's `alloca_limit`, 65536 by default, which the module's 8 MiB stack holds. A `__builtin_` name whose libc twin the call
 tables carry is that twin (the shim list), so `__builtin_alloca`, `__builtin_memcpy` and
-`__builtin_abort` lower like their plain names; `__builtin_expect(e, c)` is `e`, and `__builtin_huge_val()` (`HUGE_VAL`) the constant `crt::HUGE_VAL`.
+`__builtin_abort` lower like their plain names; `__builtin_expect(e, c)` is `e`, and `__builtin_huge_val()` (`HUGE_VAL`), `__builtin_inf()` and their `l` spellings the constant `crt::HUGE_VAL`, their `f` ones `float(crt::HUGE_VAL)`.
 `__builtin_constant_p(e)` never reaches the emitter from Dumper A: the dumper writes clang's
 answer as an integer literal (`ARCHITECTURE_DUMPER.md` "`__builtin_constant_p`"). The bit builtins
 (`ffs`, `ctz`, `clz`, `popcount`, `parity`, `clrsb`, each with its `l` and `ll` spellings),
-`bswap16/32/64`, `signbit`, `copysignf`, `copysignl`, the quiet comparisons (`isgreater`, `isgreaterequal`, `isless`, `islessequal`, `islessgreater`, `isunordered`), `unreachable` and `prefetch` are calls of the
+`bswap16/32/64`, `signbit` (`f`, `l`), `copysignf`, `copysignl`, the classifications (`isinf`, `isfinite`, `isnan`, `isnormal`, by the bits), `fabsf` (`fabsl` is `fabs`'s `math::abs`), the quiet comparisons (`isgreater`, `isgreaterequal`, `isless`, `islessequal`, `islessgreater`, `isunordered`), `unreachable` and `prefetch` are calls of the
 `c_runtime/c_builtins` piece, the `l` and `ll` spellings reaching the overload of the operand's
 width through the argument's type; `__builtin_trap` is `c_abort`. The checked arithmetic builtins (`__builtin_add_overflow`, `sub`, `mul` and the typed spellings, `__builtin_sadd_overflow` to `__builtin_umulll_overflow`) are `c_add_overflow(a, b, addr(r))` and its siblings there, generic over the three integer types; an enum or `_Bool` operand or result fails closed (`check_overflow_operands`).
 

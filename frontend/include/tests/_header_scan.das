@@ -54,7 +54,7 @@ let UNBOUND = "unbound"
 let BASE_TYPES <- {
     "void" => "void", "char" => "uint8", "signed char" => "int8", "unsigned char" => "uint8", "short" => "int16",
     "unsigned short" => "uint16", "int" => "int", "unsigned int" => "uint", "long" => "int64", "long long" => "int64",
-    "unsigned long" => "uint64", "unsigned long long" => "uint64", "float" => "float", "double" => "double",
+    "unsigned long" => "uint64", "unsigned long long" => "uint64", "float" => "float", "double" => "double", "long double" => "double",
     "__SIZE_TYPE__" => "uint64", "__PTRDIFF_TYPE__" => "int64", "__INT64_TYPE__" => "int64",
     "unsigned __INT64_TYPE__" => "uint64", "__WCHAR_TYPE__" => UNBOUND, "__builtin_va_list" => UNBOUND
 }
