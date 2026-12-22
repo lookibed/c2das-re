@@ -38,20 +38,17 @@ The output is equal for every backend, field by field:
 - the tree: `CNodeRec` and the roles of its fields, `NODE_FORMS` (`c_ast.das`,
   `ARCHITECTURE_PARSER.md#c-ast`). The order the nodes are made in is free;
 - the side tables of `CParser`, the typedef-name table and the end cursor. `c_reading_dump` writes
-  all of it as one text with no node index in it, so two readings are equal when their texts are:
-  `ARCHITECTURE_TREE_DUMP.md#c-tree-dump`;
+  them as one text with no node index in it, so two readings are equal when their texts are. After an
+  error it leaves out the binding table, which no reader sees then: `ARCHITECTURE_TREE_DUMP.md#c-tree-dump`;
 - so the C-IR built from it (`docs/c-ir-spec.md`), but for `producer`
   (`ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch`).
 
 ## Diagnostics
 
-A backend stops at its first error: `failed` set, `err` one `file:line:col: text`, the cursor on the
-last token. The place is that of clang's first error, and the text is clang's or `expected <what>, got
-<token>`. A construct clang takes and the parser does not is refused as `<construct> is not parsed` at
-its token, never read as something else (`ARCHITECTURE_PARSER.md#c-parser-errors`). A refusal held to
-the unit's end gives way to a later error. After an error Dumper C reads the constructs complete
-before it again, by the same backend (`ARCHITECTURE_COMPILE_DIAGS.md#c-first-error`), so that second
-reading is output too.
+The first error, its text, its place and where the cursor is left, and the refusal of a construct by
+name, are `ARCHITECTURE_PARSER.md#c-parser-errors`; a refusal held to the unit's end and the constructs
+Dumper C reads again after an error are `ARCHITECTURE_COMPILE_DIAGS.md#c-first-error`. All of it is
+output: equal for every backend, the second reading, which the same backend makes, included.
 
 ## What proves a backend
 
@@ -76,29 +73,50 @@ walk the enum; the A/B lane's `ab_read` takes a flag for its two sides.
 
 ## Known exceptions
 
-Inputs on which a backend does not keep the contract. `R` is a line of the project's findings
-registry, `Q` a row of its fix queue.
+Inputs on which a backend does not keep the contract, each a defect.
 
 `LR` differs from `RD`, on inputs no A/B corpus holds:
 
-| Row | Input | `RD` | `LR` | clang |
-|---|---|---|---|---|
-| R34 | `int f(a, b) )`, also after `f(a)`, `(f(a))`, `(f)(a)`, `f(a, b)[3]` | the `)` | the identifier list | the `)` |
-| R34 | `int f(a, b)[3]` at the end of input | 1:15 | 1:7 | 1:15 |
-| R34 | `int f(a)(b) )` | 1:10 | 1:7 | 1:13 |
-| R34 | `typedef int f(void) { return 0; }` | `f` bound after the error | `f` not bound | same error |
-| R35 | `int a[__attribute__((unused)) 3];` | 1:6, a qualifier refused | 1:7, clang's text | 1:7 |
+| Input | `RD` | `LR` | clang |
+|---|---|---|---|
+| `int f(a, b) )`, and with `f(a)`, `(f(a))`, `(f)(a)` or `f(a, b)[3]` before the `)` | error at the last `)` | error at the identifier list | at the last `)` |
+| `int f(a, b)[3]` at the end of input | 1:15 | 1:7 | 1:15 |
+| `int f(a)(b) )` | 1:10 | 1:7 | 1:13 |
+| `typedef int f(void) { return 0; }` | after the error `f` is a typedef name | `f` is unbound | the same error |
+| `int a[__attribute__((unused)) 3];` | 1:6, a qualifier refused | 1:7, clang's text | 1:7 |
 
-Both backends read alike and differ from clang:
+Both backends read alike and accept what clang refuses:
 
-| Row | Input |
-|---|---|
-| R35, R34 | a redeclaration of another type, a second definition of an object: accepted |
-| R36 | a duplicate member or label, `break` outside a loop, `register` at file scope: accepted |
-| R60, R908 | an error at a macro's argument stands at the macro's name |
-| R163 | a definition with no type specifier: text or place |
-| R859 | an old-style list's enumerator used in the body: accepted |
-| R893 to R909 | block-scope redeclarations through `typeof`, linkage, thread storage, `_Alignas` and initializers; `[[...]]` |
-| Q182 | GNU forms clang takes (`__int128`, `&&label`, `__real__`, `__label__`, a statement attribute): refused |
+- at file scope: `extern int a; extern long a;`, `typedef int F(void); typedef int F();`,
+  `int a = 1; int a = 2;`, `register int a;`;
+- `struct S { int a; int a; };`, `break` outside a loop, one label defined twice;
+- an attribute that fits no such place: `__attribute__((unused));` as a statement, `L:
+  __attribute__((musttail)) return h(a);`;
+- `int g(a) enum { E } a; { return E; }`, whose body does not see `E` in clang;
+- in a block: a second declaration of a name through `__typeof__(1+1)`; `F a[2];` of a function type
+  `F`; `int f(void) = 1;`; `static int g(void);`; `extern int x; extern int x[];`;
+  `extern _Thread_local int a; extern int a;`; `extern int a = 1;`.
 
-Q231: the A/B lane opens a unit without the target entries Dumper C sets, for both backends alike.
+Both backends read alike and refuse at another place, or with another text, than clang:
+
+- an error at a token of a macro's argument stands at the macro's name;
+- `f(int x) {}` is `expected a declaration` where clang names the missing type; `_Noreturn f(int restrict
+  x) {}` is the missing type where clang refuses the `restrict`;
+- in a block: `int k; __typeof__(*fp) k @` stands at the `@`, not at the second `k`;
+  `int a; _Alignas(8) int a;` at the second `a`, not at the first; `void f(int x) { long x; }` lacks
+  clang's two types; `extern int s; static int s;` under a file-scope `static int s;` is `static
+  declaration of 's' follows non-static declaration`, in clang `non-extern declaration of 's' follows
+  extern declaration`;
+- `int f(a) int a; int b @` is `expected a name of the identifier list` where clang says `parameter named
+  'b' is missing`.
+
+Both backends read alike and refuse what clang takes:
+
+- the constructs refused by name (`ARCHITECTURE_PARSER.md#c-parser-errors`), as the contract asks;
+- a `[[...]]` attribute;
+- `__attribute__((...))` before a statement, as in `__attribute__((musttail)) return h(a);`: before a
+  keyword's statement, a block or an expression, after `case 1:` too. The attributes of a null statement
+  (`__attribute__((fallthrough));`), of a declaration and right after a named label are taken.
+
+The A/B lane opens a unit without the target entries Dumper C sets (`compare/parse/parser_ab.das`), for
+both backends alike.
