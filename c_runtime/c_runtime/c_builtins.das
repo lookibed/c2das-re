@@ -74,6 +74,35 @@ def c_copysign(x, y : float) : float {
     }
 }
 
+//! `fabsf` and `__builtin_fabsf`: `x` with its sign bit clear, bit for bit, a zero's and a NaN's
+//! included.
+def c_fabs(x : float) : float => unsafe(reinterpret<float>(unsafe(reinterpret<uint>(x)) & 0x7FFFFFFFu))
+
+//! The classifications `__builtin_isinf`, `isfinite`, `isnan` and `isnormal` of a `double` or a
+//! `float` (a `long double` is a `double`): 1 or 0 by the exponent and fraction bits, the sign
+//! aside, so a negative infinity is infinite and a subnormal neither normal nor zero.
+def c_isinf(x : double) : int => (unsafe(reinterpret<uint64>(x)) & 0x7FFFFFFFFFFFFFFFul) == 0x7FF0000000000000ul ? 1 : 0
+
+def c_isinf(x : float) : int => (unsafe(reinterpret<uint>(x)) & 0x7FFFFFFFu) == 0x7F800000u ? 1 : 0
+
+def c_isfinite(x : double) : int => (unsafe(reinterpret<uint64>(x)) & 0x7FF0000000000000ul) != 0x7FF0000000000000ul ? 1 : 0
+
+def c_isfinite(x : float) : int => (unsafe(reinterpret<uint>(x)) & 0x7F800000u) != 0x7F800000u ? 1 : 0
+
+def c_isnan(x : double) : int => (unsafe(reinterpret<uint64>(x)) & 0x7FFFFFFFFFFFFFFFul) > 0x7FF0000000000000ul ? 1 : 0
+
+def c_isnan(x : float) : int => (unsafe(reinterpret<uint>(x)) & 0x7FFFFFFFu) > 0x7F800000u ? 1 : 0
+
+def c_isnormal(x : double) : int {
+    let e = unsafe(reinterpret<uint64>(x)) & 0x7FF0000000000000ul
+    return e != 0ul && e != 0x7FF0000000000000ul ? 1 : 0
+}
+
+def c_isnormal(x : float) : int {
+    let e = unsafe(reinterpret<uint>(x)) & 0x7F800000u
+    return e != 0u && e != 0x7F800000u ? 1 : 0
+}
+
 //! The quiet comparisons `__builtin_isgreater`, `isgreaterequal`, `isless`, `islessequal`,
 //! `islessgreater` and `isunordered` of two operands of one floating type (clang converts them
 //! to it): 1 or 0, a NaN operand false for the first five and true for `isunordered`.

@@ -38,7 +38,7 @@ program's `setjmp` reaches the C-IR as `_setjmp`, as it does over glibc.
 result type, a C type read as `crt` spells it: `char` is `uint8`, `int` is `int`, `unsigned int`
 is `uint`, `long` and `long long` are `int64`, `unsigned long` and `unsigned long long` are
 `uint64`, `float` and `double`
-themselves; a pointer adds `?` and keeps the pointee's `const`; a pointer to `void` or to a record
+themselves, `long double` `double`; a pointer adds `?` and keeps the pointee's `const`; a pointer to `void` or to a record
 (`FILE *`, `struct tm *`) is `void?`. A typedef name is read as the type its header declares it
 as, through every typedef between, down to a C type or a predefined type macro pinned at the width
 both dialects give it (`__SIZE_TYPE__` is `uint64`, `__INT64_TYPE__` is `int64`): `time_t` is
@@ -66,11 +66,14 @@ spelled as glibc spells them (`EWOULDBLOCK` is `EAGAIN`, `EDEADLOCK` is `EDEADLK
 (wasm3's WASI layer 77 of them, doomgeneric `EISDIR`, PureDOOM `EWOULDBLOCK`), the preprocessor
 corpus of `compare/pp` (repo root) every one but `ENOTSUP`, and a name the header lacked was a
 refusal of a program clang takes over glibc's. No test bounds this part; the checklist does. A macro whose expansion calls a function exists only over a name the emitter maps:
-`errno`, `assert`, `HUGE_VAL` (`__builtin_huge_val`), `signbit` (`__builtin_signbit`), `alloca`
+`errno`, `assert`, `HUGE_VAL` and `HUGE_VALF` (`__builtin_huge_val`, `__builtin_huge_valf`),
+`signbit` (`__builtin_signbit`), `alloca`
 (`__builtin_alloca`, in `<alloca.h>`, which `<stdlib.h>` includes as glibc's does), `offsetof` and
 the `va_` macros. So `<math.h>` has no `NAN`, `INFINITY` or `isnan`, whose builtins nothing
-lowers, and `<float.h>` no `LDBL_` macro, `long double` being `double` to the converter. Section 6
-holds the one macro outside this.
+lowers, and `<float.h>` no `FLT_ROUNDS`, clang's `(__builtin_flt_rounds())`. `<float.h>` holds
+every other limit of C11 5.2.4.2.2 and C23's `_NORM_MAX` ones, as clang's own spells them: the
+`LDBL_` ones are the `double` values, `long double` being `double` to the converter (the
+`-mlong-double-64` model).
 
 `<unistd.h>`, `<fcntl.h>` and `<endian.h>` declare nothing: no function of theirs is bound, and a
 converted project includes them and uses none (doomgeneric the first two; wasm3 the last, on the
@@ -180,18 +183,14 @@ clang does (`long unsigned int` for the `unsigned long` below).
 | `__LONG_MAX__` | `LONG_MAX`, `LONG_MIN`, `ULONG_MAX`; whether a 64-bit constant and format take `L`/`l` or `LL`/`ll`; the types of `int_fast16_t` and `int_fast32_t` | `9223372036854775807L` | `2147483647L` |
 | `__CHAR_UNSIGNED__` | whether `CHAR_MIN` and `CHAR_MAX` are those of `unsigned char` or of `signed char`, as clang's own `<limits.h>` asks | defined | defined |
 | `__CHAR_BIT__`, `__SCHAR_MAX__`, `__SHRT_MAX__`, `__INT_MAX__`, `__LONG_LONG_MAX__` | `<limits.h>` | `8`, `127`, `32767`, `2147483647`, `9223372036854775807LL` | the same |
-| `__FLT_RADIX__`; `__FLT_<n>__` and `__DBL_<n>__` for `<n>` in `MANT_DIG`, `DIG`, `MIN_EXP`, `MIN_10_EXP`, `MAX_EXP`, `MAX_10_EXP`, `MAX`, `EPSILON`, `MIN` | `<float.h>` | `2`; IEEE 754 single and double as clang writes them (`__DBL_MAX__` is `1.7976931348623157e+308`) | the same |
+| `__FLT_RADIX__`, `__DECIMAL_DIG__`; `__FLT_<n>__`, `__DBL_<n>__` and `__LDBL_<n>__` for `<n>` in `MANT_DIG`, `DIG`, `MIN_EXP`, `MIN_10_EXP`, `MAX_EXP`, `MAX_10_EXP`, `MAX`, `EPSILON`, `MIN`, `DENORM_MIN`, `DECIMAL_DIG`, `HAS_DENORM`, `NORM_MAX` | `<float.h>` | `2`, `__LDBL_DECIMAL_DIG__`; IEEE 754 single and double as clang writes them (`__DBL_MAX__` is `1.7976931348623157e+308`), the `__LDBL_` ones the double's with an `L` suffix | the same |
 
 `<assert.h>` also reads `NDEBUG`, which the program defines, and the language's `__FILE__`,
-`__LINE__` and `__func__`. Everything else is written out for what both dialects share: `int` is
+`__LINE__` and `__func__`; `<float.h>` the language's `__FLT_EVAL_METHOD__`. Everything else is written out for what both dialects share: `int` is
 32 bits, a pointer 64. The typedefs are the types glibc with
 clang gives under the `linux` triple and clang's own headers under the `msvc` one (`int64_t` is
 `long` and `long long`; `int_fast16_t` is `long` and `short`).
 
 ## 6. Exception ledger
 
-- `REVIEW.md`, the rule that a macro calls only a name the emitter maps, fires on `HUGE_VALF`
-  (`__builtin_huge_valf`, which nothing lowers). Lua's `luaconf.h` takes a libm with `HUGE_VAL`
-  and no `HUGE_VALF` for a C89 one and then defines `l_mathop` and `lua_str2number` another way,
-  so without the macro every Lua unit that calls `<math.h>` converts to other text. A program that
-  uses `HUGE_VALF` itself is refused by the emitter, as it is over glibc.
+None.

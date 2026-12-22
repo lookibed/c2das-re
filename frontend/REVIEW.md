@@ -59,6 +59,13 @@ past the error, guesses, or panics. Each new error message has a test with its e
 place, and where clang rejects the input, a row of clang's text and place in the clang lists of
 `tests/test_c_lr_unit.das` or `tests/test_c_lr_decl.das`.**
 
+**A diff that adds or changes a parser backend - a value of `CParserKind` in `c_ir.das` and the
+function `c_unit_by` calls for it - keeps `tests/test_parser_contract.das` and the parse oracle's
+fixture verdicts (`compare/tests/test_parse_oracle.das`, repo root) green with one expectation for
+every backend, never one per backend, and states the parser A/B lane's count of differing units
+(`scripts/preflight.sh --only parser-ab`, repo root). An input the backend reads otherwise is a row
+of `ARCHITECTURE_PARSER_CONTRACT.md`'s known exceptions, never a changed expectation.**
+
 **A diff that adds a loop to `c_parser.das` makes each turn consume a token or end at the first
 error; one that adds a recursion a run of tokens can repeat makes it open a nesting level
 (`enter`), so the bound of `ARCHITECTURE_PARSER.md#c-parser-errors` holds; one that adds frames

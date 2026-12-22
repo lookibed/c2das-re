@@ -669,3 +669,15 @@ def test_infinite_constants_by_direction(t : T?) {
     t |> equal(consts_of("#pragma STDC FENV_ROUND FE_UPWARD\nstatic const double c = 0.0 / 0.0; static double d = c + 1.0, e = -c;"),
                "t__c:double={negated(NAN0)} ; t__d:double={negated(NAN0)} ; t__e:double={negated(negated(NAN0))}")
 }
+
+[test(description = "a member read through a pointer into no object - a parameter, a non-const global pointer, a null pointer constant - reads no value where the evaluator reads conditions under FENV_ROUND: an if's condition, a ?: value's condition, an && value's left operand, a condition in a dropped arm; and where it reads constants: __builtin_constant_p, a local's initializer, an && operand clang drops; as natively, nothing folds (__builtin_constant_p 0)")]
+def test_union_read_without_object(t : T?) {
+    let u = "#pragma STDC FENV_ROUND FE_UPWARD\nunion U \{ double d; long long l; \}; union U *up; int g; "
+    t |> equal(consts_of(u + "int f(union U *p) \{ if (1 && (p->d * 3 != 1)) return 1; return 2; \}"), "up:union U*=- ; g:int=- ; return 2<int>")
+    t |> equal(consts_of(u + "int f(union U *p) \{ return (p->d * 3 != 1) ? 1 : 2; \}", false, false, true), "up:union U*=- ; g:int=- ; return cond<int>(1<int>, 2<int>, binne<int>(binmul<double>(LValueToRValue<double>(member<double>(-, -, -, -, LValueToRValue<union U*>(p), -, -)), IntegralToFloating<double>(3<int>), -, -, -, -, -), IntegralToFloating<double>(1<int>), -, -, -, -, -), -, -, -, -)")
+    t |> equal(consts_of(u + "int f(void) \{ return (up->l == 5) && g; \}"), "up:union U*=- ; g:int=- ; return binland<int>(bineq<int>(LValueToRValue<long long>(member<long long>(-, -)), IntegralCast<long long>(5<int>)), LValueToRValue<int>(g))")
+    t |> equal(consts_of(u + "int f(void) \{ return 0 ? ((((union U *)0)->d * 3 != 1) ? 1 : 2) : 3; \}", false, false, true), "up:union U*=- ; g:int=- ; return cond<int>(cond<int>(1<int>, 2<int>, binne<int>(binmul<double>(LValueToRValue<double>(member<double>(-, -, -, -, NullToPointer<union U*>(0<int>), -, -)), IntegralToFloating<double>(3<int>), -, -, -, -, -), IntegralToFloating<double>(1<int>), -, -, -, -, -), -, -, -, -), 3<int>, 0<int>, -, -, -, -)")
+    t |> equal(consts_of(u + "int f(union U *p) \{ return __builtin_constant_p(p->d * 3 != 1) + __builtin_constant_p(up->l); \}"), "up:union U*=- ; g:int=- ; return binadd<int>(0<int>, 0<int>)")
+    t |> equal(consts_of(u + "int f(union U *p) \{ int r = p->d * 3 != 1; return r + (up->l == 5); \}", false, true), "up:union U*=- ; g:int=- ; decl r=binne<int>(binmul<double>(LValueToRValue<double>(member<double>(-, -)), IntegralToFloating<double>(3<int>)), IntegralToFloating<double>(1<int>)) ; return binadd<int>(LValueToRValue<int>(r), bineq<int>(LValueToRValue<long long>(member<long long>(-, -)), IntegralCast<long long>(5<int>)))")
+    t |> equal(consts_of(u + "int f(void) \{ return 0 && ((union U *)0)->d * 3 != 1; \}"), "up:union U*=- ; g:int=- ; return binland<int>(0<int>, binne<int>(binmul<double>(LValueToRValue<double>(member<double>(-, -)), IntegralToFloating<double>(3<int>)), IntegralToFloating<double>(1<int>)))")
+}

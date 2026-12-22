@@ -46,6 +46,9 @@ chartered here.
   since das's `clz` of zero is not the width (`probes/test_scalars.das`); `c_bswap16/32/64`;
   `c_signbit` reading the sign bit of a `float` or `double`; `c_copysign`, the magnitude bits of
   its first operand with the sign bit of its second, so a zero's and a NaN's sign are C's;
+  `c_fabs`, a `float` with its sign bit clear, bit for bit, a zero's and a NaN's included;
+  `c_isinf`, `c_isfinite`, `c_isnan` and `c_isnormal`, a `float`'s or `double`'s class by its
+  exponent and fraction bits;
   `c_isgreater` to `c_isunordered`, the quiet comparisons as 0 or 1 over das's comparisons, which
   raise no trap on a NaN; `c_unreachable`, which ends the run
   as `c_abort` does; `c_prefetch`, `[sideeffects]` so das keeps the call and its arguments'

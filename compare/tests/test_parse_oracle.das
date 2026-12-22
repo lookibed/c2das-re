@@ -4,6 +4,8 @@ require dastest/testing_boost public
 require strings
 require daslib/fio
 require daslib/strings_boost
+require daslib/enum_trait
+require ../../frontend/c_ir.das
 require ../parse/parse_oracle.das
 
 //! `compare/parse/parse_oracle.das`: the line form's pieces (the wildcard match, integer values,
@@ -66,7 +68,7 @@ def private flags_of(t : T?) : array<string> {
     return <- flags
 }
 
-[test(description = "each fixture gives its verdict through the pinned clang: the same where both read the same, a refused construct ending its unit, clang's semantic difference reported, both refusals located", timeout = 1200)]
+[test(description = "each fixture gives its verdict through the pinned clang under every parser backend: the same where both read the same, a refused construct ending its unit, clang's semantic difference reported, both refusals located", timeout = 1200)]
 def test_fixture_verdicts(t : T?) {
     let flags <- flags_of(t)
     let work = test_temp_dir()
@@ -75,10 +77,15 @@ def test_fixture_verdicts(t : T?) {
                      "clang_refuses.c" => "clang refused", "refused.c" => "construct refused", "causes.c" => "differs",
                      "wildcards.c" => "same", "oldstyle.c" => "same", "param_bodies.c" => "same", "forward.c" => "same"}
     for (name, verdict in keys(expected), values(expected)) {
-        let r <- compare_unit(path_join("compare/parse/fixtures", name), work, flags)
-        t |> equal(r.verdict, verdict, "{name}: {describe_result(r)}")
-        if (verdict == "same") {
-            t |> success(r.lines >= 4, "{name}: {r.lines} lines")
+        for (parser in each(CParserKind.RD)) {
+            let r <- compare_unit(path_join("compare/parse/fixtures", name), work, flags, parser)
+            to_log(LOG_INFO, "{parser} {name}: {r.verdict}\n")
+            t |> equal(r.verdict, verdict, "{parser} {name}: {describe_result(r)}")
+            if (verdict == "same") {
+                t |> success(r.lines >= 4, "{parser} {name}: {r.lines} lines")
+            } elif (verdict == "differs") {
+                t |> equal(length(r.differences), name == "builtin.c" ? 1 : 2, "{parser} {name}: {describe_result(r)}")
+            }
         }
     }
 }
@@ -587,7 +594,7 @@ def test_totals(t : T?) {
 
 // the command of `compare/parse/run.das` with `args`, through this checkout's daslang and modules
 def private run_das(args : array<string>) : array<string> {
-    var argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "compare/parse/run.das", "--"]
+    var argv <- [get_das_root() + "/bin/daslang", "-load_module", "dasCRuntime", "-load_module", "c_runtime", "-load_module", "fetch/dasFlex", "-load_module", "fetch/dasBison", "compare/parse/run.das", "--"]
     argv |> push_from(args)
     return <- argv
 }

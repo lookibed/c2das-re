@@ -12,6 +12,7 @@ require daslib/cmp
 require clang_side public
 require parser_side public
 require ../../frontend/c_parser.das
+require ../../frontend/c_ir.das
 require ../../converter/cir.das
 require ../../converter/dumper_a.das
 
@@ -184,9 +185,9 @@ def line_differences(ours, theirs : array<FormLine>; var compared : int&) : arra
 }
 
 //! The comparison of the preprocessed text `text`, named `unit`, with clang's JSON dump `json` of
-//! it: the parser reads the whole unit, and the two sides' lines are compared in order.
+//! it: the backend `parser` names reads the whole unit, and the two sides' lines are compared in order.
 [arch(at="ARCHITECTURE.md#verdicts")]
-def compare_texts(unit, text, json : string) : ParseResult {
+def compare_texts(unit, text, json : string; parser : CParserKind = CParserKind.RD) : ParseResult {
     var result = ParseResult(unit = unit)
     let clang <- clang_unit(json, text, unit)
     if (!empty(clang.error)) {
@@ -195,7 +196,7 @@ def compare_texts(unit, text, json : string) : ParseResult {
         return <- result
     }
     var p : CParser
-    let parsed <- parse_unit(p, text, unit)
+    let parsed <- parse_unit(p, text, unit, parser)
     if (!empty(parsed.error)) {
         result.verdict = empty(parsed.construct) ? "parser refused" : "construct refused"
         result.message = parsed.error
@@ -253,10 +254,10 @@ def clang_dump(unit, work : string; flags : array<string>) : tuple<error : strin
 }
 
 //! One unit through both sides: `clang_dump`, then `compare_texts`.
-def compare_unit(unit, work : string; flags : array<string>) : ParseResult {
+def compare_unit(unit, work : string; flags : array<string>; parser : CParserKind = CParserKind.RD) : ParseResult {
     let dumped = clang_dump(unit, work, flags)
     return ParseResult(unit = unit, verdict = "clang refused", message = dumped.error) if (!empty(dumped.error))
-    return <- compare_texts(unit, dumped.text, dumped.json)
+    return <- compare_texts(unit, dumped.text, dumped.json, parser)
 }
 
 // the first line of `text` holding `error:`, or its first line

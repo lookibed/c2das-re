@@ -43,17 +43,18 @@ def private tier_line(tier, w : string) : string {
 // `out` without the log's `[I] ` lines
 def private program_lines(out : string) : string => join([for (ln in split(out, "\n")); ln; where !(ln |> starts_with("[I] "))], "\n")
 
-// fixture `name` converted through Dumper C and run on the four tiers against its native build
-// (the pinned clang, -O0): each tier prints what it prints but for the lines `tier_line` flips
-def private tiers_native(t : T?; work_root, name : string) {
+// fixture `name` converted through `dumper`, Dumper C unless named, and run on the four tiers
+// against its native build (the pinned clang, -O0): each tier prints what it prints but for the
+// lines `tier_line` flips
+def private tiers_native(t : T?; work_root, name : string; dumper : string = "c") {
     let native = native_run(default_clang(), ["-w", "-funsigned-char", "-mlong-double-64", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0)
     t |> equal(native.built, true, native.output)
-    let res <- convert("{FIXTURES}/{name}.c", path_join(work_root, name), "linux", "", "", "", "", "", "", false, "", "", false, "", "", "c")
+    let res <- convert("{FIXTURES}/{name}.c", path_join(work_root, "{name}_{dumper}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
     t |> equal(res.error, "")
     let want <- split(native.output, "\n")
     for (tier in ["interp", "jit", "exe", "aot"]) {
         var out : string
-        let rc = run_tier(res.das_path, tier, path_join(work_root, "{name}_{tier}"), out, CONVERTED_MODULES)
+        let rc = run_tier(res.das_path, tier, path_join(work_root, "{name}_{dumper}_{tier}"), out, CONVERTED_MODULES)
         t |> equal(rc, 0, "{name} {tier}: {out}")
         var inscope have <- split(program_lines(out), "\n")
         t |> equal(length(have), length(want), "{name} {tier}: {out}")
@@ -125,7 +126,7 @@ def test_float_folds_c(t : T?) {
     t |> run("a union holding a long double, chosen by the predefined macros, lays out, reads and writes as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_ld_union")
     }
-    t |> run("an integer condition clang folds in the FENV_ROUND direction - an if's or a switch's whole, a ?: value's, the left operand of && and ||, a right one in a branch folding to its identity - takes the folded path - a switch's where clang cuts its body to the reached statements, with a break in a skipped case, a loop or nested switch in the taken one, fall-through, a default, no label at all; an if's past a case or default of a switch nested in the dropped arm; a while, do or for condition, a ! value, a floating condition, a label in the dropped arm, a switch whose taken case holds a break under an if, skips a declaration, falls out past one, or meets a label after its break, a side effect, FENV_ACCESS ON and FE_DYNAMIC leave it to run time, to nearest, as natively on the four tiers") @(t : T?) {
+    t |> run("an integer condition clang folds in the FENV_ROUND direction - an if's or a switch's whole, a ?: value's, the left operand of && and ||, a right one in a branch folding to its identity - takes the folded path - a switch's where clang cuts its body to the reached statements, with a break in a skipped case, a loop or nested switch in the taken one, fall-through, a default, no label at all; an if's past a case or default of a switch nested in the dropped arm; a while, do or for condition, a ! value, a floating condition, a label in the dropped arm, a switch whose taken case holds a break under an if, skips a declaration, falls out past one, or meets a label after its break, a side effect, FENV_ACCESS ON and FE_DYNAMIC, a member read through a pointer to a union whose object the evaluator does not know leave it to run time, to nearest, as natively on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "float_folds_conditions")
     }
     t |> run("a file-scope array bound reading a volatile member of a const struct is refused as clang refuses it: a volatile read is no constant") @(t : T?) {
@@ -134,6 +135,10 @@ def test_float_folds_c(t : T?) {
     }
     t |> run("`a * b - c`, `a * b + c`, `c - a * b` and `x += a * b` round twice, double and float, a const array's element operand among them, as the native build, which never contracts, on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "fp_contract")
+    }
+    t |> run("the offset idiom through a null or integer pointer - a member, nested, an element, a union's, after a bit-field, cast to each integer type, by difference, as a truth value, compared - in file-scope array sizes, a typedef, conditions and run-time expressions is the member's offset, beside offsetof, through both dumpers as natively on the four tiers (fix queue row 421)") @(t : T?) {
+        tiers_native(t, work_root, "null_member_offsets")
+        tiers_native(t, work_root, "null_member_offsets", "a")
     }
     rmdir_rec(work_root)
 }
