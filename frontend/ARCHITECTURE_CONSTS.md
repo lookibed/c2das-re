@@ -175,20 +175,40 @@ defined value.
 Where an array size is folded as GNU's extension folds it (`CTypes.folds_consts`), clang's evaluator
 reads a pointer as a value: null, or a base object and a byte offset into it (`CPointerValue`). The
 bases are an object of static storage, a function and a string literal; an automatic or thread-local
-object's address is no value. A `const` pointer's initializer, and a pointer item of a `const`
-aggregate, are recorded as such values (`c_const_init`), so a read of one gives its value, and an
-item its initializer leaves out is null. A non-`const` or `volatile` pointer, or one with no
+object's address is no value, but in a condition (`c_condition_value`) it is one, as clang's
+evaluator folds it in the function's own frame. A `const` pointer's initializer, and a pointer
+item of a `const` aggregate, are recorded as such values (`c_const_init`) with no automatic or
+thread-local object's address among them, so a read of one gives its value, and an item its
+initializer leaves out is null. A non-`const` or `volatile` pointer, or one with no
 initializer, is no value, and the size stays clang's error.
 
 A value is used where clang's evaluator uses it: as a truth value (`!`, `&&`, `||`, a `?:`
 condition, a conversion to `_Bool`) it is true when it is not null; converted to an integer only
 null folds, to 0, and an address is clang's error. Pointer arithmetic moves the offset by the
-pointee's size. `==` and `!=` compare two pointers into one object by offset, and two distinct
-objects as unequal unless one pointer is one past its object's end; `<`, `<=`, `>`, `>=` and `-`
-fold only within one object. A read through a value - `*p`, `p[i]`, `p->m` - walks the base
+pointee's size. A value also holds the subobject its arithmetic steps in, as clang's designator
+does: the object for an object's address, the member for a member's, the array for an array's
+decay, a non-array object counted as an array of one element. A step out of that subobject (one
+past its end is still in it), a member or an array entered from one past its end
+(`(sa[0] + 1)->x`), and a cast between pointers that changes more than qualifiers (`BitCast`:
+through `char *` or `void *`, from a record to its member's type, from an array to its element's)
+make it a value the evaluator reads nothing through; a cast of qualifiers only keeps it. `==` and `!=` compare two pointers into one object by offset, and two
+distinct objects as unequal unless one pointer is one past its object's end; `-` folds within one
+object; `<`, `<=`, `>`, `>=` fold within one object while both offsets lie in it or one past its
+end, whatever subobject they step in (`a + 3 > a` of `int a[2]` does not fold, `m[0] + 3 > m[0]` of
+`int m[2][2]` does). A read through a value - `*p`, `p[i]`, `p->m` - folds only through a value
+the evaluator reads through and at an item inside the subobject it steps in (`*(m[0] + 2)` and
+`*(m[1] - 1 + 1)` of `double m[2][2]` do not fold, `*(m[0] + 2 - 1)` does). It walks the base
 object's type down to the scalar item the offset names and reads it as a `const` object's member or
 element is read: a string literal's byte, a `const` scalar, an item of a `const` aggregate, a
-union's initialized member only; any other read, or one out of the object's bounds, does not fold.
+union's initialized member only; any other read does not fold.
+
+These rules - the subobject, the reinterpreting cast, the order's bounds, the read - hold wherever
+the builder folds a pointer value: in a condition, over an object of static, automatic or
+thread-local storage, and in an array size and every other site `folds_consts` folds, over an
+object of static storage, a function and a string literal. There a read or an order they do not
+fold leaves the size clang's error, as clang refuses it: `int a[*(gcm[0] + 2)];` and
+`int a[(garr + 3 > garr) + 1];` at file scope are "variable length array declaration not allowed
+at file scope" (`tests/test_c_types.das`).
 
 ## 148. Conditions clang's code generation folds {#c-consts-condition-folds}
 
@@ -208,8 +228,8 @@ function, a string literal, a null or integer pointer. The evaluator (`c_conditi
 integer expression without a side effect, reading `const` objects, pointers' truth and commas as it
 does for an array size, in the direction in force at the expression. A read gives a `const`
 scalar's fold, a string literal's byte, or a scalar item of a `const` array or record - by `.` and
-constant indexes, or through a pointer into an object of static storage - as its initializer folded
-in the direction in force there; an automatic aggregate whose initializer holds an item the
+constant indexes, or through a pointer into an object of static, automatic or thread storage that section 122 reads through - as
+its initializer folded in the direction in force there; an automatic aggregate whose initializer holds an item the
 evaluator does not fold gives none (`c_fold_const_object`). A volatile read gives none: an item
 whose type is volatile-qualified - by its own qualifier or by a member or element it lies in, a
 cast to a pointer to volatile, a string literal's byte read so included - or one a pointer reaches

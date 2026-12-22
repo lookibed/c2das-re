@@ -534,7 +534,7 @@ def test_folded_pointer_sizes(t : T?) {
     t |> equal(types_of("int g; int *const cp = &g; int *const cq = cp; int a[cq ? 1 : 2];"), "error: t.c:1:44: a static object's initializer whose constancy clang's evaluator decides and the builder cannot is not typed yet")
 }
 
-[test(description = "a pointer value GNU's fold does not read in an array size where no variable-length array may stand is clang's error at the declarator's name: an address converted to an integer, an order of two objects, a pointer past its object, a read out of its object or of a union's other member, a pointer not `const`, `volatile`, uninitialized, or holding an automatic object's address (clang 22.1.8 refuses each: probes r126 audit/n*)")]
+[test(description = "a pointer value GNU's fold does not read in an array size where no variable-length array may stand is clang's error at the declarator's name: an address converted to an integer, an order of two objects, a pointer past its object, a read out of the subobject it steps in or through a cast that reinterprets its pointee, an order past its object, a read out of its object or of a union's other member, a pointer not `const`, `volatile`, uninitialized, or holding an automatic object's address (clang 22.1.8 refuses each: probes r126 audit/n*)")]
 def test_unfolded_pointer_sizes(t : T?) {
     // clang refuses each row: its first error, in clang's words at clang's place
     let rows <- [
@@ -550,6 +550,14 @@ def test_unfolded_pointer_sizes(t : T?) {
         ("const int n = 3; const int *const cp = &n; int a[cp[1]];", "error: t.c:1:48: variable length array declaration not allowed at file scope"),
         ("const char *const sp = \"ab\"; int a[sp[3] + 1];", "error: t.c:1:34: variable length array declaration not allowed at file scope"),
         ("const union U \{ int a; int b; } u = \{ 3 }; const union U *const up = &u; int a[up->b];", "error: t.c:1:78: variable length array declaration not allowed at file scope"),
+        ("int g; int a[(&g + 2 > &g) + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("int garr[2]; int a[(garr + 3 > garr) + 1];", "error: t.c:1:18: variable length array declaration not allowed at file scope"),
+        ("const int gcm[2][2] = \{ \{ 1, 2 }, \{ 3, 4 } }; int a[*(gcm[0] + 2)];", "error: t.c:1:51: variable length array declaration not allowed at file scope"),
+        ("const struct \{ int a; int b; } gcs = \{ 5, 6 }; int a[((const int *)&gcs)[1]];", "error: t.c:1:52: variable length array declaration not allowed at file scope"),
+        ("const int gcarr[2] = \{ 7, 8 }; int a[*(const int *)(const char *)gcarr];", "error: t.c:1:36: variable length array declaration not allowed at file scope"),
+        ("struct \{ int x; int y; } gs; int a[((char *)&gs + 9 > (char *)&gs) + 1];", "error: t.c:1:34: variable length array declaration not allowed at file scope"),
+        ("const int gcm[2][2] = \{ \{ 1, 2 }, \{ 3, 4 } }; int a[*(gcm[1] - 1)];", "error: t.c:1:51: variable length array declaration not allowed at file scope"),
+        ("int a[*(const unsigned char *)\"abcd\"];", "error: t.c:1:5: variable length array declaration not allowed at file scope"),
     ]
     for (row in rows) {
         t |> equal(types_of(row._0), row._1)
