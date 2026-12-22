@@ -31,7 +31,7 @@ enum CSizeSite {
 
 //! A pointer value as clang's evaluator folds it (`ARCHITECTURE_CONSTS.md#c-consts-pointer-values`).
 struct CPointerValue {
-    state : int = -1        //!< 1 null, 0 into the object `base` names, -1 a value the evaluator does not fold
+    state : int = -1        //!< 1 no object (null or an integer's pointer, its value the offset), 0 into the object `base` names, -1 a value the evaluator does not fold
     base : string           //!< the object's identity: its C-IR name, or a string literal's node
     offset : int64          //!< bytes past the object's start
     t : int = -1            //!< the object's pool type
