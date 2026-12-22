@@ -484,7 +484,7 @@ def test_folded_variable_sizes(t : T?) {
     t |> equal(types_of("void f(void) \{ const int m = 3; int a[m]; }"), "error: t.c:1:39: an array size other than an integer constant expression is not typed yet")
 }
 
-[test(description = "a `const` pointer's value in an array size GNU folds where no variable-length array may stand: null or an object of static storage, a function, a string literal, as a truth value (`!`, `&&`, `||`, `?:`, `_Bool`), converted to an integer (null only), compared, subtracted and read through, a `const` aggregate's pointer item too, in a member's and a block `static`'s size (clang 22.1.8 accepts each: probes r126 audit/aud_*, audit/n*)")]
+[test(description = "a `const` pointer's value in an array size GNU folds where no variable-length array may stand: null or an object of static storage, a function, a string literal, as a truth value (`!`, `&&`, `||`, `?:`, `_Bool`), converted to an integer (null only), compared, subtracted and read through, a `const` aggregate's pointer item too, in a member's and a block `static`'s size; a function pointer and a `void *` step by 1 byte, as GNU sizes both, a function compares equal to another function's address at any offset and orders at offset 0, an array of function pointers steps by 8 (clang 22.1.8 accepts each: probes r126 audit/aud_*, audit/n*, fix queue row 422 cs/as_*)")]
 def test_folded_pointer_sizes(t : T?) {
     let rows <- [
 
@@ -523,6 +523,12 @@ def test_folded_pointer_sizes(t : T?) {
         ("int g; int a[(&g + 1 == &g + 1) + 1];", "int:32:true:int array:0:2"),
         ("const char *const sp = \"ab\"; int a[sp[2] + 1];", "int:8:false:char ptr:0 array:0:3 int:32:true:int array:3:1"),
         ("int f(void); int a[(f == f) + 1];", "int:32:true:int func:0::false array:0:2"),
+        ("int f(void); int a[((char *)(f + 1) == (char *)f + 1) + 1]; int b[((char *)(f - 1) == (char *)f - 1) + 1];", "int:32:true:int func:0::false array:0:2"),
+        ("int f(void); int a[(char *)(f + 2) - (char *)f]; int b[(char *)(&f + 2) - (char *)f]; int c[(char *)(2 + f) - (char *)f];", "int:32:true:int func:0::false array:0:2"),
+        ("int f(void); int a[(char *)f - (char *)(f - 2) + 1]; int b[(f + 3) - f];", "int:32:true:int func:0::false array:0:3"),
+        ("int f(void), g(void); int a[(f + 1 == g) + 2]; int b[(f + 8 == g) + 2]; int c[(f >= f) + 1];", "int:32:true:int func:0::false array:0:2"),
+        ("int f(void); int (*fa[3])(void); int a[(char *)(fa + 1) - (char *)fa]; int b[sizeof(int (*)(void))];", "int:32:true:int func:0::false ptr:1 array:2:3 array:0:8"),
+        ("char cb[8]; int a[(void *)(cb + 4) - (void *)cb]; int b[(char *)((void *)cb + 3) - cb]; int c[((void *)cb + 1 > (void *)cb) + 1];", "int:8:false:char array:0:8 int:32:true:int array:2:4 array:2:3 array:2:2"),
         ("const union U \{ int a; int b; } u = \{ 3 }; const union U *const up = &u; int a[up->a];", "tag:0 int:32:true:int ptr:0 array:1:3"),
         ("struct P \{ int x, y; }; const struct P ps[2] = \{ \{ 1, 2 }, \{ 3, 4 } }; const struct P *const pp = ps; int a[pp[1].y]; int b[(pp + 1)->x];", "tag:0 int:32:true:int array:0:2 ptr:0 array:1:4 array:1:3"),
     ]
@@ -534,7 +540,7 @@ def test_folded_pointer_sizes(t : T?) {
     t |> equal(types_of("int g; int *const cp = &g; int *const cq = cp; int a[cq ? 1 : 2];"), "error: t.c:1:44: a static object's initializer whose constancy clang's evaluator decides and the builder cannot is not typed yet")
 }
 
-[test(description = "a pointer value GNU's fold does not read in an array size where no variable-length array may stand is clang's error at the declarator's name: an address converted to an integer, an order of two objects, a pointer past its object, a read out of the subobject it steps in or through a cast that reinterprets its pointee, an order past its object, a read out of its object or of a union's other member, a pointer not `const`, `volatile`, uninitialized, or holding an automatic object's address (clang 22.1.8 refuses each: probes r126 audit/n*)")]
+[test(description = "a pointer value GNU's fold does not read in an array size where no variable-length array may stand is clang's error at the declarator's name: an address converted to an integer, an order of two objects, a pointer past its object, a read out of the subobject it steps in or through a cast that reinterprets its pointee, an order past its object, a function's address ordered at an offset other than 0, a read out of its object or of a union's other member, a pointer not `const`, `volatile`, uninitialized, or holding an automatic object's address (clang 22.1.8 refuses each: probes r126 audit/n*, fix queue row 422 cs/as_gt, as_ge1, as_vp_past)")]
 def test_unfolded_pointer_sizes(t : T?) {
     // clang refuses each row: its first error, in clang's words at clang's place
     let rows <- [
@@ -558,6 +564,50 @@ def test_unfolded_pointer_sizes(t : T?) {
         ("struct \{ int x; int y; } gs; int a[((char *)&gs + 9 > (char *)&gs) + 1];", "error: t.c:1:34: variable length array declaration not allowed at file scope"),
         ("const int gcm[2][2] = \{ \{ 1, 2 }, \{ 3, 4 } }; int a[*(gcm[1] - 1)];", "error: t.c:1:51: variable length array declaration not allowed at file scope"),
         ("int a[*(const unsigned char *)\"abcd\"];", "error: t.c:1:5: variable length array declaration not allowed at file scope"),
+        ("int f(void); int a[(f + 1 > f) + 1];", "error: t.c:1:18: variable length array declaration not allowed at file scope"),
+        ("int f(void); int a[(f + 1 >= f + 1) + 1];", "error: t.c:1:18: variable length array declaration not allowed at file scope"),
+        ("char cb[8]; int a[((void *)cb + 9 > (void *)cb) + 1];", "error: t.c:1:17: variable length array declaration not allowed at file scope"),
+    ]
+    for (row in rows) {
+        t |> equal(types_of(row._0), row._1)
+    }
+}
+
+[test(description = "a pointer with no object - from null or an integer, through members, indexes and arithmetic - folds in an array size as clang's evaluator folds it: its integer value is the offset, its truth the offset's being nonzero, it equals, orders and subtracts from another such pointer by offset, a difference of no whole elements truncated toward zero, a function or `void` pointee stepping 1 byte; a dereference of one and its equality with, order against or difference from an object's address at a nonzero offset are clang's error (clang 22.1.8 at each row: fix queue row 421)")]
+def test_null_based_pointer_sizes(t : T?) {
+    let sm = "struct SM \{ int x; int y; };"
+    let rows <- [
+
+        ("{sm} int a[(long)&((struct SM *)0)->y + 1];", "tag:0 int:32:true:int array:1:5"),
+        ("{sm} int a[(int)&((struct SM *)0)->y + 1];", "tag:0 int:32:true:int array:1:5"),
+        ("{sm} int a[(char *)&((struct SM *)0)->y - (char *)0 + 1];", "tag:0 int:32:true:int array:1:5"),
+        ("struct I \{ int a; short b; }; struct N \{ char c; struct I in; }; int a[(long)&((struct N *)0)->in.b + 1];", "tag:0 int:32:true:int int:16:true:short tag:1 int:8:false:char array:1:9"),
+        ("struct R \{ int h; int a[4]; }; int a[(long)&((struct R *)0)->a[2] + 1];", "tag:0 int:32:true:int array:1:4 array:1:13"),
+        ("{sm} int a[(long)&((struct SM *)0)[1].y + 1];", "tag:0 int:32:true:int array:1:13"),
+        ("{sm} int a[(long)&((struct SM *)16)->y + 1];", "tag:0 int:32:true:int array:1:21"),
+        ("{sm} int a[(int)(long)&((struct SM *)0x100000000)->y + 1];", "tag:0 int:32:true:int array:1:5"),
+        ("int a[(long)((int *)0 + 3) + 1]; int b[(long)((int *)8 - 1) + 1];", "int:32:true:int array:0:13 array:0:5"),
+        ("{sm} int a[&((struct SM *)0)->y ? 2 : 3]; int b[!&((struct SM *)0)->x + 1]; int c[!&((struct SM *)0)->y + 1];", "tag:0 int:32:true:int array:1:2 array:1:1"),
+        ("{sm} int a[(_Bool)&((struct SM *)0)->x + 1]; int b[(&((struct SM *)0)->y && 1) + 1]; int c[(_Bool)&((struct SM *)0)->y + 2];", "tag:0 int:32:true:int array:1:1 array:1:2 array:1:3"),
+        ("{sm} int a[((struct SM *)16 == (struct SM *)16) + 1]; int b[(&((struct SM *)0)->y == (int *)4) + 1]; int c[(&((struct SM *)0)->y > (int *)2) + 1];", "tag:0 int:32:true:int array:1:2"),
+        ("int g; int a[(&g == (int *)0) + 1];", "int:32:true:int array:0:1"),
+        ("{sm} int a[(long)&(*(struct SM *)0).y + 1];", "error: t.c:1:34: variable length array declaration not allowed at file scope"),
+        ("int a[(long)&*(int *)8 + 1];", "error: t.c:1:5: variable length array declaration not allowed at file scope"),
+        ("int g; int a[(&g == (int *)4) + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("int g; int a[(&g != (int *)4) + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("int a[(int *)16 - (int *)8 + 1]; int b[(char *)16 - (char *)8 + 1]; int c[(int *)16 - (int *)0 + 1];", "int:32:true:int array:0:3 array:0:9 array:0:5"),
+        ("{sm} int a[(struct SM *)32 - (struct SM *)0 + 1]; int b[&((struct SM *)0)->y - &((struct SM *)0)->x + 1];", "tag:0 int:32:true:int array:1:5 array:1:2"),
+        ("int a[(int *)10 - (int *)8 + 1]; int b[(int *)8 - (int *)10 + 2]; int c[(int *)8 - (int *)13 + 4];", "int:32:true:int array:0:1 array:0:2 array:0:3"),
+        ("int g[4]; int a[(int *)((char *)g + 6) - g + 1]; int b[(int *)((char *)g + 10) - (int *)((char *)g + 4) + 2];", "int:32:true:int array:0:4 array:0:2 array:0:3"),
+        ("int a[((int *)8 < (int *)16) + 1]; int b[((int *)8 < (int *)8) + 2]; int c[((int *)16 <= (int *)8) + 3]; int d[((int *)8 <= (int *)8) + 4];", "int:32:true:int array:0:2 array:0:3 array:0:5"),
+        ("int a[((int *)16 > (int *)8) + 1]; int b[((int *)8 > (int *)8) + 2]; int c[((int *)8 >= (int *)16) + 3]; int d[((int *)8 >= (int *)8) + 4];", "int:32:true:int array:0:2 array:0:3 array:0:5"),
+        ("int a[((int *)0 < (int *)16) + 1]; int b[((int *)16 == (int *)8) + 2]; int c[((int *)16 != (int *)8) + 3]; int d[((int *)0 == (int *)16) + 4];", "int:32:true:int array:0:2 array:0:4"),
+        ("int g; int a[(&g < (int *)16) + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("int g; int a[&g - (int *)8 + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("int g; int a[(int *)8 - &g + 1];", "error: t.c:1:12: variable length array declaration not allowed at file scope"),
+        ("typedef void (*fp_t)(void); int a[(long)((fp_t)0 + 1) + 1]; int b[(long)((fp_t)16 + 3) + 1]; int c[(fp_t)16 - (fp_t)8 + 1];", "void func:0::false ptr:1 typedef:fp_t:2 int:32:true:int array:4:2 array:4:20 array:4:9"),
+        ("typedef void (*fp_t)(void); int a[((fp_t)8 < (fp_t)16) + 1]; int b[((fp_t)8 >= (fp_t)16) + 2]; int c[((fp_t)0 < (fp_t)16) + 3];", "void func:0::false ptr:1 typedef:fp_t:2 int:32:true:int array:4:2 array:4:4"),
+        ("int a[(long)((void *)0 + 3) + 1]; int b[(void *)16 - (void *)8 + 1]; int c[((void *)8 < (void *)16) + 2]; int d[((void *)8 > (void *)8) + 4];", "int:32:true:int array:0:4 array:0:9 array:0:3"),
     ]
     for (row in rows) {
         t |> equal(types_of(row._0), row._1)
