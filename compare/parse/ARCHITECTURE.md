@@ -183,10 +183,12 @@ the parser writes `?` for it.
 
 ## 4. The unit entry {#unit}
 
-`parse_unit` reads a unit with the parser's unit entry, `c_unit`. The parser stops at its first
-error. A refusal of a construct it does not take (`<place>: <construct> is not parsed`) ends the unit
-as `construct refused`, counted by the construct, which is no failure of the run; any other error -
-malformed input, a token error, a directive the tokens refuse - is `parser refused`.
+`parse_unit` reads a unit with the unit entry of the parser backend it is given (`c_unit_by`; the
+recursive-descent parser by default). The parser stops at its first error. A refusal of a construct
+it does not take (`<place>: <construct> is not parsed`) ends the unit as `construct refused`, counted
+by the construct, which is no failure of the run; any other error - malformed input, a token error, a
+directive the tokens refuse - is `parser refused`. The tests give each fixture its verdict under every
+backend; the command line reads with the default one.
 
 ## 5. Verdicts {#verdicts}
 
@@ -248,10 +250,12 @@ on both sides, so a named cause never stops the comparison of the lines after it
 
 Dumper C reads a unit with the parser `C2DAS_PARSER` names (`frontend/ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch`),
 and the LR grammar replaces the RD parser only when both read every unit alike. `ab_unit` opens the
-unit as `dumper_c_tu` opens it - the linux predefines, the own headers searched as system ones, the
-features table, the file's folder its program root and `file_macro_map` over it - once per parser,
-and compares the two token streams first: a difference there is the unit's difference, since each
-parser must read the same tokens. Each reading is the tree's `c_tree_dump` (or the error, whose text
+unit with what `dumper_c_tu` gives it - the linux predefines, the own headers searched as system ones,
+the features table, the file's folder its program root and `file_macro_map` over it - but not its count
+of target entries (`target_entries`), so a unit's own `-D` of a target macro is a target fact to `#if`
+here and only a macro in Dumper C. It opens the unit once per parser and compares the two token
+streams first: a difference there is the unit's difference, since each parser must read the same
+tokens. Each reading is the tree's `c_tree_dump` (or the error, whose text
 holds its `file:line:col`), the end cursor, the typedef-name table over every identifier, the scope
 binding count and `c_side_dump`; after an error, the prefix `c_parse_prefix` re-reads by the same
 parser, as `c_ir_unit_error` re-reads it, its tree appended. A unit is `EQUAL`, `DIFF` (both read
