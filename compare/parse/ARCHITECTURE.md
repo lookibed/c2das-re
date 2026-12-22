@@ -183,10 +183,12 @@ the parser writes `?` for it.
 
 ## 4. The unit entry {#unit}
 
-`parse_unit` reads a unit with the parser's unit entry, `c_unit`. The parser stops at its first
-error. A refusal of a construct it does not take (`<place>: <construct> is not parsed`) ends the unit
-as `construct refused`, counted by the construct, which is no failure of the run; any other error -
-malformed input, a token error, a directive the tokens refuse - is `parser refused`.
+`parse_unit` reads a unit with the unit entry of the parser backend it is given (`c_unit_by`; the
+recursive-descent parser by default). The parser stops at its first error. A refusal of a construct
+it does not take (`<place>: <construct> is not parsed`) ends the unit as `construct refused`, counted
+by the construct, which is no failure of the run; any other error - malformed input, a token error, a
+directive the tokens refuse - is `parser refused`. The tests give each fixture its verdict under every
+backend; the command line reads with the default one.
 
 ## 5. Verdicts {#verdicts}
 
