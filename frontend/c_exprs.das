@@ -762,8 +762,9 @@ def private read_through(r : CIr; p : CPointerValue; rt : int; var v : CFloatVal
 
 // the item of its `const` object pointer value `p` points to the start of: the path of positions
 // down to the first item of pool type `stop` there, or to a scalar for -1; not ok for none or for
-// one in a volatile member, which clang's evaluator never reads
+// one in a volatile member, which clang's evaluator never reads, and for a value into no object
 def private item_of(r : CIr; p : CPointerValue; stop : int) : tuple<ok : bool; path : string; t : int> {
+    return (ok = false, path = "", t = -1) if (p.state != 0)
     var t = unq(r, p.t)
     var off = p.offset
     var steps : array<int64>
