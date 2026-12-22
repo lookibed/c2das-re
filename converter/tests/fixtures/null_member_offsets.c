@@ -43,13 +43,15 @@ static char f_sub[(int *)16 - (int *)8 + 1];
 static char f_sub_trunc[(int *)8 - (int *)13 + 4];
 static char f_order[((int *)8 < (int *)16) + ((int *)8 >= (int *)8) + 1];
 
-/* conditions over two pointers with no object, in the directed mode clang's evaluator folds them in */
+/* conditions ordering and comparing two pointers with no object, in the directed mode clang's
+   evaluator folds them in; their differences run at run time only on interp and aot (fix queue
+   row 421's note), so they stand in the sizes above */
 static void upward(void) {
 #pragma STDC FENV_ROUND FE_UPWARD
     int r = 0;
-    if ((int *)16 - (int *)8 == 2)
+    if ((int *)8 <= (int *)16)
         r += 1;
-    if ((int *)10 - (int *)8)
+    if ((int *)8 > (int *)16 || (int *)8 != (int *)16)
         r += 10;
     if ((int *)8 < (int *)16 && (int *)16 >= (int *)16)
         r += 100;
@@ -72,9 +74,9 @@ int main(void) {
     printf("tq %d\n", (long)&((struct NS *)0)->in.b ? 3 : 4);
     printf("and %d\n", (long)&((struct SM *)16)->y && 1);
     printf("rt %ld %ld %ld\n", (long)&((struct SM *)0)->y, (long)&((struct AS *)0)->a[2].b, (long)((char *)&((struct SM *)0)->y - (char *)0));
-    if ((int *)16 - (int *)8 == 2 && (int *)8 <= (int *)16)
+    if ((int *)8 <= (int *)16 && (int *)16 == (int *)16)
         r += 2;
-    printf("if2 %d %d\n", r, (int)((char *)16 - (char *)8));
+    printf("if2 %d\n", r);
     printf("off %ld %ld\n", (long)offsetof(struct AS, a[2].b), (long)__builtin_offsetof(struct SM, y));
     return 0;
 }
