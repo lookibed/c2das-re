@@ -1,0 +1,236 @@
+options gen2
+options stack = 1048576
+require dastest/testing_boost public
+require strings
+require daslib/strings_boost
+require daslib/fio
+require ../folds/fold_probes.das
+
+//! `compare/folds/fold_probes.das`: the slices' counts, the emitted C through the pinned clang, the
+//! regrouping of a unit by its answers, the verdict and the comparison of two tables.
+
+let WORK = "compare/work/folds/test"
+
+def private ids_of(probes : array<Probe>) : array<string> => [for (p in probes); probe_id(p)]
+
+[test(description = "each family's slice holds a fixed count of distinct ids, and no integer-only site or form takes a floating kernel or leaf")]
+def test_slice(t : T?) {
+    for (family, want in ["a1", "a3"], [2290, 1881]) {
+        var inscope probes <- slice(family)
+        t |> equal(length(probes), want)
+        var inscope seen <- {for (id in ids_of(probes)); id => true}
+        t |> equal(length(seen), want)
+    }
+    let a3 <- ids_of(slice("a3"))
+    t |> success(a3 |> has_value("a3.ll_to_double.double.value.external.literal.upward_file.none"))
+    t |> success(!(a3 |> has_value("a3.ll_to_double.double.case_label.external.literal.upward_file.none")))
+    t |> success(a3 |> has_value("a3.ll_to_double.double.case_label.external.literal.upward_file.constant_p"))
+    t |> success(!(a3 |> has_value("a3.in_max.int.double.if.external.enum_constant.upward_file.none")))
+    t |> success(ids_of(slice("a1")) |> has_value("a1.add_ovf.int.if.external.enum_constant.upward_file.none"))
+}
+
+[test(description = "the selection takes every probe of the named families with no filter, and only the ids holding the filter with one")]
+def test_select_probes(t : T?) {
+    t |> equal(length(select_probes(["a1", "a3"], "")), 2290 + 1881)
+    t |> equal(length(select_probes(["a3"], "")), 1881)
+    let some <- select_probes(["a1"], "a1.add_ovf.int.if.external")
+    t |> equal(length(some), 18)
+    for (id in ids_of(some)) {
+        t |> success(find(id, "a1.add_ovf.int.if.external") >= 0, id)
+    }
+}
+
+[test(description = "a unit of probes over every site, linkage, form and mode builds with the pinned clang and answers a value for each")]
+def test_native_unit(t : T?) {
+    mkdir_rec(WORK)
+    let probes <- [for (p in slice("a1")); p; where p.kcase.name == "add_in" && p.mode == 0]
+    t |> success(length(probes) > 40)
+    let path = get_full_file_name(path_join(WORK, "unit.c"))
+    fopen(path, "wb") $(f) {
+        fwrite(f, unit_c(probes))
+    }
+    let res <- native_unit(path)
+    t |> success(!res.failed, res.text)
+    for (id in ids_of(probes)) {
+        t |> success(key_exists(res.values, id), id)
+    }
+    t |> equal(res.ending, "exit 0")
+    fopen(path, "wb") $(f) {
+        fwrite(f, "int main(void) \{ return x; \}\n")
+    }
+    let bad <- native_unit(path)
+    t |> success(bad.failed)
+    t |> equal(bad.text, "rejects: use of undeclared identifier 'x'")
+    t |> equal(bad.line, 1)
+}
+
+// a stand-in run: a unit not named `.c` or holding `refused` builds to nothing, naming the line of
+// `refused` when `locate`; one holding `mute` prints nothing; a run stops before `stops`
+def private fake_run(refused, stops : string; mute : string = ""; locate : bool = false) : lambda<(c_path : string) : UnitRun> {
+    return @(c_path : string) : UnitRun {
+        var res : UnitRun
+        if (!(c_path |> ends_with(".c"))) {
+            res.failed = true
+            res.text = "not a C file: {c_path}"
+            return <- res
+        }
+        let text = fread(c_path)
+        let refused_at = empty(refused) ? -1 : find(text, "\"{refused}\"")
+        if (refused_at >= 0) {
+            res.failed = true
+            res.text = "refuses: {refused}"
+            res.line = locate ? length(split(slice(text, 0, refused_at), "\n")) : 0
+            return <- res
+        }
+        res.ending = "exit 7"
+        if (!empty(mute) && find(text, "\"{mute}\"") >= 0) {
+            return <- res
+        }
+        for (ln in split(text, "\n")) {
+            let at = find(ln, "%lld\\n\", \"")
+            if (at >= 0) {
+                let id = split(slice(ln, at + 10), "\"")[0]
+                if (id == stops) {
+                    return <- res
+                }
+                res.values[id] = "v 1"
+            }
+        }
+        return <- res
+    }
+}
+
+[test(description = "a unit that builds to nothing runs the probe its diagnostic's line names alone, and with no line is halved down to the probe it refuses; so is a unit whose run prints nothing; a run that stops answers its first silent probe alone and reruns the rest")]
+def test_answer_group(t : T?) {
+    mkdir_rec(WORK)
+    let all <- [for (p in slice("a1")); p; where p.kcase.name == "neg_in" && p.mode == 0]
+    let probes <- [for (p, i in all, count()); p; where i < 6]
+    let ids <- ids_of(probes)
+    var answers : table<string; string>
+    answer_group(probes, get_full_file_name(path_join(WORK, "g.c")), fake_run(ids[3], ""), answers)
+    t |> equal(answers[ids[3]], "refuses: {ids[3]}")
+    t |> equal(answers[ids[0]], "v 1")
+    t |> equal(answers[ids[5]], "v 1")
+    var located : table<string; string>
+    let isolated = path_join(WORK, "ll.c")
+    let split_half = path_join(WORK, "la.c")
+    remove(isolated)
+    remove(split_half)
+    answer_group(probes, get_full_file_name(path_join(WORK, "l.c")), fake_run(ids[3], "", "", true), located)
+    t |> equal(located[ids[3]], "refuses: {ids[3]}")
+    t |> equal(located[ids[2]], "v 1")
+    t |> equal(length(located), 6)
+    t |> success(stat(isolated).is_reg)
+    t |> success(!stat(split_half).is_reg)
+    var stopped : table<string; string>
+    answer_group(probes, get_full_file_name(path_join(WORK, "s.c")), fake_run("", ids[2]), stopped)
+    t |> equal(stopped[ids[2]], "exit 7")
+    t |> equal(stopped[ids[1]], "v 1")
+    t |> equal(stopped[ids[3]], "v 1")
+    t |> equal(length(stopped), 6)
+    var mute : table<string; string>
+    let halved = path_join(WORK, "ma.c")
+    let chained = path_join(WORK, "ms.c")
+    remove(halved)
+    remove(chained)
+    answer_group(probes, get_full_file_name(path_join(WORK, "m.c")), fake_run("", "", ids[4]), mute)
+    t |> success(stat(halved).is_reg)
+    t |> success(!stat(chained).is_reg)
+    t |> equal(mute[ids[4]], "exit 7")
+    t |> equal(mute[ids[0]], "v 1")
+    t |> equal(mute[ids[5]], "v 1")
+}
+
+[test(description = "units hold one mode each, at most the group size, and a probe marked alone stands in a unit of its own")]
+def test_group_units(t : T?) {
+    let probes <- [for (p in slice("a1")); p; where p.kcase.name == "add_in" && (p.mode == 0 || p.mode == 1)]
+    let single = probe_id(probes[1])
+    let alone <- {single => true}
+    let units <- group_units(probes, 5, alone)
+    var total = 0
+    var single_alone = false
+    for (u in units) {
+        t |> success(length(u) <= 5)
+        for (p in u) {
+            t |> equal(p.mode, u[0].mode)
+        }
+        total += length(u)
+        single_alone ||= length(u) == 1 && probe_id(u[0]) == single
+    }
+    t |> equal(total, length(probes))
+    t |> success(single_alone)
+    t |> success(length(units) > 2)
+}
+
+[test(description = "the unit line is the number after the first `<unit>:` followed by digits, and a line belongs to the probe whose marker comes last before it")]
+def test_unit_line(t : T?) {
+    t |> equal(unit_line("/w/u.c.a/u.cir\n/w/u.c: x\n/w/u.c:12:3: error: e\n/w/u.c:20:1:", "/w/u.c"), 12)
+    t |> equal(unit_line("nothing here", "/w/u.c"), 0)
+    let text = "#include <stdio.h>\n/* probe 0 */\na\n/* probe 1 */\nb\nc\n"
+    t |> equal(probe_at_line(text, 1), -1)
+    t |> equal(probe_at_line(text, 3), 0)
+    t |> equal(probe_at_line(text, 4), 1)
+    t |> equal(probe_at_line(text, 6), 1)
+}
+
+[test(description = "a diagnostic is the first line holding its mark, past the mark, the unit's path and file name as <unit> and no `|` left")]
+def test_diagnostic(t : T?) {
+    t |> equal(diagnostic("x\n/w/u.c:3:1: error: bad | thing\n", "error: ", "/w/u.c"), "bad / thing")
+    t |> equal(diagnostic("[E] c2das: /w/u.c:4:2: refused\n", "c2das: ", "/w/u.c"), "<unit>:4:2: refused")
+    t |> equal(diagnostic("c2das: enum (unnamed at u.c:6:1)\n", "c2das: ", "/w/u.c"), "enum (unnamed at <unit>:6:1)")
+    t |> equal(diagnostic("\nfirst /w/u.c\n", "nothing", "/w/u.c"), "first <unit>")
+    t |> equal(diagnostic("", "nothing", "/w/u.c"), "no output")
+}
+
+[test(description = "each branch of a dumper's verdict against the native answer, and their join")]
+def test_verdict(t : T?) {
+    t |> equal(side_verdict("rejects: e", "refuses: r", "A"), "")
+    t |> equal(side_verdict("rejects: e", "v 1", "A"), "A-ACCEPTS-WHERE-CLANG-REJECTS")
+    t |> equal(side_verdict("v 1", "refuses: r", "C"), "C-REFUSES")
+    t |> equal(side_verdict("exit 136", "exit 1", "A"), "")
+    t |> equal(side_verdict("v 1", "v 1", "A"), "")
+    t |> equal(side_verdict("v 1", "v 2", "C"), "C-DIFFERS")
+    t |> equal(side_verdict("v 1", "exit 1", "C"), "C-DIFFERS")
+    t |> equal(verdict("v 1", "v 1", "v 1"), "same")
+    t |> equal(verdict("v 1", "v 2", "refuses: r"), "A-DIFFERS+C-REFUSES")
+}
+
+[test(description = "the comparison prints the moved lines only, marks REGRESSION where head differs from native and main does not, and names the lines one table lacks")]
+def test_moved_lines(t : T?) {
+    let head = "# header\nr | k | v 1 | v 2 | v 1 | A-DIFFERS\nf | k | v 1 | v 1 | v 1 | same\nu | k | v 1 | v 1 | v 1 | same\nm | k | v 1 | v 3 | v 1 | A-DIFFERS\nh | k | v 1 | v 1 | v 1 | same\n"
+    let main = "# other header\nr | k | v 1 | v 1 | v 1 | same\nf | k | v 1 | v 2 | v 1 | A-DIFFERS\nu | k | v 1 | v 1 | v 1 | same\nm | k | v 1 | v 2 | v 1 | A-DIFFERS\no | k | v 1 | v 1 | v 1 | same\n"
+    var regressions = -1
+    let out <- moved_lines(head, main, regressions)
+    t |> equal(regressions, 1)
+    t |> equal(join(out, "\n"), "head: f | k | v 1 | v 1 | v 1 | same\nmain: f | k | v 1 | v 2 | v 1 | A-DIFFERS\nonly on head: h | k | v 1 | v 1 | v 1 | same\nhead: m | k | v 1 | v 3 | v 1 | A-DIFFERS\nmain: m | k | v 1 | v 2 | v 1 | A-DIFFERS\nonly on main: o | k | v 1 | v 1 | v 1 | same\nREGRESSION head: r | k | v 1 | v 2 | v 1 | A-DIFFERS\n           main: r | k | v 1 | v 1 | v 1 | same")
+    var none = -1
+    t |> equal(length(moved_lines(head, head, none)), 0)
+    t |> equal(none, 0)
+}
+
+[test(description = "the probe's C names the witness under a pragma, 1 under none, in the leaf and in the witness site, and its linkage's text before and after the function")]
+def test_probe_c(t : T?) {
+    var up, plain, later : Probe
+    for (p in slice("a1")) {
+        let id = probe_id(p)
+        if (id == "a1.add_ovf.int.if.external.literal.upward_file.none") {
+            up = p
+        } elif (id == "a1.add_ovf.int.if.external.literal.none.none") {
+            plain = p
+        } elif (id == "a1.add_ovf.int.if.c99_inline_later_extern.literal.upward_file.none") {
+            later = p
+        }
+    }
+    t |> success(find(probe_c(up).fn, "(int)(2147483647 - 1 + (int)(1.0 / 3 * 3 != 1)) + (int)1") >= 0)
+    t |> success(find(probe_c(plain).fn, "(int)(2147483647 - 1 + 1) + (int)1") >= 0)
+    for (p in slice("a3")) {
+        if (probe_id(p) == "a3.nan_div.int.double.if_plus_witness.external.literal.upward_file.none") {
+            t |> success(find(probe_c(p).fn, "if ((((int)((double)0.0 / (double)0.0))) + (int)(1.0 / 3 * 3 != 1) > 0)") >= 0)
+        } elif (probe_id(p) == "a3.nan_div.int.double.if_plus_witness.external.literal.none.none") {
+            t |> success(find(probe_c(p).fn, "if ((((int)((double)0.0 / (double)0.0))) + 1 > 0)") >= 0)
+        }
+    }
+    let c = probe_c(later)
+    t |> success(c.fn |> starts_with("inline void p_a1_add_ovf_int_if_c99_inline_later_extern_literal_upward_file_none(void) \{"))
+    t |> equal(c.post, "extern void p_a1_add_ovf_int_if_c99_inline_later_extern_literal_upward_file_none(void);")
+}
