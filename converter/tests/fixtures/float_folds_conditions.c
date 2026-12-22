@@ -17,6 +17,9 @@ static const double gcarr[2] = { 1.0 / 3, 2 };
 /* a volatile item the evaluator never reads, the av rows */
 typedef volatile double vdbl;
 typedef volatile struct { double d; int i; } vstruct;
+/* the ap rows: a function an automatic aggregate's address escapes to, a static pointer to gcarr */
+static void use(const double *p) { (void)p; }
+static const double *const pgc = gcarr;
 #define X (1.0 / 3 * 3 - 1)
 #define COND (1 && X)
 #define B int r = 0, n = 0, k = 0; calls = 0;
