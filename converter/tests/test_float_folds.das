@@ -318,7 +318,7 @@ let LIST_ROWS_416 <- ["u dl"]
 // the constant-context fixture's rows whose case label clang folds past a floating value converted outside
 // its integer type (an infinity, past either bound, a 64-bit unsigned bound) and Dumper A's constant-context
 // evaluator refuses, as on main, so `__builtin_constant_p` answers 0 where clang answers 1
-// TEMPORARY: a new fix queue row, clang's evaluator semantics for a constant context's float-to-integer conversion
+// TEMPORARY: fix queue row 427, clang's evaluator semantics for a constant context's float-to-integer conversion
 let CONSTANT_CONTEXT_ROWS <- ["n c03", "n c04", "n c08", "n c10", "n c12", "n c14", "n c15", "n c16", "n c17", "n c18", "n c19", "n c20", "n c21", "n c22", "n c27", "n c28", "n c31", "n c34", "n s1", "n s4", "n s5", "n s7"]
 
 [test]
@@ -352,7 +352,7 @@ def test_condition_folds(t : T?) {
     t |> run("a condition clang folds in an initializer list item - a missing field, an array filler, designated items out of order, brace elision, nested and compound literal lists, beside a call - is its fold through Dumper A, as natively on the four tiers (TEMPORARY fix queue row 416: one macro's designated items out of order and a designator path of more than one level compute to nearest)") @(t : T?) {
         tiers_native_except(t, work_root, "float_folds_conditions_lists", "a", LIST_ROWS_416)
     }
-    t |> run("a case label's __builtin_constant_p over a NaN or an unsigned value in (-2, -1] converted to an integer type answers 1 as clang's evaluator does, where the condition folds refuse that conversion, as natively on the four tiers (TEMPORARY new fix queue row: a conversion outside the type answers 0)") @(t : T?) {
+    t |> run("a case label's __builtin_constant_p over a NaN or an unsigned value in (-2, -1] converted to an integer type answers 1 as clang's evaluator does, where the condition folds refuse that conversion, as natively on the four tiers (TEMPORARY fix queue row 427: a conversion outside the type answers 0)") @(t : T?) {
         tiers_native_except(t, work_root, "float_folds_constant_p_case", "a", CONSTANT_CONTEXT_ROWS)
     }
     rmdir_rec(work_root)
