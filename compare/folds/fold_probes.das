@@ -44,6 +44,9 @@ let FLOAT_TYPES <- ["double", "float", "long double"]
 //! edge), and the kernel around the leaf `@L`; `$T`, `$MAX`, `$MIN`, `$BITS`, `$S`, `$E` and `$F`
 //! stand for the type's spelling, limits and promoted width, the source float type, the exponent
 //! of the target's bound and that exponent less 53. `fixed` names the one type of a case outside M.
+//! Where C leaves the edge undefined, `undefined` is its C11 clause and `undefined_at` the types it
+//! is undefined at (`no_reference`); `folds` the site classes and nests where clang's evaluator
+//! folds the edge, and `defined_modes` the modes whose static rounding folds the leaf into range.
 struct Case {
     name : string
     leaf_ty : string
@@ -51,6 +54,10 @@ struct Case {
     expr : string
     fixed : string
     is_float : bool
+    undefined : string
+    undefined_at : string
+    folds : string
+    defined_modes : string
 }
 
 let A1_CASES <- [Case(name = "add_in", leaf_ty = "$T", leaf = "($T)(3 + W)", expr = "@L + ($T)4"),
@@ -59,43 +66,46 @@ let A1_CASES <- [Case(name = "add_in", leaf_ty = "$T", leaf = "($T)(3 + W)", exp
     Case(name = "mul_ovf", leaf_ty = "$T", leaf = "($T)($MAX / 2 + W)", expr = "@L * ($T)2"),
     Case(name = "neg_in", leaf_ty = "$T", leaf = "($T)(3 + W)", expr = "-@L"),
     Case(name = "neg_min", leaf_ty = "$T", leaf = "($T)($MIN + 1 - W)", expr = "-@L"),
-    Case(name = "div_min", leaf_ty = "$T", leaf = "($T)($MIN + 1 - W)", expr = "@L / ($T)-1"),
-    Case(name = "rem_min", leaf_ty = "$T", leaf = "($T)($MIN + 1 - W)", expr = "@L % ($T)-1"),
-    Case(name = "div_zero", leaf_ty = "$T", leaf = "($T)(1 - W)", expr = "($T)7 / @L"),
-    Case(name = "rem_zero", leaf_ty = "$T", leaf = "($T)(1 - W)", expr = "($T)7 % @L"),
-    Case(name = "shl_neg_count", leaf_ty = "int", leaf = "(0 - W)", expr = "($T)1 << @L"),
-    Case(name = "shl_width", leaf_ty = "int", leaf = "($BITS - 1 + W)", expr = "($T)1 << @L"),
-    Case(name = "shl_over_width", leaf_ty = "int", leaf = "($BITS - 1 + 9 * W)", expr = "($T)1 << @L"),
-    Case(name = "shr_width", leaf_ty = "int", leaf = "($BITS - 1 + W)", expr = "($T)8 >> @L"),
+    Case(name = "div_min", leaf_ty = "$T", leaf = "($T)($MIN + 1 - W)", expr = "@L / ($T)-1", undefined = "6.5.5p6", undefined_at = "full_signed", folds = "initializer constant_p"),
+    Case(name = "rem_min", leaf_ty = "$T", leaf = "($T)($MIN + 1 - W)", expr = "@L % ($T)-1", undefined = "6.5.5p6", undefined_at = "full_signed", folds = "initializer constant_p"),
+    Case(name = "div_zero", leaf_ty = "$T", leaf = "($T)(1 - W)", expr = "($T)7 / @L", undefined = "6.5.5p5", undefined_at = "every"),
+    Case(name = "rem_zero", leaf_ty = "$T", leaf = "($T)(1 - W)", expr = "($T)7 % @L", undefined = "6.5.5p5", undefined_at = "every"),
+    Case(name = "shl_neg_count", leaf_ty = "int", leaf = "(0 - W)", expr = "($T)1 << @L", undefined = "6.5.7p3", undefined_at = "every", folds = "initializer bound constant_p"),
+    Case(name = "shl_width", leaf_ty = "int", leaf = "($BITS - 1 + W)", expr = "($T)1 << @L", undefined = "6.5.7p3", undefined_at = "every", folds = "initializer bound constant_p"),
+    Case(name = "shl_over_width", leaf_ty = "int", leaf = "($BITS - 1 + 9 * W)", expr = "($T)1 << @L", undefined = "6.5.7p3", undefined_at = "every", folds = "initializer bound constant_p"),
+    Case(name = "shr_width", leaf_ty = "int", leaf = "($BITS - 1 + W)", expr = "($T)8 >> @L", undefined = "6.5.7p3", undefined_at = "every", folds = "initializer bound constant_p"),
     Case(name = "shl_neg_value", leaf_ty = "$T", leaf = "($T)(0 - W)", expr = "@L << 1"),
     Case(name = "shl_sign_bit", leaf_ty = "$T", leaf = "($T)(1 + W)", expr = "@L << ($BITS - 2)"),
     Case(name = "bit_not", leaf_ty = "$T", leaf = "($T)(5 + W)", expr = "~@L"),
     Case(name = "log_not", leaf_ty = "$T", leaf = "($T)W", expr = "!@L")]
 
-let A3_CASES <- [Case(name = "in_max", leaf_ty = "$S", leaf = "($S)(0x1p$E - 0x1p$F)", expr = "($T)@L"),
-    Case(name = "at_bound", leaf_ty = "$S", leaf = "($S)0x1p$E", expr = "($T)@L"),
-    Case(name = "near_bound", leaf_ty = "$S", leaf = "(($S)0x1p$E - ($S)0x1p-100)", expr = "($T)@L"),
+let A3_CASES <- [Case(name = "in_max", leaf_ty = "$S", leaf = "($S)(0x1p$E - 0x1p$F)", expr = "($T)@L", undefined = "6.3.1.4p1", undefined_at = "float_source", folds = "initializer constant_p"),
+    Case(name = "at_bound", leaf_ty = "$S", leaf = "($S)0x1p$E", expr = "($T)@L", undefined = "6.3.1.4p1", undefined_at = "not_bool", folds = "initializer constant_p"),
+    Case(name = "near_bound", leaf_ty = "$S", leaf = "(($S)0x1p$E - ($S)0x1p-100)", expr = "($T)@L", undefined = "6.3.1.4p1", undefined_at = "not_bool", folds = "initializer constant_p", defined_modes = "downward_file toward_zero_file"),
     Case(name = "neg_half", leaf_ty = "$S", leaf = "($S)-0.5", expr = "($T)@L"),
-    Case(name = "neg_one", leaf_ty = "$S", leaf = "($S)-1.0", expr = "($T)@L"),
-    Case(name = "neg_one_half", leaf_ty = "$S", leaf = "($S)-1.5", expr = "($T)@L"),
-    Case(name = "low_exact", leaf_ty = "$S", leaf = "($S)-0x1p$E", expr = "($T)@L"),
-    Case(name = "low_minus_one", leaf_ty = "$S", leaf = "(($S)-0x1p$E - ($S)1.0)", expr = "($T)@L"),
-    Case(name = "nan_div", leaf_ty = "$S", leaf = "(($S)0.0 / ($S)0.0)", expr = "($T)@L"),
-    Case(name = "nan_builtin", leaf_ty = "$S", leaf = "($S)__builtin_nan(\"\")", expr = "($T)@L"),
-    Case(name = "inf", leaf_ty = "$S", leaf = "(($S)1.0 / ($S)0.0)", expr = "($T)@L"),
-    Case(name = "minus_inf", leaf_ty = "$S", leaf = "(-($S)1.0 / ($S)0.0)", expr = "($T)@L"),
+    Case(name = "neg_one", leaf_ty = "$S", leaf = "($S)-1.0", expr = "($T)@L", undefined = "6.3.1.4p1", undefined_at = "unsigned", folds = "initializer constant_p"),
+    Case(name = "neg_one_half", leaf_ty = "$S", leaf = "($S)-1.5", expr = "($T)@L", undefined = "6.3.1.4p1", undefined_at = "unsigned", folds = "initializer constant_p"),
+    Case(name = "low_exact", leaf_ty = "$S", leaf = "($S)-0x1p$E", expr = "($T)@L", undefined = "6.3.1.4p1", undefined_at = "unsigned", folds = "initializer constant_p"),
+    Case(name = "low_minus_one", leaf_ty = "$S", leaf = "(($S)-0x1p$E - ($S)1.0)", expr = "($T)@L", undefined = "6.3.1.4p1", undefined_at = "unsigned_or_exact", folds = "initializer constant_p"),
+    Case(name = "nan_div", leaf_ty = "$S", leaf = "(($S)0.0 / ($S)0.0)", expr = "($T)@L", undefined = "6.3.1.4p1", undefined_at = "not_bool", folds = "initializer constant_p"),
+    Case(name = "nan_builtin", leaf_ty = "$S", leaf = "($S)__builtin_nan(\"\")", expr = "($T)@L", undefined = "6.3.1.4p1", undefined_at = "not_bool", folds = "initializer constant_p"),
+    Case(name = "inf", leaf_ty = "$S", leaf = "(($S)1.0 / ($S)0.0)", expr = "($T)@L", undefined = "6.3.1.4p1", undefined_at = "not_bool", folds = "initializer constant_p"),
+    Case(name = "minus_inf", leaf_ty = "$S", leaf = "(-($S)1.0 / ($S)0.0)", expr = "($T)@L", undefined = "6.3.1.4p1", undefined_at = "not_bool", folds = "initializer constant_p"),
     Case(name = "ll_to_double", leaf_ty = "long long", leaf = "9007199254740993LL", expr = "(double)@L", fixed = "double", is_float = true),
     Case(name = "int_to_float", leaf_ty = "int", leaf = "16777217", expr = "(float)@L", fixed = "float", is_float = true),
     Case(name = "double_to_float", leaf_ty = "double", leaf = "0.1", expr = "(float)@L", fixed = "float", is_float = true)]
 
 //! A value of axis B, C, I or H: C text before the probe's function (`pre`), its head or the code
-//! in its body (`text`), after it (`post`); `int_only` where the text needs an integer.
+//! in its body (`text`), after it (`post`); `int_only` where the text needs an integer; a site's
+//! class `evaluation`: `constant` where clang evaluates the kernel, `initializer` and `bound` where
+//! it does for the kernels whose `folds` name the class, run time else.
 struct AxisValue {
     name : string
     pre : string
     text : string
     post : string
     int_only : bool
+    evaluation : string
 }
 
 //! Axis B: `@K` the kernel, `@C` its truth `((@K) > 0)`, `@R` the result's type, `@N` the probe's
@@ -104,8 +114,8 @@ let SITES <- [AxisValue(name = "if", text = "if (@C) r = 1; else r = 2;"),
     AxisValue(name = "if_plus_witness", text = "if ((@K) + W > 0) r = 1; else r = 2;"),
     AxisValue(name = "value", text = "r = @K;"),
     AxisValue(name = "init_auto", text = "@R a = @K; r = a;"),
-    AxisValue(name = "init_list", text = "@R a[2] = \{ @K, 7 \}; r = a[0];"),
-    AxisValue(name = "init_designated", text = "@R a[3] = \{ [2] = @K \}; r = a[2];"),
+    AxisValue(name = "init_list", text = "@R a[2] = \{ @K, 7 \}; r = a[0];", evaluation = "initializer"),
+    AxisValue(name = "init_designated", text = "@R a[3] = \{ [2] = @K \}; r = a[2];", evaluation = "initializer"),
     AxisValue(name = "compound_literal", text = "r = ((@R[1])\{ @K \})[0];"),
     AxisValue(name = "while", text = "while (@C && r < 3) r++;"),
     AxisValue(name = "do", text = "do r++; while (@C && r < 3);"),
@@ -117,12 +127,12 @@ let SITES <- [AxisValue(name = "if", text = "if (@C) r = 1; else r = 2;"),
     AxisValue(name = "or_right", text = "r = fold_zero || @C;"),
     AxisValue(name = "not", text = "if (!@C) r = 1; else r = 2;"),
     AxisValue(name = "switch", text = "switch (@C) \{ case 1: r = 1; break; default: r = 2; \}"),
-    AxisValue(name = "case_label", text = "r = -1; for (int i = 0; i < 4; i++) switch (i) \{ case (@K) & 3: r = i; break; \}", int_only = true),
-    AxisValue(name = "enumerator", text = "enum \{ E_@N = (int)((@K) & 0xffff) \}; r = E_@N;", int_only = true),
-    AxisValue(name = "array_bound", text = "char b[((@K) & 7) + 1]; r = sizeof b;", int_only = true),
-    AxisValue(name = "static_block", text = "static @R s = @K; r = s;"),
-    AxisValue(name = "static_file", pre = "static @R s_@N = @K;", text = "r = s_@N;"),
-    AxisValue(name = "static_assert", text = "_Static_assert(@C || 1, \"k\"); r = 1;")]
+    AxisValue(name = "case_label", text = "r = -1; for (int i = 0; i < 4; i++) switch (i) \{ case (@K) & 3: r = i; break; \}", int_only = true, evaluation = "constant"),
+    AxisValue(name = "enumerator", text = "enum \{ E_@N = (int)((@K) & 0xffff) \}; r = E_@N;", int_only = true, evaluation = "constant"),
+    AxisValue(name = "array_bound", text = "char b[((@K) & 7) + 1]; r = sizeof b;", int_only = true, evaluation = "bound"),
+    AxisValue(name = "static_block", text = "static @R s = @K; r = s;", evaluation = "constant"),
+    AxisValue(name = "static_file", pre = "static @R s_@N = @K;", text = "r = s_@N;", evaluation = "constant"),
+    AxisValue(name = "static_assert", text = "_Static_assert(@C || 1, \"k\"); r = 1;", evaluation = "constant")]
 
 //! Axis C: the probe function's linkage and emission time, `@F` its name.
 let LINKAGES <- [AxisValue(name = "external", text = "void @F(void)"),
@@ -210,6 +220,53 @@ def private float_result(p : Probe) : bool => p.kcase.is_float && p.nest == 0
 
 //! Whether every axis value of `p` applies to its kernel.
 def applies(p : Probe) : bool => !(SITES[p.site].int_only && float_result(p)) && !(FORMS[p.form].int_only && FLOAT_TYPES |> has_value(fill_types(p.kcase.leaf_ty, p)))
+
+// the significand bits of a source float type (`long double` is a `double` under `LINUX_LONG_DOUBLE`)
+def private significand(src : string) : int => src == "float" ? 24 : 53
+
+// whether the blank-separated `words` hold `word`
+def private holds(words, word : string) : bool => split(words, " ") |> has_value(word)
+
+//! Whether the kernel's edge is undefined C at the probe's types (`undefined_at`): at every type, at
+//! the full-width signed ones (a narrower type promotes into range), and for a conversion at every
+//! target but `_Bool` (6.3.1.2 defines it), at the unsigned ones, only from `float`, or at the
+//! unsigned ones and the signed ones whose low bound less one is exact in the source.
+def undefined_edge(p : Probe) : bool {
+    let at = p.kcase.undefined_at
+    let t = int_type(p.ty)
+    if (empty(p.kcase.undefined)) {
+        return false
+    } elif (at == "every") {
+        return true
+    } elif (at == "full_signed") {
+        return t.signed && t.width == t.bits
+    } elif (t.name == "_Bool") {
+        return false
+    } elif (at == "unsigned") {
+        return !t.signed
+    } elif (at == "float_source") {
+        return p.src == "float"
+    } elif (at == "unsigned_or_exact") {
+        return !t.signed || t.width <= significand(p.src)
+    }
+    return true
+}
+
+//! Whether native has no reference for the probe: its edge is undefined (`undefined_edge`) and clang
+//! leaves it to run time - the site is no constant context, and no initializer, bound or nest where
+//! clang's evaluator folds the kernel (`folds`); an edge holding the witness is reached at run time
+//! under no pragma only; the mode is none of the kernel's `defined_modes`.
+[arch(at="../ARCHITECTURE_FOLDS.md#no-reference")]
+def no_reference(p : Probe) : bool {
+    let evaluation = SITES[p.site].evaluation
+    let folded = evaluation == "constant" || (!empty(evaluation) && holds(p.kcase.folds, evaluation)) || (p.nest > 0 && holds(p.kcase.folds, "constant_p"))
+    let witness_off = find(p.kcase.leaf, "W") >= 0 && MODES[p.mode].name != "none"
+    return undefined_edge(p) && !folded && !witness_off && !holds(p.kcase.defined_modes, MODES[p.mode].name)
+}
+
+//! The ids of `probes` with a native reference: the gate's denominator.
+[arch(at="../ARCHITECTURE_FOLDS.md#gate")]
+def reference_ids(probes : array<Probe>) : array<string> => [for (p in probes); probe_id(p); where !no_reference(p)]
 
 //! The family's slice: each case at the defaults (index 0, type int, source double) with every
 //! applicable axis taken through all its values one at a time, plus the pairs B x C and B x H for
@@ -569,8 +626,14 @@ def measured_nothing(ids : array<string>; native, a, c : table<string; string>) 
 //! directory, as an absolute path, so that a child run in another checkout finds the units.
 def work_folder(out : string) : string => path_join(getcwd(), "compare/work/folds/{stem(out)}")
 
-//! The verdict of a line: `same`, or each dumper's verdict joined by `+`.
-def verdict(native, a, c : string) : string {
+//! The verdict of a line: `same`, or each dumper's verdict joined by `+`; for a probe without a
+//! native reference (`undefined`) that native does not reject, `NO-REFERENCE-AGREE` when the two
+//! dumpers' answers are equal and `NO-REFERENCE-SPLIT` else.
+[arch(at="../ARCHITECTURE_FOLDS.md#no-reference")]
+def verdict(native, a, c : string; undefined : bool = false) : string {
+    if (undefined && !(native |> starts_with("rejects"))) {
+        return a == c ? "NO-REFERENCE-AGREE" : "NO-REFERENCE-SPLIT"
+    }
     let parts <- [for (v in [side_verdict(native, a, "A"), side_verdict(native, c, "C")]); v; where !empty(v)]
     return empty(parts) ? "same" : join(parts, "+")
 }
@@ -579,22 +642,22 @@ def verdict(native, a, c : string) : string {
 def table_line(p : Probe; native, a, c : string) : string {
     let src = p.family == "a3" ? " s={p.src}" : ""
     let axes = "k={p.kcase.name} m={empty(p.kcase.fixed) ? p.ty : p.kcase.fixed}{src} b={SITES[p.site].name} c={LINKAGES[p.link].name} i={FORMS[p.form].name} h={MODES[p.mode].name} n={NESTS[p.nest]}"
-    return "{probe_id(p)} | {axes} | {native} | {a} | {c} | {verdict(native, a, c)}"
+    return "{probe_id(p)} | {axes} | {native} | {a} | {c} | {verdict(native, a, c, no_reference(p))}"
 }
 
 // `x` with one decimal
 def private tenths(x : float) : string => fmt(":.1f", double(x))
 
-//! The header of a table over `families`: the slice, each axis's values, the probe count, the
-//! dumpers' commit, the clang version and the machine minutes.
-def table_header(families : array<string>; count : int; commit, clang : string; minutes : float) : string {
+//! The header of a table over `families`: the slice, each axis's values, the probe count, the count
+//! of lines without a native reference, the dumpers' commit, the clang version and the machine minutes.
+def table_header(families : array<string>; count, undefined : int; commit, clang : string; minutes : float) : string {
     let cases = join([for (c in A1_CASES); "a1.{c.name}"], " ") + " " + join([for (c in A3_CASES); "a3.{c.name}"], " ")
     let axes <- [("A", cases), ("M", join([for (t in INT_TYPES); t.name], ", ")), ("S", join(FLOAT_TYPES, ", ")),
         ("B", join([for (v in SITES); v.name], " ")), ("C", join([for (v in LINKAGES); v.name], " ")), ("I", join([for (v in FORMS); v.name], " ")),
         ("H", join([for (v in MODES); v.name], " ")), ("N", join(NESTS, " "))]
     let slice_line = "# slice: families {join(families, " ")}; each case at the defaults (the first value of each axis, M int, S double) with each axis through all its values; pairs B x C and B x H for a1.add_ovf a1.neg_min a3.nan_div a3.neg_one_half; pair N x M at b=case_label (n=none included)\n"
     let axis_lines = join([for (a in axes); "# axis {a._0}: {a._1}\n"], "")
-    return slice_line + axis_lines + "# probes: {count}; dumpers' commit: {commit}; clang: {clang}; minutes: {tenths(minutes)}\n# id | axis values | native | A | C | verdict\n"
+    return slice_line + axis_lines + "# probes: {count}; no native reference: {undefined}; dumpers' commit: {commit}; clang: {clang}; minutes: {tenths(minutes)}\n# id | axis values | native | A | C | verdict\n"
 }
 
 //! The lines of a table file by id; the header lines (`#`) are skipped.
@@ -607,8 +670,16 @@ def private line_verdict(ln : string) : string {
     return cells[length(cells) - 1]
 }
 
+// a table line past its native cell: the dumpers' cells and the verdict
+def private dumper_part(ln : string) : string {
+    let cells <- split(ln, " | ")
+    return length(cells) < 6 ? ln : join([cells[3], cells[4], cells[5]], " | ")
+}
+
 //! The lines that moved between the tables `head` and `main`, sorted by id, each marked
-//! `REGRESSION` when it differs from native on head and not on main; `regressions` counts those.
+//! `REGRESSION` when it differs from native on head and not on main, `UB-MOVED` when it has no
+//! native reference on both, where a line moving only in its native cell is not one that moved;
+//! `regressions` counts the REGRESSION lines.
 [arch(at="../ARCHITECTURE_FOLDS.md#compare-mode")]
 def moved_lines(head, main : string; var regressions : int&) : array<string> {
     var out : array<string>
@@ -624,12 +695,20 @@ def moved_lines(head, main : string; var regressions : int&) : array<string> {
         } elif (!key_exists(hl, id)) {
             out |> push("only on main: {ml[id]}")
         } elif (hl[id] != ml[id]) {
-            let regression = line_verdict(hl[id]) != "same" && line_verdict(ml[id]) == "same"
+            let hv = line_verdict(hl[id])
+            let mv = line_verdict(ml[id])
+            let undefined = hv |> starts_with("NO-REFERENCE")
+            let both_undefined = undefined && mv |> starts_with("NO-REFERENCE")
+            if (both_undefined && dumper_part(hl[id]) == dumper_part(ml[id])) {
+                continue
+            }
+            let regression = hv != "same" && !undefined && mv == "same"
             if (regression) {
                 regressions++
             }
-            out |> push("{regression ? "REGRESSION " : ""}head: {hl[id]}")
-            out |> push("{regression ? "           " : ""}main: {ml[id]}")
+            let marker = regression ? "REGRESSION " : both_undefined ? "UB-MOVED " : ""
+            out |> push("{marker}head: {hl[id]}")
+            out |> push("{repeat(" ", length(marker))}main: {ml[id]}")
         }
     }
     return <- out
@@ -726,7 +805,8 @@ def run_folds(args : FoldArgs) : int {
     let dirty = first_line(["git", "status", "--porcelain", "--untracked-files=no"], tree)
     let minutes = float(double(get_time_nsec(t0)) / 60000000000.0lf)
     let text = build_string() $(var w) {
-        w |> write(table_header(families, length(probes), empty(dirty) ? commit : "{commit}+dirty", first_line([default_clang(), "--version"], ""), minutes))
+        let undefined = length([for (p in probes); p; where no_reference(p) && !((native?[probe_id(p)] ?? "") |> starts_with("rejects"))])
+        w |> write(table_header(families, length(probes), undefined, empty(dirty) ? commit : "{commit}+dirty", first_line([default_clang(), "--version"], ""), minutes))
         for (p in probes) {
             let id = probe_id(p)
             w |> write(table_line(p, native[id], a[id], c[id]) + "\n")
@@ -736,7 +816,7 @@ def run_folds(args : FoldArgs) : int {
         fwrite(f, text)
     }
     print("{out}: {length(probes)} probes, {tenths(minutes)} minutes\n")
-    let gate = measured_nothing([for (p in probes); probe_id(p)], native, a, c)
+    let gate = measured_nothing(reference_ids(probes), native, a, c)
     if (!empty(gate)) {
         print("{gate}\n")
         return 1

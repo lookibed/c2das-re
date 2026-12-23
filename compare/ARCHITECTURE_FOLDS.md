@@ -9,7 +9,8 @@ lives outside `frontend/` (`ARCHITECTURE.md` section 1).
 ## 1. File charters
 
 - `folds/fold_probes.das` - the module: the axis tables as data (`INT_TYPES`, `FLOAT_TYPES`,
-  `A1_CASES`, `A3_CASES`, `SITES`, `LINKAGES`, `FORMS`, `MODES`, `NESTS`), a probe's id and C
+  `A1_CASES`, `A3_CASES`, `SITES`, `LINKAGES`, `FORMS`, `MODES`, `NESTS`), the probes without a
+  native reference (`undefined_edge`, `no_reference`, `reference_ids`), a probe's id and C
   (`probe_id`, `probe_c`, `unit_c`), the slice (`slice`, `select_probes`), the runs of a unit
   (`native_unit`, `dumper_unit`, `unit_line`, `probe_at_line`, `answer_group`, `group_units`), the
   verdict (`side_verdict`, `verdict`), the table (`table_line`, `table_header`) and the comparison
@@ -81,16 +82,38 @@ refuses, and when both runs stop before the probe prints. Otherwise its verdict 
 `<side>-ACCEPTS-WHERE-CLANG-REJECTS` when native rejects, `<side>-REFUSES` when it refuses,
 `<side>-EXITS` when native prints a value and the converted program stops before it (a difference,
 not a missing reference), and `<side>-DIFFERS` else. A line's verdict is `same`, or the two
-dumpers' verdicts joined by `+`.
+dumpers' verdicts joined by `+`; a probe without a native reference (below) that native does
+not reject has the verdict `NO-REFERENCE-AGREE` when the two dumpers' cells are equal and
+`NO-REFERENCE-SPLIT` else, whatever native prints, and keeps its three cells. The table header
+counts those lines.
+
+### No native reference {#no-reference}
+
+A probe has no native reference when its kernel's edge is undefined C (the case's `undefined`, its
+C11 clause: 6.5.5p5 a zero divisor, 6.5.5p6 `MIN / -1` and `MIN % -1`, 6.5.7p3 a shift count
+negative or at least the promoted width, 6.3.1.4p1 a float whose integral part the target cannot
+hold) at the probe's types (`undefined_at`) and clang leaves it to run time, where the -O0 code is
+LLVM's: an operation folded to `poison`, or an instruction executed on the hardware. Clang
+evaluates the kernel itself, which is a reference, at a site of the class `constant` (case label,
+enumerator, static initializers, `_Static_assert`) and at the classes the case's `folds` names
+(an initializer list item, an array bound, the argument of `__builtin_constant_p`). An A1 edge
+holds the witness, which is 0 at run time under every pragma, so it is reached at run time under
+no pragma only; near_bound's leaf folds into range under the downward and toward-zero modes
+(`defined_modes`). Signed overflow and a left shift of a negative value or into the sign bit are
+undefined in C11 too, but the converter's dialect defines them (wrap, the hardware's shift) and
+native computes that, so they keep a reference.
 
 ### The gate {#gate}
 
-A table in which more than half of the probes with a native value are refused by both dumpers
-measured nothing: the run prints `measured nothing: <n> of <m> probes refused by both dumpers` after
+A table in which more than half of the probes with a native reference (`reference_ids`) and a
+native value are refused by both dumpers measured nothing: the run prints `measured nothing: <n> of <m> probes refused by both dumpers` after
 writing the table and exits 1.
 
 ## 5. The comparison {#compare-mode}
 
 `--compare` reads two tables by id, head then main, and prints each line that moved as its head
 and main lines, and each id only one table holds. A moved line whose head verdict is not `same`
-while its main verdict is `same` is marked `REGRESSION`, and any REGRESSION makes the exit 1.
+while its main verdict is `same` is marked `REGRESSION`, unless the head verdict is a
+`NO-REFERENCE` one; a moved line whose verdicts on both tables are `NO-REFERENCE` ones is marked
+`UB-MOVED`, and is not printed when only its native cell moved (the value of an undefined
+operation, such as the size of an array bound folded to `poison`, changes from run to run). Any REGRESSION makes the exit 1.
