@@ -288,3 +288,85 @@ def test_tree_from_elsewhere(t : T?) {
         t |> success(find(fread(log), "c2das: interp exited 0") >= 0, log)
     }
 }
+
+// the probe of the family's slice named `id` (a default probe when none is)
+def private probe_named(family, id : string) : Probe {
+    for (p in slice(family)) {
+        return p if (probe_id(p) == id)
+    }
+    return Probe()
+}
+
+// whether the probe of the family's slice named `id` has no native reference, failing on an id the slice lacks
+def private undefined_at(t : T?; family, id : string) : bool {
+    let p = probe_named(family, id)
+    t |> success(probe_id(p) == id, id)
+    return no_reference(p)
+}
+
+[test(description = "the declared table: an A1 and an A3 kernel without a reference at a run-time site, with one where clang folds them, at a directed mode and at a type where the edge is defined, each beside its control")]
+def test_no_reference(t : T?) {
+    t |> success(undefined_at(t, "a1", "a1.shl_width.int.if.external.literal.none.none"))
+    t |> success(!undefined_at(t, "a1", "a1.shl_width.int.case_label.external.literal.none.none"))
+    t |> success(!undefined_at(t, "a1", "a1.shl_width.int.init_list.external.literal.none.none"))
+    t |> success(undefined_at(t, "a1", "a1.div_zero.int.init_list.external.literal.none.none"))
+    t |> success(!undefined_at(t, "a1", "a1.shl_width.int.array_bound.external.literal.none.none"))
+    t |> success(undefined_at(t, "a1", "a1.div_min.int.array_bound.external.literal.none.none"))
+    t |> success(!undefined_at(t, "a1", "a1.shl_width.int.if.external.literal.none.constant_p"))
+    t |> success(undefined_at(t, "a1", "a1.div_zero.int.if.external.literal.none.constant_p"))
+    t |> success(!undefined_at(t, "a1", "a1.shl_width.int.if.external.literal.upward_file.none"))
+    t |> success(!undefined_at(t, "a1", "a1.div_min.short.if.external.literal.none.none"))
+    t |> success(undefined_at(t, "a1", "a1.div_min.long.if.external.literal.none.none"))
+    t |> success(!undefined_at(t, "a1", "a1.add_ovf.int.if.external.literal.none.none"))
+    t |> success(undefined_at(t, "a3", "a3.nan_div.int.double.value.external.literal.none.none"))
+    t |> success(!undefined_at(t, "a3", "a3.nan_div.int.double.static_file.external.literal.none.none"))
+    t |> success(undefined_at(t, "a3", "a3.nan_div.int.double.value.external.literal.upward_file.none"))
+    t |> success(undefined_at(t, "a3", "a3.near_bound.int.double.if.external.literal.upward_file.none"))
+    t |> success(!undefined_at(t, "a3", "a3.near_bound.int.double.if.external.literal.downward_file.none"))
+    t |> success(!undefined_at(t, "a3", "a3.nan_div._Bool.double.if.external.literal.none.none"))
+    t |> success(undefined_at(t, "a3", "a3.neg_one.unsigned.double.if.external.literal.none.none"))
+    t |> success(!undefined_at(t, "a3", "a3.neg_one.int.double.if.external.literal.none.none"))
+    t |> success(undefined_at(t, "a3", "a3.in_max.int.float.if.external.literal.none.none"))
+    t |> success(!undefined_at(t, "a3", "a3.in_max.int.double.if.external.literal.none.none"))
+    t |> success(undefined_at(t, "a3", "a3.low_minus_one.int.double.if.external.literal.none.none"))
+    t |> success(!undefined_at(t, "a3", "a3.low_minus_one.long.double.if.external.literal.none.none"))
+    t |> success(!undefined_at(t, "a3", "a3.low_minus_one.int.float.if.external.literal.none.none"))
+    t |> success(undefined_at(t, "a3", "a3.low_minus_one.unsigned.double.if.external.literal.none.none"))
+    t |> success(!undefined_at(t, "a3", "a3.ll_to_double.double.value.external.literal.none.none"))
+    t |> equal(length([for (p in select_probes(["a1", "a3"], "")); p; where no_reference(p)]), 889)
+}
+
+[test(description = "a probe without a native reference is NO-REFERENCE-AGREE when the dumpers' cells are equal and NO-REFERENCE-SPLIT else, keeps its cells, and keeps the ordinary verdict where native rejects or a reference exists")]
+def test_no_reference_verdict(t : T?) {
+    t |> equal(verdict("v 0", "v 1", "v 1", true), "NO-REFERENCE-AGREE")
+    t |> equal(verdict("v 0", "v 1", "v 1"), "A-DIFFERS+C-DIFFERS")
+    t |> equal(verdict("v 1", "v 1", "exit 254", true), "NO-REFERENCE-SPLIT")
+    t |> equal(verdict("v 1", "v 1", "refuses: r", true), "NO-REFERENCE-SPLIT")
+    t |> equal(verdict("rejects: e", "v 1", "v 1", true), "A-ACCEPTS-WHERE-CLANG-REJECTS+C-ACCEPTS-WHERE-CLANG-REJECTS")
+    let undefined = probe_named("a1", "a1.shl_width.int.value.external.literal.none.none")
+    t |> success(table_line(undefined, "v 0", "v 1", "v 1") |> ends_with(" | v 0 | v 1 | v 1 | NO-REFERENCE-AGREE"))
+    let defined = probe_named("a1", "a1.shl_width.int.value.external.literal.upward_file.none")
+    t |> success(table_line(defined, "v 0", "v 1", "v 1") |> ends_with(" | v 0 | v 1 | v 1 | A-DIFFERS+C-DIFFERS"))
+    t |> success(find(table_header(["a1"], 9, 4, "c", "clang", 0.0), "# probes: 9; no native reference: 4;") >= 0)
+}
+
+[test(description = "the gate's denominator is the probes with a native reference: a table whose refusals all fall on probes without one passes, the same answers over every probe fail")]
+def test_gate_denominator(t : T?) {
+    let probes <- [for (id in ["a1.shl_width.int.value.external.literal.none.none", "a1.div_zero.int.value.external.literal.none.none", "a1.add_in.int.value.external.literal.none.none"]); probe_named("a1", id)]
+    let ids <- [for (p in probes); probe_id(p)]
+    t |> equal(reference_ids(probes), [ids[2]])
+    let native <- {for (id in ids); id => "v 0"}
+    let refused <- {ids[0] => "refuses: x", ids[1] => "refuses: x", ids[2] => "v 0"}
+    t |> equal(measured_nothing(reference_ids(probes), native, refused, refused), "")
+    t |> equal(measured_nothing(ids, native, refused, refused), "measured nothing: 2 of 3 probes refused by both dumpers")
+}
+
+[test(description = "a line moving between NO-REFERENCE verdicts or cells is UB-MOVED, one moving in its native cell only is not printed, a line that becomes NO-REFERENCE from same is no REGRESSION, and a NO-REFERENCE line moving to an ordinary verdict is neither")]
+def test_moved_no_reference(t : T?) {
+    let head = "s | k | v 0 | v 1 | v 2 | NO-REFERENCE-SPLIT\nc | k | v 0 | v 1 | v 3 | NO-REFERENCE-SPLIT\nn | k | v 0 | v 1 | v 1 | NO-REFERENCE-AGREE\nd | k | v 0 | v 1 | v 1 | A-DIFFERS+C-DIFFERS\ng | k | v 5 | v 1 | v 1 | NO-REFERENCE-AGREE\n"
+    let main = "s | k | v 0 | v 1 | v 1 | NO-REFERENCE-AGREE\nc | k | v 0 | v 1 | v 2 | NO-REFERENCE-SPLIT\nn | k | v 1 | v 1 | v 1 | same\nd | k | v 0 | v 1 | v 1 | NO-REFERENCE-AGREE\ng | k | v 9 | v 1 | v 1 | NO-REFERENCE-AGREE\n"
+    var regressions = -1
+    let out <- moved_lines(head, main, regressions)
+    t |> equal(regressions, 0)
+    t |> equal(join(out, "\n"), "UB-MOVED head: c | k | v 0 | v 1 | v 3 | NO-REFERENCE-SPLIT\n         main: c | k | v 0 | v 1 | v 2 | NO-REFERENCE-SPLIT\nhead: d | k | v 0 | v 1 | v 1 | A-DIFFERS+C-DIFFERS\nmain: d | k | v 0 | v 1 | v 1 | NO-REFERENCE-AGREE\nhead: n | k | v 0 | v 1 | v 1 | NO-REFERENCE-AGREE\nmain: n | k | v 1 | v 1 | v 1 | same\nUB-MOVED head: s | k | v 0 | v 1 | v 2 | NO-REFERENCE-SPLIT\n         main: s | k | v 0 | v 1 | v 1 | NO-REFERENCE-AGREE")
+}
