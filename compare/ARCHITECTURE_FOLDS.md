@@ -19,7 +19,8 @@ lives outside `frontend/` (`ARCHITECTURE.md` section 1).
   `--group <n>` (the most probes in a unit, 100 by default), `--tree <checkout>` (the checkout
   whose dumpers convert, the repository root by default; that checkout is built), `--out <file>`
   (the table, `work/folds/table.txt` by default; its units go under `work/folds/<its stem>/`), and `--compare <head table> <main table>`.
-  Exit 0 when the table is written, and under `--compare` when no line is a REGRESSION; 1 otherwise.
+  Exit 0 when the table is written and passes the gate (section 4), and under `--compare` when no
+  line is a REGRESSION; 1 otherwise.
 
 ## 2. What the tool covers {#slice}
 
@@ -35,7 +36,7 @@ A probe is one kernel at one value of every axis that applies to it. Its functio
 | B site | `if`, `if` over the kernel plus the witness, a value, an automatic initializer (plain, list, designated), a compound literal, `while`, `do`, `for`, `?:`, each operand of `&&` and `\|\|`, `!`, `switch`; the constant contexts: a case label, an enumerator, an array bound, a block-scope and a file-scope static initializer, `_Static_assert` |
 | C linkage | external, static, static inline, extern inline, C99 inline with a later extern declaration, `__attribute__((used))`, `[[gnu::used]]`, `used` on an earlier declaration |
 | I leaf form | a literal, a macro, an enumerator, a const object defined before and after the function, a const local with a run-time initializer, parentheses, a comma, `?:` |
-| H mode | FE_UPWARD at file scope, no pragma, FE_DOWNWARD, FE_TOWARDZERO, FE_DYNAMIC, FENV_ACCESS ON, FE_UPWARD at the body's start, FE_UPWARD after the probe functions |
+| H mode | no pragma, FE_UPWARD at file scope, FE_DOWNWARD, FE_TOWARDZERO, FE_DYNAMIC, FENV_ACCESS ON, FE_UPWARD at the body's start, FE_UPWARD after the probe functions |
 | N nesting | none, one `__builtin_constant_p`, two |
 
 An A1 kernel's edge leaf holds a witness `W`: the literal 1 under no pragma, else
@@ -46,7 +47,7 @@ integer constant context takes the kernel masked (`& 3` in a case label, `& 0xff
 enumerator, `& 7` in an array bound), and a floating kernel is not taken there.
 
 A family's slice takes each kernel case at the defaults (the first value of each axis, M `int`, S
-`double`) and every axis through all its values one at a time. It adds the pairs B x C and B x H for
+`double`, H no pragma) and every axis through all its values one at a time. It adds the pairs B x C and B x H for
 two undefined cases of each family (`add_ovf` and `neg_min`, `nan_div` and `neg_one_half`), and the
 pair N x M at the case label for every case (N `none` included). The table header names the slice,
 every axis's values, the probe count, the dumpers' commit, the clang version and the machine
@@ -60,7 +61,10 @@ the first error line when the unit does not compile or link, or `exit <rc>` when
 before the probe prints. A dumper's answer comes from the checkout's `converter/main.das` with
 `--target linux --dumper a|c --run interp`, run as a child process so that a dumper crash ends one
 unit only. It is the printed value, `refuses:` with the converter's first error line, or the run's
-`exit <rc>`. A diagnostic names the unit `<unit>`, so one probe answers alike in any unit.
+`exit <rc>`. A diagnostic names the unit `<unit>`, so one probe answers alike in any unit. The
+units lie under `work/folds/<table stem>/` of the current directory, named by absolute paths: the
+child runs in the checkout it converts with, so a relative path would name a file there. Each
+child's whole output is kept beside its unit as `<unit>.a.log` or `<unit>.c.log`.
 
 The probes go in units of one mode each (a file-scope pragma binds the whole unit). The first
 native pass groups them by size. Each probe's block in a unit starts with a `/* probe <i> */` line. A unit that builds
@@ -74,8 +78,16 @@ the units this second grouping makes, by the same halving and rerunning.
 
 A dumper agrees with native when both give the same value, when native rejects and the dumper
 refuses, and when both runs stop before the probe prints. Otherwise its verdict is
-`<side>-ACCEPTS-WHERE-CLANG-REJECTS` when native rejects, `<side>-REFUSES` when it refuses, and
-`<side>-DIFFERS` else. A line's verdict is `same`, or the two dumpers' verdicts joined by `+`.
+`<side>-ACCEPTS-WHERE-CLANG-REJECTS` when native rejects, `<side>-REFUSES` when it refuses,
+`<side>-EXITS` when native prints a value and the converted program stops before it (a difference,
+not a missing reference), and `<side>-DIFFERS` else. A line's verdict is `same`, or the two
+dumpers' verdicts joined by `+`.
+
+### The gate {#gate}
+
+A table in which more than half of the probes with a native value are refused by both dumpers
+measured nothing: the run prints `measured nothing: <n> of <m> probes refused by both dumpers` after
+writing the table and exits 1.
 
 ## 5. The comparison {#compare-mode}
 

@@ -5,6 +5,7 @@ require strings
 require daslib/strings_boost
 require daslib/fio
 require ../folds/fold_probes.das
+require ../../converter/tiers.das
 
 //! `compare/folds/fold_probes.das`: the slices' counts, the emitted C through the pinned clang, the
 //! regrouping of a unit by its answers, the verdict and the comparison of two tables.
@@ -22,11 +23,12 @@ def test_slice(t : T?) {
         t |> equal(length(seen), want)
     }
     let a3 <- ids_of(slice("a3"))
-    t |> success(a3 |> has_value("a3.ll_to_double.double.value.external.literal.upward_file.none"))
-    t |> success(!(a3 |> has_value("a3.ll_to_double.double.case_label.external.literal.upward_file.none")))
-    t |> success(a3 |> has_value("a3.ll_to_double.double.case_label.external.literal.upward_file.constant_p"))
-    t |> success(!(a3 |> has_value("a3.in_max.int.double.if.external.enum_constant.upward_file.none")))
-    t |> success(ids_of(slice("a1")) |> has_value("a1.add_ovf.int.if.external.enum_constant.upward_file.none"))
+    t |> success(a3 |> has_value("a3.ll_to_double.double.value.external.literal.none.none"))
+    t |> success(!(a3 |> has_value("a3.ll_to_double.double.case_label.external.literal.none.none")))
+    t |> success(a3 |> has_value("a3.ll_to_double.double.case_label.external.literal.none.constant_p"))
+    t |> success(!(a3 |> has_value("a3.in_max.int.double.if.external.enum_constant.none.none")))
+    t |> success(ids_of(slice("a1")) |> has_value("a1.add_ovf.int.if.external.enum_constant.none.none"))
+    t |> success(!(ids_of(slice("a1")) |> has_value("a1.add_in.int.if.external.enum_constant.upward_file.none")))
 }
 
 [test(description = "the selection takes every probe of the named families with no filter, and only the ids holding the filter with one")]
@@ -190,7 +192,8 @@ def test_verdict(t : T?) {
     t |> equal(side_verdict("exit 136", "exit 1", "A"), "")
     t |> equal(side_verdict("v 1", "v 1", "A"), "")
     t |> equal(side_verdict("v 1", "v 2", "C"), "C-DIFFERS")
-    t |> equal(side_verdict("v 1", "exit 1", "C"), "C-DIFFERS")
+    t |> equal(side_verdict("v 1", "exit 1", "C"), "C-EXITS")
+    t |> equal(side_verdict("exit 1", "v 1", "C"), "C-DIFFERS")
     t |> equal(verdict("v 1", "v 1", "v 1"), "same")
     t |> equal(verdict("v 1", "v 2", "refuses: r"), "A-DIFFERS+C-REFUSES")
 }
@@ -217,7 +220,7 @@ def test_probe_c(t : T?) {
             up = p
         } elif (id == "a1.add_ovf.int.if.external.literal.none.none") {
             plain = p
-        } elif (id == "a1.add_ovf.int.if.c99_inline_later_extern.literal.upward_file.none") {
+        } elif (id == "a1.add_ovf.int.if.c99_inline_later_extern.literal.none.none") {
             later = p
         }
     }
@@ -231,6 +234,57 @@ def test_probe_c(t : T?) {
         }
     }
     let c = probe_c(later)
-    t |> success(c.fn |> starts_with("inline void p_a1_add_ovf_int_if_c99_inline_later_extern_literal_upward_file_none(void) \{"))
-    t |> equal(c.post, "extern void p_a1_add_ovf_int_if_c99_inline_later_extern_literal_upward_file_none(void);")
+    t |> success(c.fn |> starts_with("inline void p_a1_add_ovf_int_if_c99_inline_later_extern_literal_none_none(void) \{"))
+    t |> equal(c.post, "extern void p_a1_add_ovf_int_if_c99_inline_later_extern_literal_none_none(void);")
+}
+
+[test(description = "the gate fails a table where more than half of the probes with a native value are refused by both dumpers, and counts no probe native has no value for")]
+def test_measured_nothing(t : T?) {
+    let ids <- ["p", "q", "r", "s"]
+    let native <- {"p" => "v 1", "q" => "v 2", "r" => "v 3", "s" => "rejects: e"}
+    let both <- {"p" => "refuses: x", "q" => "refuses: x", "r" => "v 3", "s" => "refuses: x"}
+    let one_side <- {"p" => "v 1", "q" => "refuses: x", "r" => "v 3", "s" => "refuses: x"}
+    t |> equal(measured_nothing(ids, native, both, both), "measured nothing: 2 of 3 probes refused by both dumpers")
+    t |> equal(measured_nothing(ids, native, both, one_side), "")
+    let half <- {"p" => "refuses: x", "q" => "v 2"}
+    t |> equal(measured_nothing(["p", "q"], native, half, half), "")
+}
+
+[test(description = "the work folder is absolute before it exists, so a child in another checkout reads the units")]
+def test_work_folder(t : T?) {
+    let w = work_folder("x/never_made_fold_table.txt")
+    t |> success(w |> starts_with("/"), w)
+    t |> success(w |> ends_with("compare/work/folds/never_made_fold_table"), w)
+    t |> success(!stat(w).is_dir, w)
+}
+
+// a table line's native, A, C and verdict cells
+def private line_cells(ln : string) : string {
+    let cells <- split(ln, " | ")
+    return length(cells) < 6 ? ln : join([cells[2], cells[3], cells[4], cells[5]], " | ")
+}
+
+[test(description = "one probe through the dumpers of a checkout named by its absolute path while the tool runs in another directory: both dumpers answer a value, the table passes the gate, and each child's output is kept beside its unit")]
+def test_tree_from_elsewhere(t : T?) {
+    let root = getcwd()
+    let away = path_join(root, "{WORK}/elsewhere")
+    mkdir_rec(away)
+    let id = "a1.add_in.int.if.external.literal.none.none"
+    let far = "far_{ref_time_ticks()}"
+    var cmd <- daslang_cmd([path_join(root, "dasCRuntime"), path_join(root, "c_runtime")])
+    for (f in ["dasFlex", "dasBison"]) {
+        if (stat(path_join(root, "fetch/{f}")).is_dir) {
+            cmd |> push_from(["-load_module", path_join(root, "fetch/{f}")])
+        }
+    }
+    cmd |> push_from([path_join(root, "compare/folds/run.das"), "--", "--family", "a1", "--filter", id, "--tree", root, "--out", "{far}.txt"])
+    var output : string
+    let rc = run_and_capture(cmd, away, ["DAS_LOG_LEVEL=info"], output, 900.0)
+    t |> equal(rc, 0, output)
+    let line = table_lines(fread(path_join(away, "{far}.txt")))?[id] ?? ""
+    t |> equal(line_cells(line), "v 1 | v 1 | v 1 | same", line)
+    for (side in ["a", "c"]) {
+        let log = path_join(away, "compare/work/folds/{far}/{side}/u0.c.{side}.log")
+        t |> success(find(fread(log), "c2das: interp exited 0") >= 0, log)
+    }
 }

@@ -147,8 +147,8 @@ let FORMS <- [AxisValue(name = "literal", text = "@L"),
 
 //! Axis H: `pre` at the unit's top, `text` at the body's start, `post` after the probe functions;
 //! the witness `W` is 1 under `none` and `WITNESS` (1 folded upward or downward, 0 at run time) else.
-let MODES <- [AxisValue(name = "upward_file", pre = "#pragma STDC FENV_ROUND FE_UPWARD"),
-    AxisValue(name = "none"),
+let MODES <- [AxisValue(name = "none"),
+    AxisValue(name = "upward_file", pre = "#pragma STDC FENV_ROUND FE_UPWARD"),
     AxisValue(name = "downward_file", pre = "#pragma STDC FENV_ROUND FE_DOWNWARD"),
     AxisValue(name = "toward_zero_file", pre = "#pragma STDC FENV_ROUND FE_TOWARDZERO"),
     AxisValue(name = "dynamic_file", pre = "#pragma STDC FENV_ROUND FE_DYNAMIC"),
@@ -423,7 +423,8 @@ def native_unit(c_path : string) : UnitRun {
 }
 
 //! `c_path` converted by the dumper `dumper` (`a` or `c`) of the checkout `tree` and run on the
-//! interpreter, by that tree's `converter/main.das` as a child process.
+//! interpreter, by that tree's `converter/main.das` as a child process run in `tree`; the child's
+//! whole output is kept beside the unit as `<unit>.<dumper>.log`.
 [arch(at="../ARCHITECTURE_FOLDS.md#answers")]
 def dumper_unit(tree, dumper, c_path : string) : UnitRun {
     var res : UnitRun
@@ -439,6 +440,9 @@ def dumper_unit(tree, dumper, c_path : string) : UnitRun {
     cmd |> push_from([path_join(tree, "converter/main.das"), "--", c_path, "--target", "linux", "--dumper", dumper, "--out", out_dir, "--run", "interp"])
     var output : string
     run_and_capture(cmd, tree, ["DAS_LOG_LEVEL=info"], output, 900.0)
+    fopen("{out_dir}.log", "wb") $(f) {
+        fwrite(f, output)
+    }
     let ran = find(output, "c2das: interp exited ")
     if (ran < 0) {
         res.failed = true
@@ -536,11 +540,34 @@ def side_verdict(native, got, side : string) : string {
         return got |> starts_with("refuses") ? "" : "{side}-ACCEPTS-WHERE-CLANG-REJECTS"
     } elif (got |> starts_with("refuses")) {
         return "{side}-REFUSES"
+    } elif (native |> starts_with("v ") && got |> starts_with("exit")) {
+        return "{side}-EXITS"
     } elif (native == got || (native |> starts_with("exit") && got |> starts_with("exit"))) {
         return ""
     }
     return "{side}-DIFFERS"
 }
+
+//! The gate of a table: "" unless more than half of the probes of `ids` with a native value are
+//! refused by both dumpers, else `measured nothing: <n> of <m> probes refused by both dumpers`.
+[arch(at="../ARCHITECTURE_FOLDS.md#gate")]
+def measured_nothing(ids : array<string>; native, a, c : table<string; string>) : string {
+    var refused = 0
+    var measured = 0
+    for (id in ids) {
+        if ((native?[id] ?? "") |> starts_with("v ")) {
+            measured++
+            if ((a?[id] ?? "") |> starts_with("refuses") && (c?[id] ?? "") |> starts_with("refuses")) {
+                refused++
+            }
+        }
+    }
+    return 2 * refused > measured ? "measured nothing: {refused} of {measured} probes refused by both dumpers" : ""
+}
+
+//! The folder of the units of the table `out`: `compare/work/folds/<its stem>` under the current
+//! directory, as an absolute path, so that a child run in another checkout finds the units.
+def work_folder(out : string) : string => path_join(getcwd(), "compare/work/folds/{stem(out)}")
 
 //! The verdict of a line: `same`, or each dumper's verdict joined by `+`.
 def verdict(native, a, c : string) : string {
@@ -665,7 +692,7 @@ def run_folds(args : FoldArgs) : int {
     }
     let probes <- select_probes(families, args.filter)
     let out = empty(args.out) ? "compare/work/folds/table.txt" : args.out
-    let work = path_join("compare/work/folds", stem(out))
+    let work = work_folder(out)
     for (side in ["native", "a", "c"]) {
         mkdir_rec(path_join(work, side))
     }
@@ -676,7 +703,7 @@ def run_folds(args : FoldArgs) : int {
         return <- native_unit(path)
     }
     for (u, i in first, count()) {
-        answer_group(u, get_full_file_name(path_join(work, "native/u{i}.c")), native_run, native)
+        answer_group(u, path_join(work, "native/u{i}.c"), native_run, native)
     }
     for (p in probes) {
         let ans = native[probe_id(p)]
@@ -692,8 +719,8 @@ def run_folds(args : FoldArgs) : int {
         let run_c = @(path : string) : UnitRun {
             return <- dumper_unit(tree, "c", path)
         }
-        answer_group(u, get_full_file_name(path_join(work, "a/u{i}.c")), run_a, a)
-        answer_group(u, get_full_file_name(path_join(work, "c/u{i}.c")), run_c, c)
+        answer_group(u, path_join(work, "a/u{i}.c"), run_a, a)
+        answer_group(u, path_join(work, "c/u{i}.c"), run_c, c)
     }
     let commit = first_line(["git", "rev-parse", "--short", "HEAD"], tree)
     let dirty = first_line(["git", "status", "--porcelain", "--untracked-files=no"], tree)
@@ -709,5 +736,10 @@ def run_folds(args : FoldArgs) : int {
         fwrite(f, text)
     }
     print("{out}: {length(probes)} probes, {tenths(minutes)} minutes\n")
+    let gate = measured_nothing([for (p in probes); probe_id(p)], native, a, c)
+    if (!empty(gate)) {
+        print("{gate}\n")
+        return 1
+    }
     return 0
 }
