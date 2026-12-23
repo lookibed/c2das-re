@@ -75,6 +75,8 @@ daslang; this repository never builds it inside a test and never vendors it.
   not a part of the head-to-head either, here for the same reason.
 - `types/` - the C-IR oracle of Dumper C's builder against Dumper A (`types/ARCHITECTURE.md`),
   not a part of the head-to-head, here for the same reason.
+- `folds/` - the probe generator of the class "constant folding vs clang" (`ARCHITECTURE_FOLDS.md`),
+  not a part of the head-to-head, here for the same reason; its test is `tests/test_fold_probes.das`.
 - `work/` - gitignored scratch: translations, compilation databases, the runs' builds and each
   case's folder `work/<suite>/<id>/` (the translation `das/`, the run's `run/`, a csmith
   program generated there, the `verdict`), and each perf kernel's `work/perf/<key>/` (the composed
@@ -82,7 +84,7 @@ daslang; this repository never builds it inside a test and never vendors it.
   `rust/` and its builds `rust_run/`), each quality key's `work/quality/<key>/` (the C file,
   `ours/`, `rust/`, the worker's `quality.json`), and `work/lua/` (the compilation database, the Rust
   translation `rust/`, the gap's objects `obj/`), and each real project's `work/projects/<name>/`
-  (`ARCHITECTURE_PROJECTS.md`).
+  (`ARCHITECTURE_PROJECTS.md`), and `work/folds/` (the probe units and the table).
 
 ## 2. The Rust translator
 
