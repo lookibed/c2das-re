@@ -321,6 +321,25 @@ struct Dumper {
     // the function being dumped computes in constrained floating point (`fn_constrained`)
     fp_constrained : bool
     fenv_round : bool
+    // the main file or an included program file spells `FENV_ROUND` (`register_condition_folds`);
+    // each full expression's tree of condition folds by its site and index, the site's count, the
+    // sites of each function, and the dump's count at each site; the value each joined node is
+    // written as, by its address (`condition_fold`)
+    condition_gate : bool
+    condition_trees : table<string; array<CondNode>>
+    // the trees of a function of internal linkage reading a later initializer, as clang generates it
+    // at its definition, and whether the function being dumped carries a `used` attribute
+    condition_used_trees : table<string; array<CondNode>>
+    condition_used : bool
+    condition_counts : table<string; int>
+    condition_sites : table<string; array<string>>
+    condition_dump_counts : table<string; int>
+    condition_folds : table<uint64; int64>
+    // the function whose conditions are registered has external linkage (`extern inline` included),
+    // which clang generates at its definition; the variable definitions with an initializer the walk met, by
+    // location (`reads_later_definition`)
+    condition_eager : bool
+    initialized_vars : table<string; array<CXCursor>>
     // a fold the evaluator refused, as it does any under `#pragma STDC FENV_ACCESS ON`
     static_fold_missed : bool
     trait_splits : table<string>
@@ -1846,6 +1865,24 @@ struct FoldNode {
     static_address : bool
 }
 
+// one expression cursor of a function's full expression (`register_condition_folds`): its kind's
+// spelling, a binary operator's spelling, whether it is a `!` or an `__extension__`, its expression
+// operands' indices, how many other children it has, and the value it is written as where it has one
+struct CondNode {
+    kind : string
+    op : string
+    lnot : bool
+    extension : bool
+    kids : array<int>
+    others : int
+    folds : bool
+    value : int64
+    // a read of a variable whose initializer comes after the function clang generates at its definition
+    late : bool
+    // its first token (`note_list_items`)
+    at : string
+}
+
 // the fold a dump node is paired with (`pair_folds`): the cursor's type tag and clang's value
 struct PairedFold {
     tag : string
@@ -1907,6 +1944,27 @@ def private converted_value(var t : CXType; var from : CXType; x : ContextValue;
     }
     out = ContextValue(k = CV_INT, i = w == 1 ? (x.i != 0l ? 1l : 0l) : held_in(CirType(k = "int", w = w, is_signed = is_signed), x.i))
     return true
+}
+
+// whether floating value `x` converts to integer type `t` as C11 6.3.1.4 defines it: no NaN, no
+// infinity, the truncation toward zero inside the type, any value for `_Bool`; the condition-fold
+// guard's rule (`defined_operations`), where a constant context converts by `converted_value`
+def private defined_conversion(var t : CXType; x : ContextValue) : bool {
+    var w = 0
+    var is_signed = false
+    if (!int_shape(t, w, is_signed)) {
+        return false
+    }
+    if (w == 1) {
+        return true
+    }
+    // the truncation and the powers of two compare exactly in double, a float's and a 64-bit
+    // long double's value included; an `__int128` target is held to the signed 64-bit range
+    let whole = math::trunc(x.f)
+    let bits = w > 64 ? 63 : w - (is_signed ? 1 : 0)
+    let limit = 2.0lf * double(1ul << uint64(bits - 1))
+    let low = is_signed ? -limit : 0.0lf
+    return !is_nan(x.f) && whole >= low && whole < limit
 }
 
 // the expression children of cursor `c`, a cast's type reference left out
@@ -2225,10 +2283,15 @@ def private note_included_pragmas(var d : Dumper; var root : CXCursor) {
 // whether program file `name` spells `FENV_ROUND`, read once, into `d.fenv_round`: the files of the
 // static-storage variables and every file the program includes
 def private note_fenv_round(var d : Dumper; name : string) {
+    d.fenv_round = d.fenv_round || spells_fenv_round(d, name)
+}
+
+// whether program file `name` spells `FENV_ROUND`, its text read once
+def private spells_fenv_round(var d : Dumper; name : string) : bool {
     if (!key_exists(d.source_texts, name)) {
         d.source_texts[name] = stat(name).is_reg ? fread(name) : ""
     }
-    d.fenv_round = d.fenv_round || find(d.source_texts[name], FENV_ROUND) >= 0
+    return find(d.source_texts[name], FENV_ROUND) >= 0
 }
 let FENV_ACCESS = "FENV_ACCESS"
 
@@ -3406,6 +3469,365 @@ def private extent_edge(var c : CXCursor; end : bool) : uint {
     return offset
 }
 
+// clang's condition folds of function definition `c` under a directed rounding, in a unit whose
+// main file or an included program file spells `FENV_ROUND`: each full
+// expression's tree with the values clang's -O0 build writes at its fold places
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#condition-folds")]
+def private register_condition_folds(var d : Dumper; var c : CXCursor) {
+    if (d.condition_gate) {
+        d.condition_eager = clang_getCursorLinkage(c) != CXLinkageKind.Internal
+        walk_full_expressions(d, c, string(clang_getCursorSpelling(c)))
+    }
+}
+
+// variable declaration `c` the walk meets, noted where it holds an initializer
+def private note_initialized_var(var d : Dumper; var c : CXCursor) {
+    if (clang_Cursor_isNull(clang_Cursor_getVarDeclInitializer(c)) == 0) {
+        d.initialized_vars[cursor_key(d, c)] |> push(c)
+    }
+}
+
+// whether expression `c` reads a file-scope variable whose definition with its initializer the walk
+// has not met: one after the function being registered
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#condition-folds")]
+def private reads_later_definition(var d : Dumper; var c : CXCursor) : bool {
+    return false if (clang_getCursorKind(c) != CXCursorKind.DeclRefExpr)
+    var ref = clang_getCursorReferenced(c)
+    return false if (clang_getCursorKind(ref) != CXCursorKind.VarDecl)
+    var initialized = clang_getCursorDefinition(ref)
+    return false if (clang_Cursor_isNull(initialized) != 0 || clang_getCursorKind(clang_getCursorSemanticParent(initialized)) != CXCursorKind.TranslationUnit)
+    let key = cursor_key(d, initialized)
+    if (key_exists(d.initialized_vars, key)) {
+        for (met in d.initialized_vars[key]) {
+            var other = met
+            return false if (clang_equalCursors(other, initialized) != 0u)
+        }
+    }
+    return true
+}
+
+// the full expressions under cursor `c` of function `fn` (`register_full_expression`): an
+// expression of a statement but a `case` label's or an asm statement's, an automatic variable's
+// initializer; a statement expression's statements hold theirs, a type's expressions none
+def private walk_full_expressions(var d : Dumper; var c : CXCursor; fn : string) {
+    let kind = clang_getCursorKind(c)
+    var kids : array<CXCursor>
+    clang_visitChildren(c) $(var kid, _parent) {
+        kids |> push(kid)
+        return CXChildVisitResult.Continue
+    }
+    let statement = clang_isStatement(kind) != 0u && kind != CXCursorKind.AsmStmt
+    var no_arms : array<CXCursor>
+    for (i in range(length(kids))) {
+        let k = clang_getCursorKind(kids[i])
+        if (in_type_operand(d, c, kids[i])) {
+            continue
+        } elif (clang_isExpression(k) != 0u) {
+            if (statement && (kind != CXCursorKind.CaseStmt || i == length(kids) - 1)) {
+                register_full_expression(d, kids[i], fn, kind == CXCursorKind.IfStmt && i == 0 ? kids : no_arms)
+            }
+            walk_full_expressions(d, kids[i], fn)
+        } elif (k == CXCursorKind.VarDecl && clang_Cursor_hasVarDeclGlobalStorage(kids[i]) == 0 && clang_Cursor_hasVarDeclExternalStorage(kids[i]) == 0 && clang_Cursor_isNull(clang_Cursor_getVarDeclInitializer(kids[i])) == 0) {
+            var inscope init <- expr_kids(kids[i])
+            register_full_expression(d, init.back(), fn, no_arms)
+            walk_full_expressions(d, init.back(), fn)
+        } elif (clang_isStatement(k) != 0u) {
+            walk_full_expressions(d, kids[i], fn)
+        }
+    }
+}
+
+// full expression `root` of function `fn` recorded by its first token and its index among the
+// function's full expressions there, where a node of it folds: an `if` condition (`arms`, the
+// statement's children) whole unless the arm it drops holds a label, else as a branch; any other
+// as a value (`decide_conditions`)
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#condition-folds")]
+def private register_full_expression(var d : Dumper; var root : CXCursor; fn : string; var arms : array<CXCursor>) {
+    let site = "{fn}#{extent_key(d, root)}"
+    let ordinal = d.condition_counts?[site] ?? 0
+    d.condition_counts[site] = ordinal + 1
+    var nodes : array<CondNode>
+    var cursors : array<CXCursor>
+    record_condition_node(root, nodes, cursors)
+    note_list_items(d, nodes, cursors)
+    var late = false
+    for (n, c in nodes, cursors) {
+        n.late = reads_later_definition(d, c)
+        late = late || n.late
+    }
+    let key = "{site}#{ordinal}"
+    if (late && !d.condition_eager) {
+        // a function of internal linkage clang generates at its definition where a `used` attribute
+        // reaches it (`join_condition_folds`), else at the unit's end
+        var used := nodes
+        decide_tree(used, cursors, arms)
+        d.condition_used_trees[key] <- used
+        for (n in nodes) {
+            n.late = false
+        }
+    }
+    decide_tree(nodes, cursors, arms)
+    if (holds_folds(nodes, 0)) {
+        d.condition_trees[key] <- nodes
+        d.condition_sites[fn] |> push(key)
+    }
+}
+
+// the values of full expression tree `nodes` (`register_full_expression`)
+def private decide_tree(var nodes : array<CondNode>; var cursors : array<CXCursor>; var arms : array<CXCursor>) {
+    var v = 0l
+    if (empty(arms)) {
+        decide_conditions(nodes, cursors, 0, false)
+    } elif (condition_value(nodes, cursors, 0, v) && (v != 0l ? length(arms) < 3 || !holds_label(arms[2]) : !holds_label(arms[1]))) {
+        nodes[0].folds = true
+        nodes[0].value = v
+    } else {
+        decide_conditions(nodes, cursors, 0, true)
+    }
+}
+
+// cursor `c` and the expressions under it appended to `nodes` in preorder, the cursors to
+// `cursors`; a cast's or a compound literal's type expressions are left out; its index
+def private record_condition_node(var c : CXCursor; var nodes : array<CondNode>; var cursors : array<CXCursor>) : int {
+    let at = length(nodes)
+    let kind = clang_getCursorKind(c)
+    let binary = kind == CXCursorKind.BinaryOperator || kind == CXCursorKind.CompoundAssignOperator
+    let unary = kind == CXCursorKind.UnaryOperator ? clang_getCursorUnaryOperatorKind(c) : CXUnaryOperatorKind.CXUnaryOperator_Invalid
+    nodes |> emplace(CondNode(kind = string(clang_getCursorKindSpelling(kind)), op = binary ? string(clang_getCursorSpelling(c)) : "", lnot = unary == CXUnaryOperatorKind.CXUnaryOperator_LNot, extension = unary == CXUnaryOperatorKind.CXUnaryOperator_Extension))
+    cursors |> push(c)
+    var kids : array<int>
+    var others = 0
+    clang_visitChildren(c) $(var kid, _parent) {
+        if (clang_isExpression(clang_getCursorKind(kid)) != 0u) {
+            kids |> push(record_condition_node(kid, nodes, cursors))
+        } else {
+            others++
+        }
+        return CXChildVisitResult.Continue
+    }
+    if ((kind == CXCursorKind.CStyleCastExpr || kind == CXCursorKind.CompoundLiteralExpr) && length(kids) > 1) {
+        others += length(kids) - 1
+        kids |> erase(0, length(kids) - 1)
+    }
+    nodes[at].kids <- kids
+    nodes[at].others = others
+    return at
+}
+
+// the first token of each condition node of `nodes`, by which the dump's semantic initializer list,
+// in its own order, holds a syntactic list item's value (`list_item_value`)
+def private note_list_items(var d : Dumper; var nodes : array<CondNode>; var cursors : array<CXCursor>) {
+    for (n, c in nodes, cursors) {
+        n.at = extent_key(d, c)
+    }
+}
+
+// the value of initializer list item `k`: a designated item's last expression, libclang exposing
+// the designation as an `UnexposedExpr` over its index expressions and the value
+def private list_item_value(nodes : array<CondNode>; k : int) : int => nodes[k].kind == "UnexposedExpr" && !is_condition_wrapper(nodes[k]) && !empty(nodes[k].kids) ? nodes[k].kids.back() : k
+
+// the entries of the dump's initializer list `js` (`list_entries`) whose first token is `at`, in the
+// list's order into `found`, a list a brace elision leaves implicit (`elided_list`) searched through
+// unless `list` asks for a list; a macro spelling several items gives them one first token
+def private dump_list_items(var d : Dumper; js : JsonValue?; at : string; list : bool; var found : array<JsonValue?>) {
+    for (kid in list_entries(js)) {
+        let k = node_kind(kid)
+        if (k != "ImplicitValueInitExpr" && begin_key(d, kid) == at && (k == "InitListExpr") == list) {
+            found |> push(kid)
+        } elif (k == "InitListExpr" && !list && elided_list(d, kid)) {
+            dump_list_items(d, kid, at, list, found)
+        }
+    }
+}
+
+// whether the dump's initializer list `js` is one a brace elision leaves implicit: it begins at an
+// entry's first token, where a list in braces begins at its brace
+def private elided_list(var d : Dumper; js : JsonValue?) : bool {
+    let begin = begin_key(d, js)
+    for (kid in list_entries(js)) {
+        if (node_kind(kid) != "ImplicitValueInitExpr" && begin_key(d, kid) == begin) {
+            return true
+        }
+    }
+    return false
+}
+
+// whether condition node `n` is an implicit conversion libclang exposes as an `UnexposedExpr`
+def private is_condition_wrapper(n : CondNode) : bool => n.kind == "UnexposedExpr" && length(n.kids) == 1 && n.others == 0
+
+// node `n` below its parentheses, implicit conversions and `__extension__`
+def private condition_operand(nodes : array<CondNode>; n : int) : int {
+    var m = n
+    while (length(nodes[m].kids) == 1 && (nodes[m].kind == "ParenExpr" || nodes[m].extension || is_condition_wrapper(nodes[m]))) {
+        m = nodes[m].kids[0]
+    }
+    return m
+}
+
+// the values of the nodes under condition node `n` (`register_full_expression`), as clang's -O0
+// build folds them: a value's `?:` condition and `&&` or `||` left operand; in a branch (`branch`)
+// the `&&` or `||` left operand folding to the operator's identity, a `!` operand's and a `?:`
+// condition's branches
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#condition-folds")]
+def private decide_conditions(var nodes : array<CondNode>; var cursors : array<CXCursor>; n : int; branch : bool) {
+    let m = condition_operand(nodes, n)
+    let kind = nodes[m].kind
+    let op = nodes[m].op
+    let lnot = nodes[m].lnot
+    let kids := nodes[m].kids
+    var v = 0l
+    if (kind == "BinaryOperator" && (op == "&&" || op == "||") && length(kids) == 2) {
+        if (condition_value(nodes, cursors, kids[0], v) && (!branch || (v != 0l) == (op == "&&"))) {
+            nodes[kids[0]].folds = true
+            nodes[kids[0]].value = v
+        } else {
+            decide_conditions(nodes, cursors, kids[0], true)
+        }
+        decide_conditions(nodes, cursors, kids[1], branch)
+    } elif (kind == "ConditionalOperator" && length(kids) == 3) {
+        if (!branch && condition_value(nodes, cursors, kids[0], v)) {
+            nodes[kids[0]].folds = true
+            nodes[kids[0]].value = v
+        } else {
+            decide_conditions(nodes, cursors, kids[0], true)
+        }
+        decide_conditions(nodes, cursors, kids[1], branch)
+        decide_conditions(nodes, cursors, kids[2], branch)
+    } elif (branch && lnot && length(kids) == 1) {
+        decide_conditions(nodes, cursors, kids[0], true)
+    } else {
+        for (k in kids) {
+            decide_conditions(nodes, cursors, k, false)
+        }
+    }
+}
+
+// clang's -O0 build's value of condition node `n` into `v`: one holding a floating operation that
+// clang's evaluator folds to an integer, with no side effect, no operation C leaves undefined and no
+// read of a variable initialized after the function
+def private condition_value(nodes : array<CondNode>; var cursors : array<CXCursor>; n : int; var v : int64&) : bool => holds_floating_operation(nodes, cursors, n) && evaluated_int(cursors[n], v) && !evaluated_effect(cursors[n]) && defined_operations(nodes, cursors, n) && !reads_late(nodes, n)
+
+// whether a node under condition node `n` reads a variable initialized after the function
+def private reads_late(nodes : array<CondNode>; n : int) : bool {
+    return true if (nodes[n].late)
+    for (k in nodes[n].kids) {
+        return true if (reads_late(nodes, k))
+    }
+    return false
+}
+
+// whether condition node `n` holds a floating node but a lone literal, or a conversion of one
+def private holds_floating_operation(nodes : array<CondNode>; var cursors : array<CXCursor>; n : int) : bool {
+    let kids & = unsafe(nodes[n].kids)
+    if (nodes[n].kind == "FloatingLiteral" || (nodes[n].kind == "ParenExpr" && length(kids) == 1)) {
+        return nodes[n].kind == "ParenExpr" && holds_floating_operation(nodes, cursors, kids[0])
+    }
+    var t = clang_getCursorType(cursors[n])
+    if (is_floating(t) || ((nodes[n].kind == "CStyleCastExpr" || is_condition_wrapper(nodes[n])) && !empty(kids) && is_floating(clang_getCursorType(cursors[kids.back()])))) {
+        return true
+    }
+    for (k in kids) {
+        if (holds_floating_operation(nodes, cursors, k)) {
+            return true
+        }
+    }
+    return false
+}
+
+// whether no operation under condition node `n` is one C leaves undefined and clang's evaluator
+// gives a value, which code generation computes at run time: a signed `+`, `-` or `*` past its type,
+// a signed unary `-`, `/` or `%` of the type's minimum (by -1), a shift `undefined_shift` names, a
+// conversion of a floating value outside its integer type
+def private defined_operations(nodes : array<CondNode>; var cursors : array<CXCursor>; n : int) : bool {
+    let kids & = unsafe(nodes[n].kids)
+    var t = clang_getCursorType(cursors[n])
+    var w = 0
+    var is_signed = false
+    var a, b : int64
+    if ((nodes[n].kind == "CStyleCastExpr" || is_condition_wrapper(nodes[n])) && !empty(kids) && starts_with(fold_tag(t), "i")) {
+        var from = clang_getCursorType(cursors[kids.back()])
+        var x : ContextValue
+        if (is_floating(from) && evaluated_value(cursors[kids.back()], x) && x.k == CV_FLOAT && !defined_conversion(t, x)) {
+            return false
+        }
+    } elif (nodes[n].kind == "UnaryOperator" && length(kids) == 1 && clang_getCursorUnaryOperatorKind(cursors[n]) == CXUnaryOperatorKind.CXUnaryOperator_Minus && int_shape(t, w, is_signed) && is_signed && w <= 64) {
+        if (evaluated_int(cursors[kids[0]], a) && a == signed_minimum(w)) {
+            return false
+        }
+    } elif (nodes[n].kind == "BinaryOperator" && GUARDED_OPERATORS |> has_value(nodes[n].op) && length(kids) == 2 && int_shape(t, w, is_signed) && w <= 64 && evaluated_int(cursors[kids[0]], a) && evaluated_int(cursors[kids[1]], b)) {
+        let op = nodes[n].op
+        if ((is_signed && (op == "+" || op == "-" || op == "*") && signed_overflow(op, a, b, w)) || (is_signed && (op == "/" || op == "%") && b == -1l && a == signed_minimum(w)) || ((op == "<<" || op == ">>") && undefined_shift(op, a, b, w, is_signed))) {
+            return false
+        }
+    }
+    for (k in kids) {
+        if (!defined_operations(nodes, cursors, k)) {
+            return false
+        }
+    }
+    return true
+}
+
+// whether `a op b` of signed `w`-bit operands lies outside the type
+def private signed_overflow(op : string; a, b : int64; w : int) : bool {
+    if (w < 64) {
+        let r = op == "+" ? a + b : op == "-" ? a - b : a * b
+        let top = (1l << int64(w - 1)) - 1l
+        return r > top || r < -top - 1l
+    }
+    let most = 9223372036854775807l
+    let least = -most - 1l
+    if (op == "+") {
+        return (b > 0l && a > most - b) || (b < 0l && a < least - b)
+    } elif (op == "-") {
+        return (b < 0l && a > most + b) || (b > 0l && a < least + b)
+    }
+    return a != 0l && b != 0l && ((a == -1l && b == least) || (b == -1l && a == least) || (a * b) / b != a)
+}
+
+// the binary operators whose operand values can make an integer result undefined (`defined_operations`)
+let private GUARDED_OPERATORS <- ["+", "-", "*", "/", "%", "<<", ">>"]
+
+// the minimum of a signed `w`-bit type
+def private signed_minimum(w : int) : int64 => w < 64 ? -(1l << int64(w - 1)) : -9223372036854775807l - 1l
+
+// whether shift `a op b` of a `w`-bit left operand (`is_signed`) is one clang's evaluator notes as
+// undefined: a count below zero or past the width, a signed `<<` of a negative value or one shifting a
+// set bit past the sign bit
+def private undefined_shift(op : string; a, b : int64; w : int; is_signed : bool) : bool {
+    if (b < 0l || b >= int64(w)) {
+        return true
+    }
+    return op == "<<" && is_signed && (a < 0l || (b > 0l && (uint64(a) >> uint64(int64(w) - b)) != 0ul))
+}
+
+// whether statement cursor `c` holds a label, a `case` or `default` label included
+def private holds_label(var c : CXCursor) : bool {
+    let kind = clang_getCursorKind(c)
+    if (kind == CXCursorKind.LabelStmt || kind == CXCursorKind.CaseStmt || kind == CXCursorKind.DefaultStmt) {
+        return true
+    }
+    var found = false
+    clang_visitChildren(c) $(var kid, _parent) {
+        found = holds_label(kid)
+        return found ? CXChildVisitResult.Break : CXChildVisitResult.Continue
+    }
+    return found
+}
+
+// whether condition node `n` or a node under it has a value
+def private holds_folds(nodes : array<CondNode>; n : int) : bool {
+    if (nodes[n].folds) {
+        return true
+    }
+    for (k in nodes[n].kids) {
+        if (holds_folds(nodes, k)) {
+            return true
+        }
+    }
+    return false
+}
+
 // clang's value of each end of case label `c` (a GNU range's children are its two ends and its
 // statement, a plain label's its value and its statement), registered only where clang folds
 // every end: the dump's JSON writes no value for a label, and clang's value is the one its
@@ -3760,6 +4182,9 @@ def private walk_records(var d : Dumper; var c : CXCursor) {
     var value = designated_value(d, c)
     clang_visitChildren(c) $(var kid, _parent) {
         let kind = clang_getCursorKind(kid)
+        if (kind == CXCursorKind.VarDecl) {
+            note_initialized_var(d, kid)
+        }
         // a file outside the program spells a part of a program's function, a block, too
         if (kind != CXCursorKind.TypedefDecl && kind != CXCursorKind.MacroDefinition && clang_getCursorKind(c) == CXCursorKind.TranslationUnit && !in_program(d, cursor_loc(d, kid).file)) {
             return CXChildVisitResult.Continue
@@ -3781,6 +4206,7 @@ def private walk_kid(var d : Dumper; var kid : CXCursor; kind : CXCursorKind; pa
         register_section(d, kid)
         if (clang_isCursorDefinition(kid) != 0u) {
             register_case_values(d, kid)
+            register_condition_folds(d, kid)
             if (!d.entry_pass) {
                 register_entry_sizes(d, kid)
             } else {
@@ -5049,8 +5475,9 @@ def private collect_records(var d : Dumper; clang : string; frontend : array<str
             clang_disposeDiagnostic(diag)
         }
         var root = clang_getTranslationUnitCursor(unit)
-        walk_records(d, root)
         note_included_pragmas(d, root)
+        d.condition_gate = d.fenv_round || spells_fenv_round(d, d.clang_names.c_path)
+        walk_records(d, root)
         if (d.static_fold_missed && d.fenv_round) {
             refold_static_folds(d, idx, clang, frontend, args)
         }
@@ -7203,6 +7630,157 @@ def private fn_constrained(js : JsonValue?) : bool {
 // clang's `SpecifiedExceptionMode` of `ignore` (`fn_constrained`)
 let private EXCEPTIONS_IGNORED = 0l
 
+// the condition folds of function `fn` (`register_condition_folds`) joined to the nodes of its
+// body `js` (`condition_fold`): each full expression, met in the order and at the site the
+// libclang pass meets it, takes its tree's values where its block rounds in a directed mode
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#condition-folds")]
+def private join_condition_folds(var d : Dumper; js : JsonValue?; fn : string; used : bool) : bool {
+    d.condition_used = used
+    d.condition_folds |> clear()
+    d.condition_dump_counts |> clear()
+    if (!key_exists(d.condition_sites, fn)) {
+        return true
+    }
+    join_full_expressions(d, js, fn, ROUND_TO_NEAREST, false)
+    return empty(d.error)
+}
+
+// the full expressions under dump node `js` of function `fn`, as `walk_full_expressions` meets
+// them, each joined to its tree (`join_full_expression`); `round` and `access` are the block's
+// `ConstRoundingMode` and `FENV_ACCESS`
+def private join_full_expressions(var d : Dumper; js : JsonValue?; fn : string; round : int64; access : bool) {
+    let kind = node_kind(js)
+    var mode = round
+    var fenv_access = access
+    let fp = kind == "CompoundStmt" ? js?["fpoptions"] : null
+    if (fp != null) {
+        mode = fp?["ConstRoundingMode"] ?? mode
+        fenv_access = is_present(fp?["AllowFEnvAccess"]) ? (fp?["AllowFEnvAccess"] ?? 0l) != 0l : fenv_access
+    }
+    let directed = !fenv_access && DIRECTED_ROUNDINGS |> has_value(mode)
+    let statement = ends_with(kind, "Stmt") && kind != "GCCAsmStmt" && kind != "MSAsmStmt"
+    let n = child_count(js)
+    for (i in range(n)) {
+        let kid = (js?["inner"] as _array)[i]
+        let k = node_kind(kid)
+        if (is_dump_expression(k)) {
+            if (statement && (kind != "CaseStmt" || i == n - 1)) {
+                join_full_expression(d, kid, fn, directed)
+            }
+            join_full_expressions(d, kid, fn, mode, fenv_access)
+        } elif (k == "VarDecl" && is_present(kid?["init"]) && (kid?["storageClass"] ?? "") != "static" && (kid?["storageClass"] ?? "") != "extern") {
+            var at = -1
+            for (j in range(child_count(kid))) {
+                at = is_dump_expression(node_kind((kid?["inner"] as _array)[j])) ? j : at
+            }
+            if (at >= 0) {
+                let init = (kid?["inner"] as _array)[at]
+                join_full_expression(d, init, fn, directed)
+                join_full_expressions(d, init, fn, mode, fenv_access)
+            }
+        } elif (ends_with(k, "Stmt")) {
+            join_full_expressions(d, kid, fn, mode, fenv_access)
+        }
+    }
+}
+
+// clang's `ConstRoundingMode`s of a directed rounding: toward zero, upward, downward, to nearest
+// with ties away from zero
+let private DIRECTED_ROUNDINGS <- [0l, 2l, 3l, 4l]
+
+// whether dump kind `kind` is an expression's
+def private is_dump_expression(kind : string) : bool => ends_with(kind, "Expr") || ends_with(kind, "Operator") || ends_with(kind, "Literal")
+
+// full expression `js` of function `fn` joined to the tree the libclang pass recorded at its site
+// and index, its values taken where its block rounds in a directed mode (`directed`)
+def private join_full_expression(var d : Dumper; js : JsonValue?; fn : string; directed : bool) {
+    let site = "{fn}#{begin_key(d, js)}"
+    let ordinal = d.condition_dump_counts?[site] ?? 0
+    d.condition_dump_counts[site] = ordinal + 1
+    let key = "{site}#{ordinal}"
+    if (d.condition_used && key_exists(d.condition_used_trees, key)) {
+        d.condition_trees[key] <- d.condition_used_trees[key]
+    }
+    if (directed) {
+        get(d.condition_trees, key) $(nodes) {
+            join_condition_node(d, js, nodes, 0, js, false, 0l)
+        }
+    }
+    d.condition_trees |> erase(key)
+    d.condition_used_trees |> erase(key)
+}
+
+// the values of condition node `n` of `nodes` and the nodes under it given to dump node `js` and
+// the nodes under it by tree position, as `pair_folds` pairs them: a value goes to the outermost
+// dump node at its place (`top`; `held` and `value` carry it past the implicit conversions one tree
+// holds alone); a value where the trees part fails closed
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#condition-folds")]
+def private join_condition_node(var d : Dumper; js : JsonValue?; nodes : array<CondNode>; n : int; top : JsonValue?; held : bool; value : int64) {
+    let holds = held || nodes[n].folds
+    let v = held ? value : nodes[n].value
+    let dump_wrapper = is_dump_wrapper(js)
+    let cursor_wrapper = is_condition_wrapper(nodes[n])
+    if (dump_wrapper && cursor_wrapper && node_kind(js) == "ImplicitCastExpr") {
+        join_condition_node(d, (js?["inner"] as _array)[0], nodes, nodes[n].kids[0], top, holds, v)
+        return
+    } elif (dump_wrapper) {
+        join_condition_node(d, (js?["inner"] as _array)[0], nodes, n, top, holds, v)
+        return
+    } elif (cursor_wrapper) {
+        join_condition_node(d, js, nodes, nodes[n].kids[0], top, holds, v)
+        return
+    }
+    let kind = node_kind(js)
+    if (kind == "InitListExpr" && nodes[n].kind == "InitListExpr") {
+        var designated = false
+        for (k in nodes[n].kids) {
+            designated = designated || list_item_value(nodes, k) != k
+        }
+        var seen : table<string; int>
+        for (k in nodes[n].kids) {
+            let at = list_item_value(nodes, k)
+            let ordinal = seen?[nodes[at].at] ?? 0
+            seen[nodes[at].at] = ordinal + 1
+            var found : array<JsonValue?>
+            dump_list_items(d, js, nodes[at].at, nodes[at].kind == "InitListExpr", found)
+            if (ordinal < length(found) && (!designated || length(found) == 1)) {
+                join_condition_node(d, found[ordinal], nodes, at, found[ordinal], false, 0l)
+            }
+        }
+        return
+    }
+    let op = kind == "BinaryOperator" || kind == "CompoundAssignOperator" ? js?["opcode"] ?? "" : ""
+    let parts = nodes[n].kind != cursor_kind_of(kind) || nodes[n].op != op
+    if ((parts && (holds || holds_folds(nodes, n))) || (!parts && length(nodes[n].kids) != child_count(js) && holds_folds(nodes, n) && !nodes[n].folds)) {
+        fail(d, "a condition clang folds under `#pragma STDC FENV_ROUND` at a node the dump's tree parts from libclang's at", loc_of(d, js))
+        return
+    } elif (parts) {
+        return
+    }
+    if (holds) {
+        d.condition_folds[unsafe(reinterpret<uint64>(top))] = v
+    }
+    if (length(nodes[n].kids) == child_count(js)) {
+        for (i in range(child_count(js))) {
+            let kid = (js?["inner"] as _array)[i]
+            join_condition_node(d, kid, nodes, nodes[n].kids[i], kid, false, 0l)
+        }
+    }
+}
+
+// node `x` the dump gives for `js`, or the literal of the value clang's -O0 build folds it to in a
+// directed rounding (`join_condition_folds`), the macro arguments it stands for kept
+[arch(at="ARCHITECTURE_DUMPER_FOLDS.md#condition-folds")]
+def private condition_fold(var d : Dumper; js : JsonValue?; var x : CirExpr?) : CirExpr? {
+    let key = unsafe(reinterpret<uint64>(js))
+    if (!key_exists(d.condition_folds, key)) {
+        return x
+    }
+    var lit = fold_literal(d, x.t, ContextValue(k = CV_INT, i = d.condition_folds?[key] ?? 0l))
+    lit.macro_args <- x.macro_args
+    return lit
+}
+
 // initializer `init` of variable `decl`, its nodes joined to the fold tree of `instance`
 // (`static_fold`)
 def private dump_folded_initializer(var d : Dumper; decl : JsonValue?; init : int; object_t : int; instance : string; local : bool = false) : CirExpr? {
@@ -7728,6 +8306,9 @@ def dump_expr(var d : Dumper; js : JsonValue?) : CirExpr? {
         get(d.fn_macros.arg_marks, key) $(args) {
             x.macro_args |> push_from(args)
         }
+    }
+    if (x != null && !empty(d.condition_folds)) {
+        x = condition_fold(d, js, x)
     }
     return x
 }
@@ -9606,7 +10187,12 @@ def private dump_fn_children(var d : Dumper; js : JsonValue?; var fn : CirDecl?;
             d.case_ordinals |> clear()
             d.case_dump_counts |> clear()
             number_cases(d, child)
+            // a `used` attribute on any declaration before the definition is the definition's, inherited
+            if (!join_condition_folds(d, child, js?["name"] ?? "", has_child_kind(js, "UsedAttr"))) {
+                return false
+            }
             fn.body = dump_stmt(d, child)
+            d.condition_folds |> clear()
             if (fn.body == null) {
                 return false
             }

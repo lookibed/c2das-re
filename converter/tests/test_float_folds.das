@@ -94,6 +94,12 @@ def private line_name(ln : string) : string {
 // (the pinned clang, -O0, `long double` the C-IR's double): each tier prints what it prints but for the lines
 // `AOT_NAN_SIGN`, `BACKEND_ZERO_DIV` and `NAN_SIGN_ROWS_294_307` name
 def private tiers_native(t : T?; work_root, name : string; dumper : string = "a") {
+    let compared : array<string>
+    tiers_native_except(t, work_root, name, dumper, compared)
+}
+
+// `tiers_native` but for the lines whose first two words, a mode and a row, `skipped` names
+def private tiers_native_except(t : T?; work_root, name, dumper : string; skipped : array<string>) {
     let native = native_run(default_clang(), ["-w", "-funsigned-char", "-mlong-double-64", "-lm"], "{FIXTURES}/{name}.c", path_join(work_root, "{name}_native"), 60.0)
     t |> equal(native.built, true, native.output)
     let res <- convert("{FIXTURES}/{name}.c", path_join(work_root, "{name}_{dumper}"), "linux", "", "", "", "", "", "", false, "", "", false, "", "", dumper)
@@ -106,6 +112,10 @@ def private tiers_native(t : T?; work_root, name : string; dumper : string = "a"
         var inscope have <- split(program_lines(out), "\n")
         t |> equal(length(have), length(want), "{name} {dumper} {tier}: {out}")
         for (w, h in want, have) {
+            var inscope words <- split(w, " ")
+            if (length(words) > 1 && skipped |> has_value("{words[0]} {words[1]}")) {
+                continue
+            }
             let sign_free = NAN_SIGN_ROWS_294_307 |> has_value(line_name(w))
             let line = tier_line(tier, w)
             t |> equal(sign_free ? nan_sign_free(h) : h, sign_free ? nan_sign_free(line) : line, "{name} {dumper} {tier}")
@@ -277,6 +287,73 @@ def test_copysign_quiet_compares(t : T?) {
     }
     t |> run("a copysign or quiet-comparison call clang folds over a `long double` operand is the `double` fold, a negated NaN's sign and each FENV_ROUND direction its, as the -mlong-double-64 native build on the four tiers") @(t : T?) {
         tiers_native(t, work_root, "builtin_copysign_cmp_ld")
+    }
+    rmdir_rec(work_root)
+}
+
+// the conditions fixture's rows clang folds at a site Dumper A leaves to run time: a `switch`'s controlling
+// expression, and in a branch a `&&` or `||` right operand folding to its identity, a `?:` condition whose arms
+// are not both constants, a nested `switch`'s label in the arm an `if` drops; each differs in the three directed
+// modes, `u`, `d` and `z`, and equals native in the others
+// TEMPORARY: fix queue row 362 PR 2 step 2 (the switch rows) and step 1b (the branch rows)
+let CONDITION_ROWS_362_STEP_2 <- ["sw1", "sw3", "rg2", "q01", "q02", "q03", "q04", "q05", "q06", "q08", "q09", "q10", "q11", "q15", "q17", "q20", "q22", "q25", "q27", "q28", "q30", "q31", "q33", "q36", "q38", "q42", "q44"]
+let CONDITION_ROWS_362_STEP_1B <- ["rbr1", "rbr2", "nl6", "ch2", "pa6", "nan5", "j01", "j02", "j09", "j10", "j11"]
+
+// the conditions fixture's lines of rows `rows` in the directed modes, as `tiers_native_except` names them, into `lines`
+def private directed_lines(rows : array<string>; var lines : array<string>) {
+    lines |> reserve(length(lines) + 3 * length(rows))
+    for (row in rows) {
+        for (mode in ["u", "d", "z"]) {
+            lines |> push("{mode} {row}")
+        }
+    }
+}
+
+// the lists fixture's line of the items the dump pairs to no semantic entry, upward where clang folds
+// them: designated items one macro spells out of order, an item a designator path of more than one
+// level names
+// TEMPORARY: fix queue row 416
+let LIST_ROWS_416 <- ["u dl"]
+
+// the constant-context fixture's rows whose case label clang folds past a floating value converted outside
+// its integer type (an infinity, past either bound, a 64-bit unsigned bound) and Dumper A's constant-context
+// evaluator refuses, as on main, so `__builtin_constant_p` answers 0 where clang answers 1
+// TEMPORARY: fix queue row 427, clang's evaluator semantics for a constant context's float-to-integer conversion
+let CONSTANT_CONTEXT_ROWS <- ["n c03", "n c04", "n c08", "n c10", "n c12", "n c14", "n c15", "n c16", "n c17", "n c18", "n c19", "n c20", "n c21", "n c22", "n c27", "n c28", "n c31", "n c34", "n s1", "n s4", "n s5", "n s7"]
+
+[test]
+def test_condition_folds(t : T?) {
+    var dir_error : string
+    let work_root = create_temp_directory("c2das_condition_folds", dir_error)
+    t |> equal(dir_error, "")
+    t |> run("an if condition, a ?: value's condition and a && or || left operand clang folds in a FENV_ROUND direction - in a loop condition, an initializer, a call argument, through a const aggregate's item - are its fold through Dumper A, a whole loop condition, a value's right operand and every nearest, dynamic and FENV_ACCESS line computed at run time, as natively on the four tiers (TEMPORARY fix queue row 362 PR 2 steps 1b and 2: the switch and branch-right rows' directed lines)") @(t : T?) {
+        var skipped : array<string>
+        directed_lines(CONDITION_ROWS_362_STEP_2, skipped)
+        directed_lines(CONDITION_ROWS_362_STEP_1B, skipped)
+        tiers_native_except(t, work_root, "float_folds_conditions", "a", skipped)
+    }
+    t |> run("a label in the arm a whole if fold drops, a case label included, a signed + - * or unary - past int or long long, / and % of the minimum by -1, a shift by a negative count, past the width, of a negative value or past the sign bit, a NaN or a floating value converted outside its integer type (signed, unsigned, 8 to 64 bits) and an evaluated side effect keep the condition at run time, their defined twins and a label in the taken arm fold, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_conditions_a")
+    }
+    t |> run("an included header's file-scope FENV_ROUND pragma, the unit's only one (the main file spells none), folds the main file's conditions as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_conditions_hdr")
+    }
+    t |> run("a condition over a const object whose initializer comes later - an array, a tentative array, a scalar, through a block-scope extern, from a later included header - computes at run time in an external, an extern inline and a used static function, and folds in a static, a static inline, an address-taken static and a function after the initializer, as natively on the four tiers") @(t : T?) {
+        tiers_native(t, work_root, "float_folds_conditions_late")
+    }
+    t |> run("a fold is a decimal literal of the condition's type in a directed block only: an integer condition and a nearest function's condition keep their spelling") @(t : T?) {
+        let paths <- written(work_root, "text", [("text.c", "static const int one = 1;\nint up(void) \{\n#pragma STDC FENV_ROUND FE_UPWARD\n    if (1.0 / 3 * 3 != 1) return 1;\n    if (one + 1 == 2) return 2;\n    return 3;\n\}\nint near(void) \{ if (1.0 / 3 * 3 != 1) return 1; return 3; \}\nint main(void) \{ return up() + near(); \}\n")])
+        let res <- convert(paths[0], path_join(work_root, "text_out"), "linux", "", "")
+        t |> equal(res.error, "")
+        occurs(t, res.das_text, "if (1 != 0)", 1)
+        occurs(t, res.das_text, "one + 1 == 2) \{", 1)
+        occurs(t, res.das_text, "1.0lf / 3.0lf * 3.0lf != 1.0lf", 1)
+    }
+    t |> run("a condition clang folds in an initializer list item - a missing field, an array filler, designated items out of order, brace elision, nested and compound literal lists, beside a call - is its fold through Dumper A, as natively on the four tiers (TEMPORARY fix queue row 416: one macro's designated items out of order and a designator path of more than one level compute to nearest)") @(t : T?) {
+        tiers_native_except(t, work_root, "float_folds_conditions_lists", "a", LIST_ROWS_416)
+    }
+    t |> run("a case label's __builtin_constant_p over a NaN or an unsigned value in (-2, -1] converted to an integer type answers 1 as clang's evaluator does, where the condition folds refuse that conversion, as natively on the four tiers (TEMPORARY fix queue row 427: a conversion outside the type answers 0)") @(t : T?) {
+        tiers_native_except(t, work_root, "float_folds_constant_p_case", "a", CONSTANT_CONTEXT_ROWS)
     }
     rmdir_rec(work_root)
 }

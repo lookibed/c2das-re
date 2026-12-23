@@ -1,0 +1,57 @@
+{ B if (X != 0) { r = 1; } else { L1: r = 2; } if (k++ == 0 && r == 0) goto L1; P("lb1"); }
+{ B if (X == 0) { L2: r += 1; } else r += 10; if (k++ == 0) goto L2; P("lb2"); }
+{ B if (2147483647 + (int)(X != 0) < 0) r = 1; else r = 2; P("ub1"); }
+{ B if (2147483646 + (int)(X != 0) == 2147483647) r = 1; else r = 2; P("ub1t"); }
+{ B if (1 && ((int)(X * 1e17) + 2147483647 < 0)) r = 1; else r = 2; P("ub2"); }
+{ B if (-2147483647 - 1 - (int)(X != 0) > 0) r = 1; else r = 2; P("ub3"); }
+{ B if ((int)(X != 0) * 2147483647 * 2 < 0) r = 1; else r = 2; P("ub4"); }
+{ B if ((int)(X != 0) * 1073741823 * 2 == 2147483646) r = 1; else r = 2; P("ub4t"); }
+{ B if (9223372036854775807LL + (long long)(X != 0) < 0) r = 1; else r = 2; P("ub5"); }
+{ B if (9223372036854775806LL + (long long)(X != 0) == 9223372036854775807LL) r = 1; else r = 2; P("ub5t"); }
+{ B if ((-9223372036854775807LL - 1) - (long long)(X != 0) > 0) r = 1; else r = 2; P("ub6"); }
+{ B if ((long long)(X != 0) * 9223372036854775807LL * 2 < 0) r = 1; else r = 2; P("ub7"); }
+{ B if ((int)((X + 1) * 1e10) > 0) r = 1; else r = 2; P("cv1"); }
+{ B if ((int)(X * 1e17) != 0) r = 1; else r = 2; P("cv1t"); }
+{ B if ((g++, X != 0)) r = 1; else r = 2; P("se1"); }
+{ B if ((ga, X != 0)) r = 1; else r = 2; P("se2"); }
+{ B if ((gc, X != 0)) r = 1; else r = 2; P("se2t"); }
+{ B r = (X != 0) && (g = 1); P("se3"); }
+{ B while (X != 0) { if (++n >= 3) break; } P("wh1"); }
+{ B while ((X != 0) && n < 3) n++; P("wh2"); }
+{ B r = f(1) && (X != 0); P("rv1"); }
+{ B r = !(X != 0); P("nv1"); }
+{ B if (-(-2147483647 - (int)(X != 0)) > 0) r = 1; else r = 2; P("ub8"); }
+{ B if (-(-2147483646 - (int)(X != 0)) == 2147483647) r = 1; else r = 2; P("ub8t"); }
+{ B if ((-2147483647 - (int)(X != 0)) / -1 > 0) r = 1; else r = 2; P("ub9"); }
+{ B if ((-2147483646 - (int)(X != 0)) / -1 == 2147483647) r = 1; else r = 2; P("ub9t"); }
+{ B if ((-2147483647 - (int)(X != 0)) % -1 + (int)(X != 0) > 0) r = 1; else r = 2; P("ub10"); }
+{ B if ((-2147483646 - (int)(X != 0)) % -1 + (int)(X != 0) > 0) r = 1; else r = 2; P("ub10t"); }
+{ B if (-(-9223372036854775807LL - (long long)(X != 0)) > 0) r = 1; else r = 2; P("ub11"); }
+{ B if ((-9223372036854775807LL - (long long)(X != 0)) / -1 > 0) r = 1; else r = 2; P("ub11d"); }
+{ B if ((1 << -(int)(X != 0)) == 1) r = 1; else r = 2; P("ub12"); }
+{ B if ((2 << (int)(X != 0)) == 4) r = 1; else r = 2; P("ub12t"); }
+{ B if ((1u << (31 + (int)(X != 0))) + (unsigned)(X != 0) == 0x80000000u) r = 1; else r = 2; P("ub13"); }
+{ B if ((-(int)(X != 0) << 1) == 0) r = 1; else r = 2; P("ub14"); }
+{ B if ((0x40000000 << (1 + (int)(X != 0))) != 0) r = 1; else r = 2; P("ub15"); }
+{ B if ((0x40000000 << (int)(X != 0)) > 0) r = 1; else r = 2; P("ub15t"); }
+{ B if ((4 >> -(int)(X != 0)) == 4) r = 1; else r = 2; P("ub16"); }
+{ B if ((4u >> (32 * (int)(X != 0))) + (unsigned)(X != 0) == 4) r = 1; else r = 2; P("ub17"); }
+{ B if (1 / (1 - (int)(X != 0)) + (int)(X != 0) == 1) r = 1; else r = 2; P("ub17z"); }
+{ B r = (-(-2147483647 - (int)(X != 0)) > 0) ? 1 : 2; P("ub18"); }
+{ B r = (-(-2147483647 - (int)(X != 0)) > 0) && f(1); P("ub19"); }
+{ B while ((-(-2147483647 - (int)(X != 0)) > 0) && n < 3) n++; P("ub20"); }
+{ B if ((int)((X != 0) ? 0.0 / 0.0 : -1.0) == (int)(X != 0) - 1) r = 1; else r = 2; P("cv2"); }
+{ B r = ((int)((X != 0) ? 0.0 / 0.0 : -1.0) == (int)(X != 0) - 1) ? 1 : 2; P("cv2t"); }
+{ B r = ((int)((X != 0) ? 0.0 / 0.0 : -1.0) == (int)(X != 0) - 1) && f(1); P("cv2a"); }
+{ B while (((int)((X != 0) ? 0.0 / 0.0 : -1.0) == (int)(X != 0) - 1) && n < 3) n++; P("cv2w"); }
+{ B if ((int)((1.7976931348623157e308 + 1e291) - (1.7976931348623157e308 + 1e291) + 5.0) == 5) r = 1; else r = 2; P("cv2n"); }
+{ B if ((unsigned)(-0.5 - (X != 0)) + (X != 0) == 0) r = 1; else r = 2; P("cv3"); }
+{ B r = ((unsigned)(-0.5 - (X != 0)) + (X != 0) == 0) ? 1 : 2; P("cv3t"); }
+{ B r = ((unsigned)(-0.5 - (X != 0)) + (X != 0) == 0) && f(1); P("cv3a"); }
+{ B while (((unsigned)(-0.5 - (X != 0)) + (X != 0) == 0) && n < 3) n++; P("cv3w"); }
+{ B if ((unsigned char)(-0.5 - (X != 0)) + (X != 0) == 0) r = 1; else r = 2; P("cv3c"); }
+{ B if ((unsigned short)(-0.5 - (X != 0)) + (X != 0) == 0) r = 1; else r = 2; P("cv3s"); }
+{ B if ((unsigned long)(-0.5) + (X != 0) == 1) r = 1; else r = 2; P("cv4"); }
+{ B if ((unsigned long)1e19 + (X != 0) == 10000000000000000001ul) r = 1; else r = 2; P("cv5"); }
+{ B if ((long long)(-0x1p63) + (X != 0) == -9223372036854775807LL) r = 1; else r = 2; P("cv6"); }
+{ B if ((unsigned long)(0x1p64 - 4096.0 + (X != 0) * 2048.0) == 18446744073709549568ul) r = 1; else r = 2; P("cv8"); }

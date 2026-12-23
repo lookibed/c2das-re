@@ -7,7 +7,8 @@ Companion to `ARCHITECTURE.md` in this folder, continuing section 3 of `ARCHITEC
 Clang folds the initializer of a static-storage variable at translation time, in the rounding
 mode a `#pragma STDC FENV_ROUND` sets there (to the end of the unit at file scope, to the end of
 the block in a block); in a function the pinned clang's -O0 build folds what
-[the local folds](#local-folds) name and computes every other expression at run time in the
+[the local folds](#local-folds) and [the condition folds](#condition-folds) name and computes
+every other expression at run time in the
 hardware's default mode, its constrained intrinsics' `round.upward` notwithstanding, and reads a
 literal in the pragma's mode. The converted program computes in das, in the default mode.
 
@@ -121,6 +122,76 @@ the NaN sign clang's `APFloat` gives, the `FENV_ROUND` direction, under `FENV_AC
 operation; over a `long double` operand it is the `double` twin's fold, the libclang pass laying
 the type out as `double`. One whose dumped operands are not the constants `constant_operand` reads
 is refused.
+
+### A condition clang's -O0 build folds in a directed rounding is its fold {#condition-folds}
+
+In a block whose `#pragma STDC FENV_ROUND` sets a directed rounding (`FE_UPWARD`, `FE_DOWNWARD`,
+`FE_TOWARDZERO`, `FE_TONEARESTFROMZERO`; `FE_DYNAMIC` and `FE_TONEAREST` round to nearest, and
+under `FENV_ACCESS ON` it folds none) clang's -O0 code generation asks its evaluator for an
+integer value at fixed places of a function's code and emits only the path that value takes, the
+value computed in the pragma's direction, where the converted program computes to nearest. The
+dump writes such a value at these places: the whole condition of an `if`, unless the arm it drops
+holds a label, a `case` or `default` label included; the condition of a `?:` computed as a value;
+the left operand of `&&` and `||` computed as a value, inside a `while`, `do` or `for` condition
+too; and in a branch - an `if` condition that does not fold whole, an operand of a `&&`, `||` or
+`!` in one, a `?:`'s condition - the left operand of `&&` or `||` folding to the operator's
+identity (1 for `&&`, 0 for `||`). A whole `while`, `do` or `for` condition, a `!` computed as a
+value and a right operand of `&&` or `||` computed as a value compute at run time natively too.
+A value is one where the node holds a floating operation (a floating
+node but a lone literal, or a conversion of a floating operand), clang's evaluator gives it an
+integer (`clang_Cursor_Evaluate`; a floating or pointer node it gives none), it has no side effect the evaluator meets (`evaluated_effect`),
+and none of its operations is one C leaves undefined and the evaluator gives a value, which code
+generation computes at run time (`defined_operations`). The clang-c API reports no such note
+(`clang_Cursor_Evaluate` gives the wrapped value), so the guard is the list of C11 6.5's integer
+operations whose result a constant operand makes undefined and the evaluator notes: a signed `+`,
+`-` or `*` past its type, a signed unary `-` of the type's minimum, `/` and `%` of the minimum by
+-1, a shift by a count below zero or past the left operand's width, a signed `<<` of a negative
+value or one shifting a set bit past the sign bit (`undefined_shift`), and a conversion of a
+floating value to an integer type it does not fit (`defined_conversion`, C11 6.3.1.4): a NaN, an
+infinity, or a value whose truncation toward zero lies outside the type - for N value bits the
+operand must lie in the open interval (-2^(N-1) - 1, 2^(N-1)) for a signed type and (-1, 2^N) for
+an unsigned one, an enum by its underlying type; the truncation compares with the powers of two
+exactly in double, which holds every float and 64-bit long double value. A conversion to `_Bool`
+is no truncation: any value converts, a nonzero one or a NaN to 1. Clang folds exactly these
+conversions at -O0, in every rounding direction, for float and double operands alike. A division
+by zero gets no value from the evaluator, an increment or an assignment is a side effect, a
+narrowing integer conversion and a negative `>>` are defined by the implementation, and a pointer
+past its object or a NaN arithmetic result (`0.0 / 0.0`, `inf - inf`) leaves the fold to the
+evaluator, which gives such a node no value, as natively; a NaN converted to an integer type gets
+one and needs the guard. An operand of `sizeof`, `_Alignof` or
+`_Generic`, an initializer list and a GNU `x ?: y`, whose common operand libclang's tree holds three
+times, hold no such value.
+
+Clang's evaluator reads a `const` object's initializer only once the parser has met it, and code
+generation runs a function where clang generates it: a function of external linkage (`extern
+inline` included) or with a `used` attribute at its definition, every other function at the unit's
+end. So in a function generated at its definition a node reading a file-scope variable whose definition with an initializer the walk
+has not met yet (`reads_later_definition`; a tentative definition's is the later one with `= ...`, a
+block-scope `extern` reads the file-scope definition) computes at run time natively, to nearest,
+and holds no value; libclang's evaluator, which sees the whole unit, would give one. The libclang
+pass knows the linkage; libclang exposes `used` only as an `UnexposedAttr`, so a full expression
+of a function of internal linkage with such a read keeps two trees, one for each place clang
+generates it, and the dump takes the eager one where the function's node holds a `UsedAttr` -
+any spelling, inherited from an earlier declaration too; one on a later redeclaration only is not
+the definition's (`register_full_expression`, `join_full_expression`).
+
+The libclang pass, in a unit whose main file or an included program file spells `FENV_ROUND`,
+decides these values on the cursor tree of each full expression of a function
+definition - an expression of a statement or an automatic variable's initializer; a `case` label,
+a `static`'s initializer and a type's expressions are no full expression - and records the tree by
+the function, the expression's first token and its index among the function's full expressions
+there (`register_condition_folds`). The dump walks a function's body the same way before dumping
+it, joins each full expression to its tree by position as [the join](#fold-join) does, and where
+the block's `fpoptions` hold a directed `ConstRoundingMode` and no `AllowFEnvAccess` it writes each
+value as the decimal literal of its node's type, both arms of the `if` or `?:` kept
+(`join_condition_folds`, `condition_fold`). The dump's initializer list is the semantic form,
+libclang's the syntactic one: each syntactic item - a designation's value - pairs with the
+semantic entry whose first token it shares, past implicit values, a filler and the implicit list
+of an elided brace, items one macro spells pairing in order (`note_list_items`,
+`dump_list_items`). Two shapes pair with none and compute at run time, to nearest: designated items
+that share a first token out of order (one macro spelling them), and an item a designator path of
+more than one level names (`.s.b = ...`, `[1].s.a = ...`), its value under the implicit list the
+path creates. A value whose node the trees part over elsewhere fails closed.
 
 ### An integer static initializer is clang's fold where das computes another value {#integer-folds}
 
