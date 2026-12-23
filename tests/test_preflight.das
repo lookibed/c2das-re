@@ -542,3 +542,64 @@ def test_ast_verify_gate_translator_stage(t : T?) {
     }
     rmdir_rec(dir)
 }
+
+let private COUNTS_WATCHED = fixed_array("frontend/c_stand_in.das", "frontend/tests/_parse_counts.das", "VERSIONS.md")
+let private COUNTS_UNWATCHED = fixed_array("frontend/tests/test_stand_in.das", "frontend/ARCHITECTURE.md", "converter/stand_in.das")
+
+//! `--only parse-counts` over the uncommitted changes of the repository `repo`, `daslang` standing in for the binary that runs the counter, `fetches` for the corpus fetches
+def private parse_counts_gate(repo, daslang, fetches : string; var out : string&) : int {
+    let cmd = "PREFLIGHT_BASE=HEAD PREFLIGHT_PARSE_COUNTS_REPO=\"$1\" DASLANG=\"$2\" PREFLIGHT_PARSE_COUNTS_FETCHES=\"$3\" exec bash scripts/preflight.sh --only parse-counts 2>&1"
+    return run_and_capture(["bash", "-c", cmd, "gate", repo, daslang, fetches], out, 300.0)
+}
+
+[test(description = "the parse-counts gate is skipped until a frontend/*.das, its counter or VERSIONS.md changes, then passes or fails with the counter's exit code, and a failed corpus fetch fails it before the counter runs", timeout = 600)]
+def test_parse_counts_gate(t : T?) {
+    var dir_error : string
+    let dir = create_temp_directory("c2das_preflight_parse_counts", dir_error)
+    t |> equal(dir_error, "")
+    for (folder in ["frontend/tests", "converter"]) {
+        mkdir_rec(path_join(dir, folder))
+    }
+    for (watched, unwatched in COUNTS_WATCHED, COUNTS_UNWATCHED) {
+        fwrite(path_join(dir, watched), "before\n")
+        fwrite(path_join(dir, unwatched), "before\n")
+    }
+    var git_out : string
+    let git = "cd \"$1\" && git init -q && git add -A && git -c user.name=stand-in -c user.email=stand-in@example.invalid -c commit.gpgsign=false commit -q -m base 2>&1"
+    let git_rc = run_and_capture(["bash", "-c", git, "git", dir], git_out, 60.0)
+    t |> equal(git_rc, 0, git_out)
+    t |> run("with none of its files changed the gate is skipped") @(t : T?) {
+        for (file in COUNTS_UNWATCHED) {
+            fwrite(path_join(dir, file), "after\n")
+        }
+        var out : string
+        let rc = parse_counts_gate(dir, "false", "false", out)
+        t |> equal(rc, 0, out)
+        t |> success(out |> contains("[SKIP] parse-counts - no frontend/*.das and no pin changed\n"), out)
+    }
+    t |> run("a change of each of its files runs the counter, whose exit 0 passes the gate") @(t : T?) {
+        for (file in COUNTS_WATCHED) {
+            fwrite(path_join(dir, file), "after\n")
+            var out : string
+            let rc = parse_counts_gate(dir, "echo", "true", out)
+            t |> equal(rc, 0, "{file}: {out}")
+            t |> success(out |> contains(" frontend/tests/_parse_counts.das\n[PASS] parse-counts\n"), "{file}: {out}")
+            fwrite(path_join(dir, file), "before\n")
+        }
+    }
+    fwrite(path_join(dir, "VERSIONS.md"), "after\n")
+    t |> run("a counter that exits nonzero fails the gate") @(t : T?) {
+        var out : string
+        let rc = parse_counts_gate(dir, "false", "true", out)
+        t |> equal(rc, 1, out)
+        t |> success(out |> contains("[FAIL] parse-counts - a parser does over 1 % more work per token than frontend/tests/_parse_counts.das holds, or a unit is refused"), out)
+    }
+    t |> run("a failed corpus fetch fails the gate, the fetch named, the counter not run") @(t : T?) {
+        var out : string
+        let rc = parse_counts_gate(dir, "echo", "true false", out)
+        t |> equal(rc, 1, out)
+        t |> success(out |> contains("[FAIL] parse-counts - false cannot fetch its corpus at the VERSIONS.md pin"), out)
+        t |> success(!(out |> contains("_parse_counts.das\n")), out)
+    }
+    rmdir_rec(dir)
+}

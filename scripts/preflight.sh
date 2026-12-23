@@ -166,10 +166,12 @@ gate_criteria() {
     echo "$out"
     [ $rc = 0 ] && pass criteria || fail criteria "metrics/criteria_linux.json is missing or unreadable: run scripts/run_criteria.sh"
 }
+# PREFLIGHT_PARSE_COUNTS_REPO names the repository whose diff decides whether the counter runs (default this
+# one) and PREFLIGHT_PARSE_COUNTS_FETCHES replaces the fetches (a space between scripts), for a test of the gate
 gate_parse_counts() {
     local f out rc
-    [ -n "$(git diff --name-only "$base" -- ':(glob)frontend/*.das' frontend/tests/_parse_counts.das VERSIONS.md)" ] || { skipped parse-counts "no frontend/*.das and no pin changed"; return 0; }
-    for f in lua/fetch.sh doom/fetch.sh; do
+    [ -n "$(git -C "${PREFLIGHT_PARSE_COUNTS_REPO:-.}" diff --name-only "$base" -- ':(glob)frontend/*.das' frontend/tests/_parse_counts.das VERSIONS.md)" ] || { skipped parse-counts "no frontend/*.das and no pin changed"; return 0; }
+    for f in ${PREFLIGHT_PARSE_COUNTS_FETCHES-lua/fetch.sh doom/fetch.sh}; do
         "$f" >/dev/null || { fail parse-counts "$f cannot fetch its corpus at the VERSIONS.md pin"; return 1; }
     done
     out=$(DAS_LOG_LEVEL=info das frontend/tests/_parse_counts.das 2>&1); rc=$?
