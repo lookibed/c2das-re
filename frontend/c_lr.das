@@ -9,9 +9,8 @@ require strings
 require bison/bison_macro public
 require c_parser public
 
-//! The terminals of the LR grammar: each C token kind the expression grammar reads, by its `CTok`
-//! value, and the three the lexer adapter makes: a typedef name, a type name read whole, and a
-//! statement expression's compound statement read whole.
+//! The terminals of the LR grammar: each C token kind it reads, by its `CTok` value, and those the
+//! lexer adapter makes; which constructs the adapter reads whole is `ARCHITECTURE_GRAMMAR.md#c-lr-lexer`.
 enum CLrTok {
     IDENTIFIER = 256
     INT_CONSTANT = 257

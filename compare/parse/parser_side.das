@@ -8,6 +8,7 @@ require daslib/strings_boost
 require daslib/cmp
 require clang_side
 require ../../frontend/c_parser.das
+require ../../frontend/c_ir.das
 
 //! The parser side of the parse oracle (`compare/parse/ARCHITECTURE.md`): a preprocessed unit
 //! parsed declaration by declaration, and its tree reduced to the oracle's line form, the types
@@ -789,13 +790,13 @@ def refused_construct(message : string) : string {
     return construct
 }
 
-//! The unit `text`, named `name`, through the parser's unit entry, `c_unit`
+//! The unit `text`, named `name`, through the unit entry of the backend `parser` names, `c_unit_by`
 //! (`ARCHITECTURE.md#unit`): its external declarations, or its first error.
 [arch(at="ARCHITECTURE.md#unit")]
-def parse_unit(var p : CParser; text, name : string) : ParsedUnit {
+def parse_unit(var p : CParser; text, name : string; parser : CParserKind = CParserKind.RD) : ParsedUnit {
     var unit : ParsedUnit
     c_parser_open_text(p, text, name)
-    let u = c_unit(p)
+    let u = c_unit_by(p, parser)
     if (p.failed) {
         unit.error = p.err
         unit.construct = p.err == p.unit.err ? "" : refused_construct(p.err)
