@@ -16,7 +16,7 @@ def private ids_of(probes : array<Probe>) : array<string> => [for (p in probes);
 
 [test(description = "each family's slice holds a fixed count of distinct ids, and no integer-only site or form takes a floating kernel or leaf")]
 def test_slice(t : T?) {
-    for (family, want in ["a1", "a3"], [2290, 1881]) {
+    for (family, want in ["a1", "a3"], [2290, 2566]) {
         var inscope probes <- slice(family)
         t |> equal(length(probes), want)
         var inscope seen <- {for (id in ids_of(probes)); id => true}
@@ -27,14 +27,22 @@ def test_slice(t : T?) {
     t |> success(!(a3 |> has_value("a3.ll_to_double.double.case_label.external.literal.none.none")))
     t |> success(a3 |> has_value("a3.ll_to_double.double.case_label.external.literal.none.constant_p"))
     t |> success(!(a3 |> has_value("a3.in_max.int.double.if.external.enum_constant.none.none")))
+    t |> success(a3 |> has_value("a3.neg_one.unsigned_short.double.case_label.external.literal.none.constant_p_inner"))
+    t |> success(a3 |> has_value("a3.neg_one_half.unsigned.double.enumerator.external.literal.none.inner"))
+    t |> success(a3 |> has_value("a3.in_max.int.double.static_assert.external.literal.none.constant_p_inner"))
+    t |> success(!(a3 |> has_value("a3.in_max.unsigned.double.enumerator.external.literal.none.inner")))
+    t |> success(!(a3 |> has_value("a3.neg_one_half.unsigned.double.value.external.literal.none.inner")))
+    t |> success(a3 |> has_value("a3.int_to_float.float.case_label.external.literal.none.constant_p_inner"))
+    t |> success(!(a3 |> has_value("a3.int_to_float.float.case_label.external.literal.none.inner")))
+    t |> success(!(ids_of(slice("a1")) |> has_value("a1.add_in.int.if.external.literal.none.inner")))
     t |> success(ids_of(slice("a1")) |> has_value("a1.add_ovf.int.if.external.enum_constant.none.none"))
     t |> success(!(ids_of(slice("a1")) |> has_value("a1.add_in.int.if.external.enum_constant.upward_file.none")))
 }
 
 [test(description = "the selection takes every probe of the named families with no filter, and only the ids holding the filter with one")]
 def test_select_probes(t : T?) {
-    t |> equal(length(select_probes(["a1", "a3"], "")), 2290 + 1881)
-    t |> equal(length(select_probes(["a3"], "")), 1881)
+    t |> equal(length(select_probes(["a1", "a3"], "")), 2290 + 2566)
+    t |> equal(length(select_probes(["a3"], "")), 2566)
     let some <- select_probes(["a1"], "a1.add_ovf.int.if.external")
     t |> equal(length(some), 18)
     for (id in ids_of(some)) {
@@ -233,6 +241,10 @@ def test_probe_c(t : T?) {
             t |> success(find(probe_c(p).fn, "if ((((int)((double)0.0 / (double)0.0))) + 1 > 0)") >= 0)
         }
     }
+    let inner = probe_named("a3", "a3.neg_one.unsigned.double.case_label.external.literal.none.constant_p_inner")
+    t |> success(find(probe_c(inner).fn, "case ((__builtin_constant_p((unsigned)((double)-1.0 + __builtin_constant_p(fold_v))))) & 3:") >= 0, probe_c(inner).fn)
+    let bare = probe_named("a3", "a3.neg_one.unsigned.double.case_label.external.literal.none.inner")
+    t |> success(find(probe_c(bare).fn, "case (((unsigned)((double)-1.0 + __builtin_constant_p(fold_v)))) & 3:") >= 0, probe_c(bare).fn)
     let c = probe_c(later)
     t |> success(c.fn |> starts_with("inline void p_a1_add_ovf_int_if_c99_inline_later_extern_literal_none_none(void) \{"))
     t |> equal(c.post, "extern void p_a1_add_ovf_int_if_c99_inline_later_extern_literal_none_none(void);")
@@ -333,7 +345,11 @@ def test_no_reference(t : T?) {
     t |> success(!undefined_at(t, "a3", "a3.low_minus_one.int.float.if.external.literal.none.none"))
     t |> success(undefined_at(t, "a3", "a3.low_minus_one.unsigned.double.if.external.literal.none.none"))
     t |> success(!undefined_at(t, "a3", "a3.ll_to_double.double.value.external.literal.none.none"))
-    t |> equal(length([for (p in select_probes(["a1", "a3"], "")); p; where no_reference(p)]), 889)
+    t |> success(undefined_at(t, "a3", "a3.nan_div.int.double.if.external.literal.none.inner"))
+    t |> success(!undefined_at(t, "a3", "a3.nan_div.int.double.if.external.literal.none.constant_p_inner"))
+    t |> success(!undefined_at(t, "a3", "a3.nan_div.int.double.case_label.external.literal.none.inner"))
+    t |> success(undefined_at(t, "a3", "a3.nan_div.int.double.array_bound.external.literal.none.inner"))
+    t |> equal(length([for (p in select_probes(["a1", "a3"], "")); p; where no_reference(p)]), 919)
 }
 
 [test(description = "a probe without a native reference is NO-REFERENCE-AGREE when the dumpers' cells are equal and NO-REFERENCE-SPLIT else, keeps its cells, and keeps the ordinary verdict where native rejects or a reference exists")]
@@ -347,7 +363,7 @@ def test_no_reference_verdict(t : T?) {
     t |> success(table_line(undefined, "v 0", "v 1", "v 1") |> ends_with(" | v 0 | v 1 | v 1 | NO-REFERENCE-AGREE"))
     let defined = probe_named("a1", "a1.shl_width.int.value.external.literal.upward_file.none")
     t |> success(table_line(defined, "v 0", "v 1", "v 1") |> ends_with(" | v 0 | v 1 | v 1 | A-DIFFERS+C-DIFFERS"))
-    t |> success(find(table_header(["a1"], 9, 4, "c", "clang", 0.0), "# probes: 9; no native reference: 4;") >= 0)
+    t |> success(find(table_header(["a1"], 9, 4, 2, 1, "c", "clang", 0.0), "# probes: 9; no native reference: 4 (refused A: 2, C: 1);") >= 0)
 }
 
 [test(description = "the gate's denominator is the probes with a native reference: a table whose refusals all fall on probes without one passes, the same answers over every probe fail")]
@@ -369,4 +385,64 @@ def test_moved_no_reference(t : T?) {
     let out <- moved_lines(head, main, regressions)
     t |> equal(regressions, 0)
     t |> equal(join(out, "\n"), "UB-MOVED head: c | k | v 0 | v 1 | v 3 | NO-REFERENCE-SPLIT\n         main: c | k | v 0 | v 1 | v 2 | NO-REFERENCE-SPLIT\nhead: d | k | v 0 | v 1 | v 1 | A-DIFFERS+C-DIFFERS\nmain: d | k | v 0 | v 1 | v 1 | NO-REFERENCE-AGREE\nhead: n | k | v 0 | v 1 | v 1 | NO-REFERENCE-AGREE\nmain: n | k | v 1 | v 1 | v 1 | same\nUB-MOVED head: s | k | v 0 | v 1 | v 2 | NO-REFERENCE-SPLIT\n         main: s | k | v 0 | v 1 | v 1 | NO-REFERENCE-AGREE")
+}
+
+[test(description = "the header's refusals count the refused lines without a native reference per dumper: a refusal of a probe with a reference or of one native rejects is not among them")]
+def test_no_reference_refusals(t : T?) {
+    let probes <- [for (id in ["a1.shl_width.int.value.external.literal.none.none", "a1.div_zero.int.value.external.literal.none.none", "a1.div_zero.int.if.external.literal.none.none", "a1.add_in.int.value.external.literal.none.none"]); probe_named("a1", id)]
+    let ids <- ids_of(probes)
+    let native <- {ids[0] => "v 0", ids[1] => "v 0", ids[2] => "rejects: e", ids[3] => "v 7"}
+    let lines <- no_reference_lines(probes, native)
+    t |> equal(lines, [ids[0], ids[1]])
+    let a <- {ids[0] => "refuses: x", ids[1] => "v 0", ids[2] => "refuses: x", ids[3] => "refuses: x"}
+    let c <- {ids[0] => "refuses: x", ids[1] => "refuses: y", ids[2] => "refuses: x", ids[3] => "v 7"}
+    t |> equal(refusals(lines, a), 1)
+    t |> equal(refusals(lines, c), 2)
+}
+
+[test(description = "an undefined_at word no branch names panics instead of marking the case undefined, at `_Bool` too, and a known word does not")]
+def test_undefined_edge_unknown_word(t : T?) {
+    var p = probe_named("a3", "a3.neg_one.unsigned.double.if.external.literal.none.none")
+    var known = false
+    try {
+        known = undefined_edge(p)
+    } recover {
+        known = false
+    }
+    t |> success(known)
+    p.kcase.undefined_at = "unsigend"
+    var panicked = false
+    try {
+        undefined_edge(p)
+    } recover {
+        panicked = true
+    }
+    t |> success(panicked)
+    var at_bool = probe_named("a3", "a3.nan_div._Bool.double.if.external.literal.none.none")
+    t |> success(probe_id(at_bool) == "a3.nan_div._Bool.double.if.external.literal.none.none")
+    at_bool.kcase.undefined_at = "not_boll"
+    var bool_panicked = false
+    try {
+        undefined_edge(at_bool)
+    } recover {
+        bool_panicked = true
+    }
+    t |> success(bool_panicked)
+}
+
+[test(description = "a unit of inner-call probes builds with the pinned clang, its object declared on the line of `fold_zero` (the first probe starts at line 5, as before it), and clang answers 1 for constant_p_inner in a case label at every type")]
+def test_native_inner_unit(t : T?) {
+    mkdir_rec(WORK)
+    let probes <- [for (p in slice("a3")); p; where p.kcase.name == "neg_one" && find(probe_id(p), ".case_label.external.literal.none.constant_p_inner") >= 0]
+    t |> equal(length(probes), 12)
+    t |> equal(split(unit_c(probes), "\n")[4], "/* probe 0 */")
+    let path = get_full_file_name(path_join(WORK, "inner.c"))
+    fopen(path, "wb") $(f) {
+        fwrite(f, unit_c(probes))
+    }
+    let res <- native_unit(path)
+    t |> success(!res.failed, res.text)
+    for (id in ids_of(probes)) {
+        t |> equal(res.values?[id] ?? "", "v 1", id)
+    }
 }

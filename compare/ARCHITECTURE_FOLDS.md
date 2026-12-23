@@ -10,7 +10,8 @@ lives outside `frontend/` (`ARCHITECTURE.md` section 1).
 
 - `folds/fold_probes.das` - the module: the axis tables as data (`INT_TYPES`, `FLOAT_TYPES`,
   `A1_CASES`, `A3_CASES`, `SITES`, `LINKAGES`, `FORMS`, `MODES`, `NESTS`), the probes without a
-  native reference (`undefined_edge`, `no_reference`, `reference_ids`), a probe's id and C
+  native reference (`undefined_edge`, `no_reference`, `reference_ids`,
+  `no_reference_lines`, `refusals`), a probe's id and C
   (`probe_id`, `probe_c`, `unit_c`), the slice (`slice`, `select_probes`), the runs of a unit
   (`native_unit`, `dumper_unit`, `unit_line`, `probe_at_line`, `answer_group`, `group_units`), the
   verdict (`side_verdict`, `verdict`), the table (`table_line`, `table_header`) and the comparison
@@ -38,7 +39,7 @@ A probe is one kernel at one value of every axis that applies to it. Its functio
 | C linkage | external, static, static inline, extern inline, C99 inline with a later extern declaration, `__attribute__((used))`, `[[gnu::used]]`, `used` on an earlier declaration |
 | I leaf form | a literal, a macro, an enumerator, a const object defined before and after the function, a const local with a run-time initializer, parentheses, a comma, `?:` |
 | H mode | no pragma, FE_UPWARD at file scope, FE_DOWNWARD, FE_TOWARDZERO, FE_DYNAMIC, FENV_ACCESS ON, FE_UPWARD at the body's start, FE_UPWARD after the probe functions |
-| N nesting | none, one `__builtin_constant_p`, two |
+| N nesting | none, one `__builtin_constant_p`, two; an inner call (A3 only): the edge leaf `L` as `(L + __builtin_constant_p(fold_v))`, alone (`inner`) and under one outer call (`constant_p_inner`) |
 
 An A1 kernel's edge leaf holds a witness `W`: the literal 1 under no pragma, else
 `(int)(1.0 / 3 * 3 != 1)`, which is 1 when clang folds it under a directed mode and 0 when it runs
@@ -50,9 +51,18 @@ enumerator, `& 7` in an array bound), and a floating kernel is not taken there.
 A family's slice takes each kernel case at the defaults (the first value of each axis, M `int`, S
 `double`, H no pragma) and every axis through all its values one at a time. It adds the pairs B x C and B x H for
 two undefined cases of each family (`add_ovf` and `neg_min`, `nan_div` and `neg_one_half`), and the
-pair N x M at the case label for every case (N `none` included). The table header names the slice,
-every axis's values, the probe count, the dumpers' commit, the clang version and the machine
-minutes.
+pair N x M at the case label for every case (N `none` included). The two values with an inner call
+also go to every constant context (the site classes `constant` and `bound`: case label, enumerator,
+array bound, both static initializers, `_Static_assert`) at M `int` for every A3 case and at every M
+for `nan_div` and `neg_one_half`, the NaN and the unsigned (-2, -1] value. The inner call is on
+`fold_v`, a plain `int` that is no constant (Dumper A reads the volatile `fold_zero` by another
+path), declared on the line of `fold_zero` so that a diagnostic names the same unit line as
+without it. The call is 0 and a folded argument still folds: clang answers 1 for
+`constant_p_inner` at every site, kernel and type, and an `inner` kernel at a constant context has the
+plain conversion's value; at a run-time site, and as an array bound (a VLA), an `inner` kernel runs
+at run time. The table header names the slice, every axis's values, the probe count, the count of
+lines without a native reference and each dumper's refusals among them (`refused A: <n>, C: <n>`),
+the dumpers' commit, the clang version and the machine minutes.
 
 ## 3. The answers {#answers}
 
@@ -92,11 +102,12 @@ counts those lines.
 A probe has no native reference when its kernel's edge is undefined C (the case's `undefined`, its
 C11 clause: 6.5.5p5 a zero divisor, 6.5.5p6 `MIN / -1` and `MIN % -1`, 6.5.7p3 a shift count
 negative or at least the promoted width, 6.3.1.4p1 a float whose integral part the target cannot
-hold) at the probe's types (`undefined_at`) and clang leaves it to run time, where the -O0 code is
+hold) at the probe's types (`undefined_at`; a word the rule does not name is a panic) and clang leaves it to run time, where the -O0 code is
 LLVM's: an operation folded to `poison`, or an instruction executed on the hardware. Clang
 evaluates the kernel itself, which is a reference, at a site of the class `constant` (case label,
 enumerator, static initializers, `_Static_assert`) and at the classes the case's `folds` names
-(an initializer list item, an array bound, the argument of `__builtin_constant_p`). An A1 edge
+(an initializer list item, an array bound, the argument of an outer `__builtin_constant_p`; an inner
+call alone folds nothing). An A1 edge
 holds the witness, which is 0 at run time under every pragma, so it is reached at run time under
 no pragma only; near_bound's leaf folds into range under the downward and toward-zero modes
 (`defined_modes`). Signed overflow and a left shift of a negative value or into the sign bit are

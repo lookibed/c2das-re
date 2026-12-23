@@ -168,8 +168,18 @@ let MODES <- [AxisValue(name = "none"),
 
 let WITNESS = "(int)(1.0 / 3 * 3 != 1)"
 
-//! Axis N: how many `__builtin_constant_p` wrap the kernel.
-let NESTS <- ["none", "constant_p", "constant_p_twice"]
+//! A value of axis N: how many `__builtin_constant_p` wrap the kernel (`outer`), and whether its edge
+//! leaf `L` is `(L + __builtin_constant_p(fold_v))`, a call on a non-constant object inside the
+//! operand (`inner`, A3 only: the constant evaluator's float-to-integer conversion past a nested call);
+//! `fold_v` is a plain `int`, not the volatile `fold_zero`, which Dumper A takes by another path.
+struct Nest {
+    name : string
+    outer : int
+    inner : bool
+}
+
+let NESTS <- [Nest(name = "none"), Nest(name = "constant_p", outer = 1), Nest(name = "constant_p_twice", outer = 2),
+    Nest(name = "inner", inner = true), Nest(name = "constant_p_inner", outer = 1, inner = true)]
 
 //! One probe: its family, case, type (M), source float type, and the index of its B, C, I, H and N value.
 struct Probe {
@@ -202,7 +212,7 @@ def private int_type(name : string) : IntType {
 def probe_id(p : Probe) : string {
     let ty = replace(empty(p.kcase.fixed) ? p.ty : p.kcase.fixed, " ", "_")
     let src = p.family == "a3" && !p.kcase.is_float ? ".{replace(p.src, " ", "_")}" : ""
-    return "{p.family}.{p.kcase.name}.{ty}{src}.{SITES[p.site].name}.{LINKAGES[p.link].name}.{FORMS[p.form].name}.{MODES[p.mode].name}.{NESTS[p.nest]}"
+    return "{p.family}.{p.kcase.name}.{ty}{src}.{SITES[p.site].name}.{LINKAGES[p.link].name}.{FORMS[p.form].name}.{MODES[p.mode].name}.{NESTS[p.nest].name}"
 }
 
 // `text` with each pair's first text replaced by its second, in one pass
@@ -216,10 +226,14 @@ def fill_types(text : string; p : Probe) : string {
 }
 
 // whether the kernel's result is a floating value after the nesting
-def private float_result(p : Probe) : bool => p.kcase.is_float && p.nest == 0
+def private float_result(p : Probe) : bool => p.kcase.is_float && NESTS[p.nest].outer == 0
 
-//! Whether every axis value of `p` applies to its kernel.
-def applies(p : Probe) : bool => !(SITES[p.site].int_only && float_result(p)) && !(FORMS[p.form].int_only && FLOAT_TYPES |> has_value(fill_types(p.kcase.leaf_ty, p)))
+//! Whether every axis value of `p` applies to its kernel: an integer-only site or form takes no floating
+//! kernel or leaf, and an inner call (axis N) only an A3 kernel.
+def applies(p : Probe) : bool {
+    let int_only = (SITES[p.site].int_only && float_result(p)) || (FORMS[p.form].int_only && FLOAT_TYPES |> has_value(fill_types(p.kcase.leaf_ty, p)))
+    return !int_only && !(NESTS[p.nest].inner && p.family != "a3")
+}
 
 // the significand bits of a source float type (`long double` is a `double` under `LINUX_LONG_DOUBLE`)
 def private significand(src : string) : int => src == "float" ? 24 : 53
@@ -230,7 +244,8 @@ def private holds(words, word : string) : bool => split(words, " ") |> has_value
 //! Whether the kernel's edge is undefined C at the probe's types (`undefined_at`): at every type, at
 //! the full-width signed ones (a narrower type promotes into range), and for a conversion at every
 //! target but `_Bool` (6.3.1.2 defines it), at the unsigned ones, only from `float`, or at the
-//! unsigned ones and the signed ones whose low bound less one is exact in the source.
+//! unsigned ones and the signed ones whose low bound less one is exact in the source; a word no
+//! branch names is a panic.
 def undefined_edge(p : Probe) : bool {
     let at = p.kcase.undefined_at
     let t = int_type(p.ty)
@@ -240,16 +255,16 @@ def undefined_edge(p : Probe) : bool {
         return true
     } elif (at == "full_signed") {
         return t.signed && t.width == t.bits
-    } elif (t.name == "_Bool") {
-        return false
+    } elif (at == "not_bool") {
+        return t.name != "_Bool"
     } elif (at == "unsigned") {
-        return !t.signed
+        return !t.signed && t.name != "_Bool"
     } elif (at == "float_source") {
-        return p.src == "float"
+        return p.src == "float" && t.name != "_Bool"
     } elif (at == "unsigned_or_exact") {
-        return !t.signed || t.width <= significand(p.src)
+        return (!t.signed || t.width <= significand(p.src)) && t.name != "_Bool"
     }
-    return true
+    panic("folds: case {p.kcase.name} names the unknown undefined_at word '{at}'")
 }
 
 //! Whether native has no reference for the probe: its edge is undefined (`undefined_edge`) and clang
@@ -259,7 +274,7 @@ def undefined_edge(p : Probe) : bool {
 [arch(at="../ARCHITECTURE_FOLDS.md#no-reference")]
 def no_reference(p : Probe) : bool {
     let evaluation = SITES[p.site].evaluation
-    let folded = evaluation == "constant" || (!empty(evaluation) && holds(p.kcase.folds, evaluation)) || (p.nest > 0 && holds(p.kcase.folds, "constant_p"))
+    let folded = evaluation == "constant" || (!empty(evaluation) && holds(p.kcase.folds, evaluation)) || (NESTS[p.nest].outer > 0 && holds(p.kcase.folds, "constant_p"))
     let witness_off = find(p.kcase.leaf, "W") >= 0 && MODES[p.mode].name != "none"
     return undefined_edge(p) && !folded && !witness_off && !holds(p.kcase.defined_modes, MODES[p.mode].name)
 }
@@ -268,9 +283,26 @@ def no_reference(p : Probe) : bool {
 [arch(at="../ARCHITECTURE_FOLDS.md#gate")]
 def reference_ids(probes : array<Probe>) : array<string> => [for (p in probes); probe_id(p); where !no_reference(p)]
 
+// the case `c` at each N value with an inner call at every constant context (a `constant` or `bound` site), at type
+// int, or at every type of axis M when `every_type`
+def private inner_call_points(family : string; c : Case; every_type : bool) : array<Probe> {
+    let types <- every_type ? [for (t in INT_TYPES); t.name] : ["int"]
+    var points : array<Probe>
+    for (site, i in SITES, count()) {
+        for (nest, n in NESTS, count()) {
+            if (nest.inner && (site.evaluation == "constant" || site.evaluation == "bound")) {
+                points |> push_from([for (ty in types); Probe(family = family, kcase = c, ty = ty, src = "double", site = i, nest = n)])
+            }
+        }
+    }
+    return <- points
+}
+
 //! The family's slice: each case at the defaults (index 0, type int, source double) with every
 //! applicable axis taken through all its values one at a time, plus the pairs B x C and B x H for
-//! two undefined cases of the family and the pair N x M at the case label for every case.
+//! two undefined cases of the family, the pair N x M at the case label for every case, and each N
+//! value with an inner call at every constant context (a `constant` or `bound` site), at type int
+//! for every case and at every type for the two cases.
 [arch(at="../ARCHITECTURE_FOLDS.md#slice")]
 def slice(family : string) : array<Probe> {
     var probes : array<Probe>
@@ -295,6 +327,7 @@ def slice(family : string) : array<Probe> {
                 points |> push(Probe(family = family, kcase = c, ty = ty, src = "double", site = case_label, nest = n))
             }
         }
+        points |> push_from(inner_call_points(family, c, pair_cases |> has_value(c.name)))
         if (family == "a3") {
             for (s in FLOAT_TYPES) {
                 points |> push(Probe(family = family, kcase = c, ty = "int", src = s))
@@ -353,8 +386,10 @@ def probe_c(p : Probe) : tuple<pre : string; fn : string; post : string> {
     let fill_leaf = @(text : string) : string {
         return fill(text, [("@LT", lt), ("@L", leaf), ("@N", n)])
     }
-    let bare = replace(fill_types(p.kcase.expr, p), "@L", invoke(fill_leaf, form.text))
-    let kernel = repeat("__builtin_constant_p(", p.nest) + bare + repeat(")", p.nest)
+    let nest = NESTS[p.nest]
+    let formed = invoke(fill_leaf, form.text)
+    let bare = replace(fill_types(p.kcase.expr, p), "@L", nest.inner ? "({formed} + __builtin_constant_p(fold_v))" : formed)
+    let kernel = repeat("__builtin_constant_p(", nest.outer) + bare + repeat(")", nest.outer)
     let rt = float_result(p) ? "double" : "long long"
     let site = SITES[p.site]
     let fill_site = @(text : string) : string {
@@ -373,7 +408,7 @@ def probe_c(p : Probe) : tuple<pre : string; fn : string; post : string> {
 def unit_c(probes : array<Probe>) : string {
     let mode = MODES[probes[0].mode]
     return build_string() $(var w) {
-        w |> write("#include <stdio.h>\n{mode.pre}\nvolatile int fold_one = 1;\nvolatile int fold_zero = 0;\n")
+        w |> write("#include <stdio.h>\n{mode.pre}\nvolatile int fold_one = 1;\nvolatile int fold_zero = 0; int fold_v;\n")
         for (p, i in probes, count()) {
             let c = probe_c(p)
             w |> write("/* probe {i} */\n{c.pre}\n{c.fn}{c.post}\n")
@@ -641,7 +676,7 @@ def verdict(native, a, c : string; undefined : bool = false) : string {
 //! A table line: `id | axis values | native | A | C | verdict`.
 def table_line(p : Probe; native, a, c : string) : string {
     let src = p.family == "a3" ? " s={p.src}" : ""
-    let axes = "k={p.kcase.name} m={empty(p.kcase.fixed) ? p.ty : p.kcase.fixed}{src} b={SITES[p.site].name} c={LINKAGES[p.link].name} i={FORMS[p.form].name} h={MODES[p.mode].name} n={NESTS[p.nest]}"
+    let axes = "k={p.kcase.name} m={empty(p.kcase.fixed) ? p.ty : p.kcase.fixed}{src} b={SITES[p.site].name} c={LINKAGES[p.link].name} i={FORMS[p.form].name} h={MODES[p.mode].name} n={NESTS[p.nest].name}"
     return "{probe_id(p)} | {axes} | {native} | {a} | {c} | {verdict(native, a, c, no_reference(p))}"
 }
 
@@ -649,16 +684,25 @@ def table_line(p : Probe; native, a, c : string) : string {
 def private tenths(x : float) : string => fmt(":.1f", double(x))
 
 //! The header of a table over `families`: the slice, each axis's values, the probe count, the count
-//! of lines without a native reference, the dumpers' commit, the clang version and the machine minutes.
-def table_header(families : array<string>; count, undefined : int; commit, clang : string; minutes : float) : string {
+//! of lines without a native reference and each dumper's refusals among them, the dumpers' commit,
+//! the clang version and the machine minutes.
+def table_header(families : array<string>; count, undefined, refused_a, refused_c : int; commit, clang : string; minutes : float) : string {
     let cases = join([for (c in A1_CASES); "a1.{c.name}"], " ") + " " + join([for (c in A3_CASES); "a3.{c.name}"], " ")
     let axes <- [("A", cases), ("M", join([for (t in INT_TYPES); t.name], ", ")), ("S", join(FLOAT_TYPES, ", ")),
         ("B", join([for (v in SITES); v.name], " ")), ("C", join([for (v in LINKAGES); v.name], " ")), ("I", join([for (v in FORMS); v.name], " ")),
-        ("H", join([for (v in MODES); v.name], " ")), ("N", join(NESTS, " "))]
-    let slice_line = "# slice: families {join(families, " ")}; each case at the defaults (the first value of each axis, M int, S double) with each axis through all its values; pairs B x C and B x H for a1.add_ovf a1.neg_min a3.nan_div a3.neg_one_half; pair N x M at b=case_label (n=none included)\n"
+        ("H", join([for (v in MODES); v.name], " ")), ("N", join([for (v in NESTS); v.name], " "))]
+    let slice_line = "# slice: families {join(families, " ")}; each case at the defaults (the first value of each axis, M int, S double) with each axis through all its values; pairs B x C and B x H for a1.add_ovf a1.neg_min a3.nan_div a3.neg_one_half; pair N x M at b=case_label (n=none included); N inner and constant_p_inner (a3 only) at every constant context (b=case_label enumerator array_bound static_block static_file static_assert) at M int, and at every M for a3.nan_div a3.neg_one_half\n"
     let axis_lines = join([for (a in axes); "# axis {a._0}: {a._1}\n"], "")
-    return slice_line + axis_lines + "# probes: {count}; no native reference: {undefined}; dumpers' commit: {commit}; clang: {clang}; minutes: {tenths(minutes)}\n# id | axis values | native | A | C | verdict\n"
+    return slice_line + axis_lines + "# probes: {count}; no native reference: {undefined} (refused A: {refused_a}, C: {refused_c}); dumpers' commit: {commit}; clang: {clang}; minutes: {tenths(minutes)}\n# id | axis values | native | A | C | verdict\n"
 }
+
+//! The ids of the lines of `probes` without a native reference: no native reference (`no_reference`)
+//! and a native answer that is no rejection.
+[arch(at="../ARCHITECTURE_FOLDS.md#no-reference")]
+def no_reference_lines(probes : array<Probe>; native : table<string; string>) : array<string> => <- [for (p in probes); probe_id(p); where no_reference(p) && !((native?[probe_id(p)] ?? "") |> starts_with("rejects"))]
+
+//! How many of `ids` a dumper's `answers` refuse.
+def refusals(ids : array<string>; answers : table<string; string>) : int => length([for (id in ids); id; where(answers?[id] ?? "") |> starts_with("refuses")])
 
 //! The lines of a table file by id; the header lines (`#`) are skipped.
 def table_lines(text : string) : table<string; string> {
@@ -805,8 +849,8 @@ def run_folds(args : FoldArgs) : int {
     let dirty = first_line(["git", "status", "--porcelain", "--untracked-files=no"], tree)
     let minutes = float(double(get_time_nsec(t0)) / 60000000000.0lf)
     let text = build_string() $(var w) {
-        let undefined = length([for (p in probes); p; where no_reference(p) && !((native?[probe_id(p)] ?? "") |> starts_with("rejects"))])
-        w |> write(table_header(families, length(probes), undefined, empty(dirty) ? commit : "{commit}+dirty", first_line([default_clang(), "--version"], ""), minutes))
+        let undefined <- no_reference_lines(probes, native)
+        w |> write(table_header(families, length(probes), length(undefined), refusals(undefined, a), refusals(undefined, c), empty(dirty) ? commit : "{commit}+dirty", first_line([default_clang(), "--version"], ""), minutes))
         for (p in probes) {
             let id = probe_id(p)
             w |> write(table_line(p, native[id], a[id], c[id]) + "\n")
