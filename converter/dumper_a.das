@@ -1913,9 +1913,8 @@ def private is_floating(var t : CXType) : bool {
 }
 
 // value `x` of type `from` converted to type `t` as C converts it (C11 6.3.1): an integer held in
-// its width, a floating value truncated toward zero, which must fit (C11 6.3.1.4: no NaN, no
-// infinity, the truncation inside the type; `_Bool` takes any value, a nonzero one as 1); false
-// where no constant results (an address into a string turned into an integer)
+// its width, a floating value truncated toward zero, which must fit; false where no constant
+// results (an address into a string turned into an integer)
 def private converted_value(var t : CXType; var from : CXType; x : ContextValue; var out : ContextValue&) : bool {
     var w = 0
     var is_signed = false
@@ -1935,24 +1934,37 @@ def private converted_value(var t : CXType; var from : CXType; x : ContextValue;
         return clang_getCanonicalType(t).kind == CXTypeKind.Pointer
     }
     if (x.k == CV_FLOAT) {
-        if (w == 1) {
-            out = ContextValue(k = CV_INT, i = x.f != 0.0lf ? 1l : 0l)
-            return true
-        }
-        // the truncation and the powers of two compare exactly in double, a float's and a 64-bit
-        // long double's value included; an `__int128` target is held to the signed 64-bit range
-        let whole = math::trunc(x.f)
-        let bits = w > 64 ? 63 : w - (is_signed ? 1 : 0)
-        let limit = 2.0lf * double(1ul << uint64(bits - 1))
-        let low = is_signed ? -limit : 0.0lf
-        if (is_nan(x.f) || whole < low || whole >= limit) {
+        let limit = w >= 64 ? 9223372036854775808.0lf : double(1l << int64(w - (is_signed ? 1 : 0)))
+        let low = is_signed ? -limit : -1.0lf
+        if (w > 1 && (x.f <= low - 1.0lf || x.f >= limit || (w >= 64 && !is_signed && x.f < 0.0lf))) {
             return false
         }
-        out = ContextValue(k = CV_INT, i = whole >= 9223372036854775808.0lf ? int64(uint64(whole)) : int64(whole))
+        out = ContextValue(k = CV_INT, i = w == 1 ? (x.f != 0.0lf ? 1l : 0l) : int64(x.f))
         return true
     }
     out = ContextValue(k = CV_INT, i = w == 1 ? (x.i != 0l ? 1l : 0l) : held_in(CirType(k = "int", w = w, is_signed = is_signed), x.i))
     return true
+}
+
+// whether floating value `x` converts to integer type `t` as C11 6.3.1.4 defines it: no NaN, no
+// infinity, the truncation toward zero inside the type, any value for `_Bool`; the condition-fold
+// guard's rule (`defined_operations`), where a constant context converts by `converted_value`
+def private defined_conversion(var t : CXType; x : ContextValue) : bool {
+    var w = 0
+    var is_signed = false
+    if (!int_shape(t, w, is_signed)) {
+        return false
+    }
+    if (w == 1) {
+        return true
+    }
+    // the truncation and the powers of two compare exactly in double, a float's and a 64-bit
+    // long double's value included; an `__int128` target is held to the signed 64-bit range
+    let whole = math::trunc(x.f)
+    let bits = w > 64 ? 63 : w - (is_signed ? 1 : 0)
+    let limit = 2.0lf * double(1ul << uint64(bits - 1))
+    let low = is_signed ? -limit : 0.0lf
+    return !is_nan(x.f) && whole >= low && whole < limit
 }
 
 // the expression children of cursor `c`, a cast's type reference left out
@@ -3734,8 +3746,8 @@ def private defined_operations(nodes : array<CondNode>; var cursors : array<CXCu
     var a, b : int64
     if ((nodes[n].kind == "CStyleCastExpr" || is_condition_wrapper(nodes[n])) && !empty(kids) && starts_with(fold_tag(t), "i")) {
         var from = clang_getCursorType(cursors[kids.back()])
-        var x, out : ContextValue
-        if (is_floating(from) && evaluated_value(cursors[kids.back()], x) && x.k == CV_FLOAT && !converted_value(t, from, x, out)) {
+        var x : ContextValue
+        if (is_floating(from) && evaluated_value(cursors[kids.back()], x) && x.k == CV_FLOAT && !defined_conversion(t, x)) {
             return false
         }
     } elif (nodes[n].kind == "UnaryOperator" && length(kids) == 1 && clang_getCursorUnaryOperatorKind(cursors[n]) == CXUnaryOperatorKind.CXUnaryOperator_Minus && int_shape(t, w, is_signed) && is_signed && w <= 64) {

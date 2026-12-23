@@ -147,7 +147,7 @@ operations whose result a constant operand makes undefined and the evaluator not
 `-` or `*` past its type, a signed unary `-` of the type's minimum, `/` and `%` of the minimum by
 -1, a shift by a count below zero or past the left operand's width, a signed `<<` of a negative
 value or one shifting a set bit past the sign bit (`undefined_shift`), and a conversion of a
-floating value to an integer type it does not fit (`converted_value`, C11 6.3.1.4): a NaN, an
+floating value to an integer type it does not fit (`defined_conversion`, C11 6.3.1.4): a NaN, an
 infinity, or a value whose truncation toward zero lies outside the type - for N value bits the
 operand must lie in the open interval (-2^(N-1) - 1, 2^(N-1)) for a signed type and (-1, 2^N) for
 an unsigned one, an enum by its underlying type; the truncation compares with the powers of two
