@@ -319,6 +319,7 @@ def private built_rows() : array<string> {
         "(int {repeat("(*", 3000)}", "{repeat("a ?: ", 3000)}c",
         "a{repeat(" + a", 4999)}", "a{repeat(" + a", 511)}", "a{repeat(" && a", 512)}", "a{repeat(", a", 512)}", "p{repeat("->n", 512)}",
         "s{repeat(".m", 511)}", "s{repeat(".m", 512)}", "p{repeat("[0]", 512)}", "f{repeat("()", 512)}", "p{repeat("->n", 255)}{repeat(" + a", 257)}",
+        "sizeof (a{repeat(" + a", 510)})", "f(b, a{repeat(" + a", 511)}, c)", "q[a{repeat(" + a", 511)}]", "b ? c : a{repeat(" + a", 511)}",
         "a{repeat(" + a", 511)} + {nested("(", 256, "x", ")")}", "a{repeat(" + a", 511)} + 1e", "a{repeat(" + a", 512)} + {nested("(", 256, "x", ")")}",
         "a{repeat(" + a", 512)} + 1e",
         nested("(a||a&&a|a^a&a==a<a<<a+a*", 46, "x", ")"), nested("(a||a&&a|a^a&a==a<a<<a+a*", 47, "x", ")"), nested("a[(", 127, "x", ")]"), nested("f((", 127, "x", "))"),

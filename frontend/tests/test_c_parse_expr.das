@@ -452,10 +452,12 @@ def test_nesting_bound(t : T?) {
 def private chains(depth : int) : array<tuple<string; int>> {
     return <- [(("a{repeat(" + a", depth - 1)}", 2047)), (("a{repeat(" && a", depth - 1)}", 2558)), (("a{repeat(", a", depth - 1)}", 1535)),
         (("p{repeat("->n", depth - 1)}", 1537)), (("s{repeat(".m", depth - 1)}", 1025)), (("p{repeat("[0]", depth - 1)}", 1)),
-        (("f{repeat("()", depth - 1)}", 1)), (("p{repeat("->n", 255)}{repeat(" + a", depth - 256)}", 1792))]
+        (("f{repeat("()", depth - 1)}", 1)), (("p{repeat("->n", 255)}{repeat(" + a", depth - 256)}", 1792)),
+        (("sizeof (a{repeat(" + a", depth - 3)})", 1)), (("f(b, a{repeat(" + a", depth - 2)}, c)", 1)),
+        (("q[a{repeat(" + a", depth - 2)}]", 1)), (("b ? c : a{repeat(" + a", depth - 2)}", 1))]
 }
 
-[test(description = "an expression is at most C_MAX_EXPR_DEPTH (512) nodes deep: a left chain of `+`, `&&` or `,`, a postfix chain of `->`, `.`, subscripts or calls, and a mixed one parse at 512 and are refused at 513, at the operator of the node that passes the bound (a member's name) or the first token of a node with none; a 5000-term sum is refused at the same token; an initializer list, adjacent string literals and an argument list are no depth")]
+[test(description = "an expression is at most C_MAX_EXPR_DEPTH (512) nodes deep: a left chain of `+`, `&&` or `,`, a postfix chain of `->`, `.`, subscripts or calls, a mixed one, and a sum that is a `sizeof`'s operand, a middle argument, a subscript or a conditional's last operand parse at 512 and are refused at 513, at the operator of the node that passes the bound (a member's name) or the first token of a node with none; a 5000-term sum is refused at the same token; an initializer list, adjacent string literals and an argument list are no depth")]
 def test_expression_depth(t : T?) {
     let refusal = "an expression deeper than 512 levels is not converted (a converter limit: clang accepts it)"
     var deep <- chains(513)
