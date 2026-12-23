@@ -80,7 +80,7 @@ A node refers to its children by index and holds no heap object. Its fields `op`
 and `d` have the roles `NODE_FORMS` gives its kind: a child node, a list, a symbol, a token, a
 token kind, an integer, or a token range. A list is its first node, the rest chained through
 `next`. `tok`, the index of the node's first token, places every node: the token holds the file,
-line and column. `last` is the token an expression or a statement ends at as clang's range ends it: a statement's `;` outside it, the `;` of an empty statement inside, an `else if` chain at its last branch's end.
+line and column. `last` is the token an expression or a statement ends at as clang's range ends it: a statement's `;` outside it, the `;` of an empty statement inside, an `else if` chain at its last branch's end. `depth` is its expression depth (`#c-expression-depth`).
 
 `c_dump` writes a tree as one line, `(<name> <fields>)`: a missing node is `-`, a list is `[...]`,
 a symbol and a token are their spelling, and an attribute is its bytes as written. The roles drive
@@ -223,9 +223,9 @@ fit.
 
 The walks after the parser (record names, builder, C-IR, emitter) take a frame per node, and a chain of binary or
 postfix operators opens no nesting level, so an expression's depth, the nodes on its longest path to a leaf, is
-bounded: `C_MAX_EXPR_DEPTH`, 512. `c_expr_depth_kept` keeps each node's in `expr_depths`: for an expression one more
-than its deepest operand or list item, else 0, so a statement, a type name or an initializer list restarts it. Past it
-the node is the first error, `an expression deeper than 512 levels is not converted (a converter limit: clang accepts
+bounded: `C_MAX_EXPR_DEPTH`, 512. A node carries its own (`CNodeRec.depth`, `c_expr_depth`, spliced into both parsers'
+node makers, so it adds no call): for an expression one more than its deepest operand or list item, else 0, so a
+statement, a type name or an initializer list restarts it. Past it the node is the first error, `an expression deeper than 512 levels is not converted (a converter limit: clang accepts
 it)`, at its operator (a member's name), else its first token; the nesting bound, met on the way down, comes first.
 
 ## 20. Declarations {#c-declarations}
