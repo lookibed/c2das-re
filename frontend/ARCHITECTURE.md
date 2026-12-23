@@ -91,7 +91,7 @@ the rest of Dumper A's subset (`ARCHITECTURE_SUBSET.md`, 123-131), the C-IR byte
 - `tests/test_c_parse_stmt.das` - every statement and GNU statement form as a dumped tree, the
   block and `for` scopes, the refusals and malformed statements, the nesting bound of the statement
   forms, and a unit with real bodies with its allocation probe.
-- `tests/_preprocessed_headers.das` - the own headers as `clang -E` prints them, for the parser tests.
+- `tests/_preprocessed_headers.das` - the own headers as `clang -E` prints them, for the parser tests. `tests/_parse_counts.das` - both parsers' function entries and statements per token over PureDOOM and Lua against its reference, preflight's `parse-counts` gate.
 - `tests/test_c_tokens.das`, `tests/test_c_parse_expr.das` - every token class, keyword family and
   line-marker case, the places and spellings of expanded tokens, the preprocessor's errors; every expression and type-name form as a dumped tree, the ambiguities, every
   refusal and malformed input with its message, the nesting bound, and the allocation probes.

@@ -33,6 +33,7 @@ ast-verify   fast   -dry-run --ast-verify of every changed .das, web/translator/
 md-ascii     fast   no em-dash, arrow or ellipsis added to a rule document (docs/ is exempt: authored elsewhere)
 review-md    fast   the REVIEW.das gates of every folder the diff touches
 pp-oracle    fast   the token oracle's fast set, `compare/pp/run.das -- --pp6 --fast` (the fixtures, the own headers, c-testsuite, fetched by its fetch.sh, and the oracle's fixture lists): no unit differs from clang -E but those compare/pp/known_differences.txt lists with their difference and cause, each printed with its cause
+parse-counts fast   when frontend/*.das, its counter or VERSIONS.md changed: frontend/tests/_parse_counts.das, the function entries and executed statements per token of both parsers over PureDOOM and Lua, each fetched first, at most 1 % over the reference numbers it holds
 criteria     fast   a report: the readability criteria of metrics/criteria_linux.json, the delta against the base's and the sample's freshness; red only when the capture is missing or unreadable
 pp-oracle-full lane the token oracle's full set, `--pp6 --full` (the fast set, gcc-torture, Lua, PureDOOM, chibicc, the Rust checkout's projects, every list of compare/pp/corpus/), each corpus fetched by its fetch.sh first, every list line naming a unit of the set (--check-lists); budget 1800 s
 parser-ab    lane   the RD parser and the LR grammar over one preprocessing per unit, `compare/parse/ab.das -- --quiet --corpus <c>` for fixtures, types-fixtures, converter-fixtures, c-testsuite, gcc-torture, lua, doom, chibicc, chibicc-tests, projects (the Rust checkout's) and csmith (the ratchet's seeds, generated) under linux, each unit under its lane's flags, and `--dialect msvc` for types-fixtures, c-testsuite and gcc-torture, each fetched first and run 200 units (csmith 50) to a das process: every unit's tree, end cursor, typedef table, side tables, error and prefix alike, every unit not EQUAL listed with its message; budget 3600 s
@@ -164,6 +165,16 @@ gate_criteria() {
     out=$(das metrics/criteria.das -- --report --delta-ref "$base" 2>&1); rc=$?
     echo "$out"
     [ $rc = 0 ] && pass criteria || fail criteria "metrics/criteria_linux.json is missing or unreadable: run scripts/run_criteria.sh"
+}
+gate_parse_counts() {
+    local f out rc
+    [ -n "$(git diff --name-only "$base" -- ':(glob)frontend/*.das' frontend/tests/_parse_counts.das VERSIONS.md)" ] || { skipped parse-counts "no frontend/*.das and no pin changed"; return 0; }
+    for f in lua/fetch.sh doom/fetch.sh; do
+        "$f" >/dev/null || { fail parse-counts "$f cannot fetch its corpus at the VERSIONS.md pin"; return 1; }
+    done
+    out=$(DAS_LOG_LEVEL=info das frontend/tests/_parse_counts.das 2>&1); rc=$?
+    echo "$out" | tail -8
+    [ $rc = 0 ] && pass parse-counts || fail parse-counts "a parser does over 1 % more work per token than frontend/tests/_parse_counts.das holds, or a unit is refused: take the added calls out, or write the new numbers there with the reason in the commit message"
 }
 gate_pp_oracle() {
     suites/c_testsuite/fetch.sh >/dev/null || { fail pp-oracle "suites/c_testsuite/fetch.sh cannot put c-testsuite at its pin"; return 1; }
@@ -419,7 +430,7 @@ gate_tests() {
     local msg; msg=$(printf '%s; ' "${reasons[@]}")
     fail tests "${msg%; }"
 }
-fast=(env native untracked format lint shortcut compile ast-verify md-ascii review-md pp-oracle criteria)
+fast=(env native untracked format lint shortcut compile ast-verify md-ascii review-md pp-oracle parse-counts criteria)
 red=0
 if { [ $full = 1 ] || [ ${#only[@]} -gt 0 ]; } && wants tests; then
     check_suite_timeouts || { echo "preflight: red"; exit 1; }
