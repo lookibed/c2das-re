@@ -9,7 +9,8 @@ lives outside `frontend/` (`ARCHITECTURE.md` section 1).
 ## 1. File charters
 
 - `folds/fold_probes.das` - the module: the axis tables as data (`INT_TYPES`, `FLOAT_TYPES`,
-  `A1_CASES`, `A3_CASES`, `SITES`, `LINKAGES`, `FORMS`, `MODES`, `NESTS`), the probes without a
+  `A1_CASES`, `A3_CASES`, `SITES`, `LINKAGES`, `FORMS`, `MODES`, `NESTS`,
+  `ARM_FORMS`, `CONDITION_SITES`), the probes without a
   native reference (`undefined_edge`, `no_reference`, `reference_ids`,
   `no_reference_lines`, `refusals`), a probe's id and C
   (`probe_id`, `probe_c`, `unit_c`), the slice (`slice`, `select_probes`), the runs of a unit
@@ -37,8 +38,8 @@ A probe is one kernel at one value of every axis that applies to it. Its functio
 | S source (A3) | `double`, `float`, `long double` (64 bits) |
 | B site | `if`, `if` over the kernel plus the witness, a value, an automatic initializer (plain, list, designated), a compound literal, `while`, `do`, `for`, `?:`, each operand of `&&` and `\|\|`, `!`, `switch`; the constant contexts: a case label, an enumerator, an array bound, a block-scope and a file-scope static initializer, `_Static_assert` |
 | C linkage | external, static, static inline, extern inline, C99 inline with a later extern declaration, `__attribute__((used))`, `[[gnu::used]]`, `used` on an earlier declaration |
-| I leaf form | a literal, a macro, an enumerator, a const object defined before and after the function, a const local with a run-time initializer, parentheses, a comma, `?:` |
-| H mode | no pragma, FE_UPWARD at file scope, FE_DOWNWARD, FE_TOWARDZERO, FE_DYNAMIC, FENV_ACCESS ON, FE_UPWARD at the body's start, FE_UPWARD after the probe functions |
+| I leaf form | a literal, a macro, an enumerator, a const object defined before and after the function, a const local with a run-time initializer, parentheses, a comma, `?:`; the leaf plus a `?:` whose dead arm holds `(int)1e100` or `2147483647 + 1` or a const object defined after the function, plus that object under `sizeof`, plus `0 && (1 / 0)`, plus a live arm holding `(int)1e100` or `2147483647 + 1` masked by `& 0` |
+| H mode | no pragma, FE_UPWARD at file scope, FE_DOWNWARD, FE_TOWARDZERO, FE_DYNAMIC, FENV_ACCESS ON, FE_UPWARD at the body's start, FE_UPWARD after the probe functions, FE_UPWARD at file scope spelled across a line splice (`FENV_<backslash><newline>ROUND`) |
 | N nesting | none, one `__builtin_constant_p`, two; an inner call (A3 only): the edge leaf `L` as `(L + __builtin_constant_p(fold_v))`, alone (`inner`) and under one outer call (`constant_p_inner`) |
 
 An A1 kernel's edge leaf holds a witness `W`: the literal 1 under no pragma, else
@@ -60,7 +61,19 @@ path), declared on the line of `fold_zero` so that a diagnostic names the same u
 without it. The call is 0 and a folded argument still folds: clang answers 1 for
 `constant_p_inner` at every site, kernel and type, and an `inner` kernel at a constant context has the
 plain conversion's value; at a run-time site, and as an array bound (a VLA), an `inner` kernel runs
-at run time. The table header names the slice, every axis's values, the probe count, the count of
+at run time.
+
+Each added form of axis I keeps the leaf's value (`(L + (0 ? ... : 0))`, a live arm `& 0`), so a
+kernel's edge stays where the literal puts it. To clang a dead arm, a later object in a dead arm or
+under `sizeof` and the short circuit are the literal leaf: it folds the condition where it folds the
+literal's; a live arm stops the fold. A fold is visible only where the folded witness (1) and the
+run (0) answer apart: at every condition site for `a1.log_not`, at `if_plus_witness` for
+`a3.neg_half` (an A3 kernel holds no witness, the site adds it). These two witness cases take the
+forms `ARM_FORMS` (the literal, the later object read and the added forms) at every condition site
+(`CONDITION_SITES`: `if`, `if_plus_witness`, `while`, `do`, `for`, `?:`, the left operand of `&&`
+and `||`) under FE_UPWARD at file scope and at every mode at their witness site, and the literal
+at every condition site under the spliced pragma. A unit holds one mode, so the units of the
+spliced pragma hold no contiguous `FENV_ROUND`: no probe id names it. The table header names the slice, every axis's values, the probe count, the count of
 lines without a native reference and each dumper's refusals among them (`refused A: <n>, C: <n>`),
 the dumpers' commit, the clang version and the machine minutes.
 
@@ -107,7 +120,9 @@ LLVM's: an operation folded to `poison`, or an instruction executed on the hardw
 evaluates the kernel itself, which is a reference, at a site of the class `constant` (case label,
 enumerator, static initializers, `_Static_assert`) and at the classes the case's `folds` names
 (an initializer list item, an array bound, the argument of an outer `__builtin_constant_p`; an inner
-call alone folds nothing). An A1 edge
+call alone folds nothing). A form holding an undefined operation clang leaves to run time (the
+form's `undefined`: the live arm's `(int)1e100`, a conversion executed on the hardware or folded to
+`poison`) has no reference at a site that is no constant context, whatever the kernel. An A1 edge
 holds the witness, which is 0 at run time under every pragma, so it is reached at run time under
 no pragma only; near_bound's leaf folds into range under the downward and toward-zero modes
 (`defined_modes`). Signed overflow and a left shift of a negative value or into the sign bit are

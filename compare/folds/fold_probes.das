@@ -98,7 +98,8 @@ let A3_CASES <- [Case(name = "in_max", leaf_ty = "$S", leaf = "($S)(0x1p$E - 0x1
 //! A value of axis B, C, I or H: C text before the probe's function (`pre`), its head or the code
 //! in its body (`text`), after it (`post`); `int_only` where the text needs an integer; a site's
 //! class `evaluation`: `constant` where clang evaluates the kernel, `initializer` and `bound` where
-//! it does for the kernels whose `folds` name the class, run time else.
+//! it does for the kernels whose `folds` name the class, run time else; `undefined` a form holding an
+//! undefined operation clang leaves to run time.
 struct AxisValue {
     name : string
     pre : string
@@ -106,6 +107,7 @@ struct AxisValue {
     post : string
     int_only : bool
     evaluation : string
+    undefined : bool
 }
 
 //! Axis B: `@K` the kernel, `@C` its truth `((@K) > 0)`, `@R` the result's type, `@N` the probe's
@@ -153,7 +155,20 @@ let FORMS <- [AxisValue(name = "literal", text = "@L"),
     AxisValue(name = "const_local_runtime", text = "l_@N"),
     AxisValue(name = "parens", text = "((@L))"),
     AxisValue(name = "comma", text = "(0, @L)"),
-    AxisValue(name = "conditional", text = "(1 ? @L : (@LT)0)")]
+    AxisValue(name = "conditional", text = "(1 ? @L : (@LT)0)"),
+    AxisValue(name = "dead_float_to_int", text = "(@L + (0 ? (int)1e100 : 0))"),
+    AxisValue(name = "dead_overflow", text = "(@L + (0 ? 2147483647 + 1 : 0))"),
+    AxisValue(name = "dead_later", pre = "extern const int L_@N;", text = "(@L + (0 ? L_@N : 0))", post = "const int L_@N = 7;"),
+    AxisValue(name = "sizeof_later", pre = "extern const int L_@N;", text = "(@L + (sizeof(L_@N) != sizeof(int)))", post = "const int L_@N = 7;"),
+    AxisValue(name = "short_circuit", text = "(@L + (0 && (1 / 0)))"),
+    AxisValue(name = "live_float_to_int", text = "(@L + ((1 ? (int)1e100 : 0) & 0))", undefined = true),
+    AxisValue(name = "live_overflow", text = "(@L + ((1 ? 2147483647 + 1 : 0) & 0))")]
+
+//! The forms the witness cases take at every condition site and mode: the literal, the later object
+//! read, and the `?:` with a dead or live arm, the later object unevaluated, the short circuit.
+let ARM_FORMS <- ["literal", "const_after", "dead_float_to_int", "dead_overflow", "dead_later", "sizeof_later", "short_circuit", "live_float_to_int", "live_overflow"]
+
+let CONDITION_SITES <- ["if", "if_plus_witness", "while", "do", "for", "ternary", "and_left", "or_left"]
 
 //! Axis H: `pre` at the unit's top, `text` at the body's start, `post` after the probe functions;
 //! the witness `W` is 1 under `none` and `WITNESS` (1 folded upward or downward, 0 at run time) else.
@@ -164,7 +179,8 @@ let MODES <- [AxisValue(name = "none"),
     AxisValue(name = "dynamic_file", pre = "#pragma STDC FENV_ROUND FE_DYNAMIC"),
     AxisValue(name = "access_on_file", pre = "#pragma STDC FENV_ACCESS ON"),
     AxisValue(name = "upward_block", text = "#pragma STDC FENV_ROUND FE_UPWARD"),
-    AxisValue(name = "upward_after", post = "#pragma STDC FENV_ROUND FE_UPWARD")]
+    AxisValue(name = "upward_after", post = "#pragma STDC FENV_ROUND FE_UPWARD"),
+    AxisValue(name = "upward_spliced", pre = "#pragma STDC FENV_\\\nROUND FE_UPWARD")]
 
 let WITNESS = "(int)(1.0 / 3 * 3 != 1)"
 
@@ -194,9 +210,10 @@ struct Probe {
     nest : int
 }
 
-def private site_index(name : string) : int {
-    for (s, i in SITES, count()) {
-        return i if (s.name == name)
+// the index of the value named `name` among `values`
+def private value_index(values : array<AxisValue>; name : string) : int {
+    for (v, i in values, count()) {
+        return i if (v.name == name)
     }
     return -1
 }
@@ -270,13 +287,15 @@ def undefined_edge(p : Probe) : bool {
 //! Whether native has no reference for the probe: its edge is undefined (`undefined_edge`) and clang
 //! leaves it to run time - the site is no constant context, and no initializer, bound or nest where
 //! clang's evaluator folds the kernel (`folds`); an edge holding the witness is reached at run time
-//! under no pragma only; the mode is none of the kernel's `defined_modes`.
+//! under no pragma only; the mode is none of the kernel's `defined_modes`. A form holding an undefined
+//! operation (`undefined`) has no reference at a site that is no constant context.
 [arch(at="../ARCHITECTURE_FOLDS.md#no-reference")]
 def no_reference(p : Probe) : bool {
     let evaluation = SITES[p.site].evaluation
     let folded = evaluation == "constant" || (!empty(evaluation) && holds(p.kcase.folds, evaluation)) || (NESTS[p.nest].outer > 0 && holds(p.kcase.folds, "constant_p"))
     let witness_off = find(p.kcase.leaf, "W") >= 0 && MODES[p.mode].name != "none"
-    return undefined_edge(p) && !folded && !witness_off && !holds(p.kcase.defined_modes, MODES[p.mode].name)
+    let edge = undefined_edge(p) && !folded && !witness_off && !holds(p.kcase.defined_modes, MODES[p.mode].name)
+    return edge || (FORMS[p.form].undefined && evaluation != "constant")
 }
 
 //! The ids of `probes` with a native reference: the gate's denominator.
@@ -298,11 +317,38 @@ def private inner_call_points(family : string; c : Case; every_type : bool) : ar
     return <- points
 }
 
+// the family's witness case (a1 log_not, a3 neg_half: its condition answers apart folded and run) at
+// type int, nothing for another case: each form of `ARM_FORMS` at every condition site under
+// upward_file and at every mode at the witness site (a1 `if`, a3 `if_plus_witness`), and the literal at
+// every condition site under upward_spliced
+def private witness_points(family : string; c : Case) : array<Probe> {
+    var points : array<Probe>
+    if (c.name != (family == "a1" ? "log_not" : "neg_half")) {
+        return <- points
+    }
+    let witness = family == "a1" ? "if" : "if_plus_witness"
+    let up = value_index(MODES, "upward_file")
+    points |> reserve(length(ARM_FORMS) * (length(CONDITION_SITES) + length(MODES)) + length(CONDITION_SITES))
+    for (f in ARM_FORMS) {
+        let form = value_index(FORMS, f)
+        for (s in CONDITION_SITES) {
+            points |> push(Probe(family = family, kcase = c, ty = "int", src = "double", site = value_index(SITES, s), form = form, mode = up))
+        }
+        for (m in range(length(MODES))) {
+            points |> push(Probe(family = family, kcase = c, ty = "int", src = "double", site = value_index(SITES, witness), form = form, mode = m))
+        }
+    }
+    let spliced = value_index(MODES, "upward_spliced")
+    points |> push_from([for (s in CONDITION_SITES); Probe(family = family, kcase = c, ty = "int", src = "double", site = value_index(SITES, s), mode = spliced)])
+    return <- points
+}
+
 //! The family's slice: each case at the defaults (index 0, type int, source double) with every
 //! applicable axis taken through all its values one at a time, plus the pairs B x C and B x H for
 //! two undefined cases of the family, the pair N x M at the case label for every case, and each N
 //! value with an inner call at every constant context (a `constant` or `bound` site), at type int
-//! for every case and at every type for the two cases.
+//! for every case and at every type for the two cases, and the witness case's forms, sites and modes
+//! (`witness_points`).
 [arch(at="../ARCHITECTURE_FOLDS.md#slice")]
 def slice(family : string) : array<Probe> {
     var probes : array<Probe>
@@ -316,7 +362,7 @@ def slice(family : string) : array<Probe> {
     }
     let pair_cases <- family == "a1" ? ["add_ovf", "neg_min"] : ["nan_div", "neg_one_half"]
     let types <- [for (t in INT_TYPES); t.name]
-    let case_label = site_index("case_label")
+    let case_label = value_index(SITES, "case_label")
     for (c in cases) {
         let base = Probe(family = family, kcase = c, ty = "int", src = "double")
         var inscope points : array<Probe>
@@ -327,7 +373,7 @@ def slice(family : string) : array<Probe> {
                 points |> push(Probe(family = family, kcase = c, ty = ty, src = "double", site = case_label, nest = n))
             }
         }
-        points |> push_from(inner_call_points(family, c, pair_cases |> has_value(c.name)))
+        points |> push_from(inner_call_points(family, c, pair_cases |> has_value(c.name)), witness_points(family, c))
         if (family == "a3") {
             for (s in FLOAT_TYPES) {
                 points |> push(Probe(family = family, kcase = c, ty = "int", src = s))
@@ -691,7 +737,7 @@ def table_header(families : array<string>; count, undefined, refused_a, refused_
     let axes <- [("A", cases), ("M", join([for (t in INT_TYPES); t.name], ", ")), ("S", join(FLOAT_TYPES, ", ")),
         ("B", join([for (v in SITES); v.name], " ")), ("C", join([for (v in LINKAGES); v.name], " ")), ("I", join([for (v in FORMS); v.name], " ")),
         ("H", join([for (v in MODES); v.name], " ")), ("N", join([for (v in NESTS); v.name], " "))]
-    let slice_line = "# slice: families {join(families, " ")}; each case at the defaults (the first value of each axis, M int, S double) with each axis through all its values; pairs B x C and B x H for a1.add_ovf a1.neg_min a3.nan_div a3.neg_one_half; pair N x M at b=case_label (n=none included); N inner and constant_p_inner (a3 only) at every constant context (b=case_label enumerator array_bound static_block static_file static_assert) at M int, and at every M for a3.nan_div a3.neg_one_half\n"
+    let slice_line = "# slice: families {join(families, " ")}; each case at the defaults (the first value of each axis, M int, S double) with each axis through all its values; pairs B x C and B x H for a1.add_ovf a1.neg_min a3.nan_div a3.neg_one_half; pair N x M at b=case_label (n=none included); N inner and constant_p_inner (a3 only) at every constant context (b=case_label enumerator array_bound static_block static_file static_assert) at M int, and at every M for a3.nan_div a3.neg_one_half; witness cases a1.log_not (b=if) a3.neg_half (b=if_plus_witness): I literal const_after dead_* sizeof_later short_circuit live_* x every condition site (b=if if_plus_witness while do for ternary and_left or_left) at h=upward_file and x every H at the witness site, and the condition sites at h=upward_spliced\n"
     let axis_lines = join([for (a in axes); "# axis {a._0}: {a._1}\n"], "")
     return slice_line + axis_lines + "# probes: {count}; no native reference: {undefined} (refused A: {refused_a}, C: {refused_c}); dumpers' commit: {commit}; clang: {clang}; minutes: {tenths(minutes)}\n# id | axis values | native | A | C | verdict\n"
 }
