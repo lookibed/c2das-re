@@ -16,7 +16,7 @@ def private ids_of(probes : array<Probe>) : array<string> => [for (p in probes);
 
 [test(description = "each family's slice holds a fixed count of distinct ids, and no integer-only site or form takes a floating kernel or leaf")]
 def test_slice(t : T?) {
-    for (family, want in ["a1", "a3"], [2290, 2566]) {
+    for (family, want in ["a1", "a3"], [2612, 2878]) {
         var inscope probes <- slice(family)
         t |> equal(length(probes), want)
         var inscope seen <- {for (id in ids_of(probes)); id => true}
@@ -41,10 +41,10 @@ def test_slice(t : T?) {
 
 [test(description = "the selection takes every probe of the named families with no filter, and only the ids holding the filter with one")]
 def test_select_probes(t : T?) {
-    t |> equal(length(select_probes(["a1", "a3"], "")), 2290 + 2566)
-    t |> equal(length(select_probes(["a3"], "")), 2566)
+    t |> equal(length(select_probes(["a1", "a3"], "")), 2612 + 2878)
+    t |> equal(length(select_probes(["a3"], "")), 2878)
     let some <- select_probes(["a1"], "a1.add_ovf.int.if.external")
-    t |> equal(length(some), 18)
+    t |> equal(length(some), 26)
     for (id in ids_of(some)) {
         t |> success(find(id, "a1.add_ovf.int.if.external") >= 0, id)
     }
@@ -349,7 +349,7 @@ def test_no_reference(t : T?) {
     t |> success(!undefined_at(t, "a3", "a3.nan_div.int.double.if.external.literal.none.constant_p_inner"))
     t |> success(!undefined_at(t, "a3", "a3.nan_div.int.double.case_label.external.literal.none.inner"))
     t |> success(undefined_at(t, "a3", "a3.nan_div.int.double.array_bound.external.literal.none.inner"))
-    t |> equal(length([for (p in select_probes(["a1", "a3"], "")); p; where no_reference(p)]), 919)
+    t |> equal(length([for (p in select_probes(["a1", "a3"], "")); p; where no_reference(p)]), 1095)
 }
 
 [test(description = "a probe without a native reference is NO-REFERENCE-AGREE when the dumpers' cells are equal and NO-REFERENCE-SPLIT else, keeps its cells, and keeps the ordinary verdict where native rejects or a reference exists")]
@@ -444,5 +444,82 @@ def test_native_inner_unit(t : T?) {
     t |> success(!res.failed, res.text)
     for (id in ids_of(probes)) {
         t |> equal(res.values?[id] ?? "", "v 1", id)
+    }
+}
+
+[test(description = "the witness cases take the arm forms at every condition site under upward_file and at every mode at their witness site, and the literal under upward_spliced; another case does not, and the pair cases take upward_spliced at every site")]
+def test_witness_slice(t : T?) {
+    let a1 <- ids_of(slice("a1"))
+    let a3 <- ids_of(slice("a3"))
+    t |> success(a1 |> has_value("a1.log_not.int.while.external.sizeof_later.upward_file.none"))
+    t |> success(a1 |> has_value("a1.log_not.int.if.external.live_overflow.access_on_file.none"))
+    t |> success(a1 |> has_value("a1.log_not.int.or_left.external.literal.upward_spliced.none"))
+    t |> success(a3 |> has_value("a3.neg_half.int.double.if_plus_witness.external.dead_later.upward_file.none"))
+    t |> success(a3 |> has_value("a3.neg_half.int.double.if_plus_witness.external.short_circuit.upward_spliced.none"))
+    t |> success(!(a3 |> has_value("a3.neg_half.int.double.while.external.dead_later.downward_file.none")))
+    t |> success(!(a1 |> has_value("a1.add_in.int.while.external.dead_later.upward_file.none")))
+    t |> success(!(a1 |> has_value("a1.add_in.int.while.external.literal.upward_spliced.none")))
+    t |> success(a1 |> has_value("a1.add_in.int.if.external.dead_overflow.none.none"))
+    t |> success(a1 |> has_value("a1.add_ovf.int.while.external.literal.upward_spliced.none"))
+}
+
+[test(description = "a form holding an undefined operation has no reference at a run-time site and keeps one at a constant context; the masked live overflow and the dead arm keep the literal's rule")]
+def test_no_reference_forms(t : T?) {
+    t |> success(undefined_at(t, "a1", "a1.log_not.int.if.external.live_float_to_int.upward_file.none"))
+    t |> success(!undefined_at(t, "a1", "a1.log_not.int.if.external.live_overflow.upward_file.none"))
+    t |> success(!undefined_at(t, "a1", "a1.log_not.int.if.external.dead_float_to_int.upward_file.none"))
+    t |> success(undefined_at(t, "a1", "a1.div_zero.int.if.external.dead_float_to_int.none.none"))
+    var constant = probe_named("a1", "a1.log_not.int.if.external.live_float_to_int.upward_file.none")
+    for (s, i in SITES, count()) {
+        if (s.name == "case_label") {
+            constant.site = i
+        }
+    }
+    t |> success(!no_reference(constant))
+}
+
+// the probes of the family's slice whose ids are `ids`, in that order
+def private probes_named(family : string; ids : array<string>) : array<Probe> => <- [for (id in ids); probe_named(family, id)]
+
+// a unit of `probes` built by the pinned clang under the test folder as `name`, and its run
+def private native_of(name : string; probes : array<Probe>) : UnitRun {
+    mkdir_rec(WORK)
+    let path = get_full_file_name(path_join(WORK, name))
+    fopen(path, "wb") $(f) {
+        fwrite(f, unit_c(probes))
+    }
+    return <- native_unit(path)
+}
+
+[test(description = "the witness case's arm forms through the pinned clang under upward_file: the dead arms, the unevaluated later object, the short circuit and the later object read fold as the literal does (2), the live overflow is no fold (1)")]
+def test_native_arm_unit(t : T?) {
+    let forms <- ["literal", "const_after", "dead_float_to_int", "dead_overflow", "dead_later", "sizeof_later", "short_circuit", "live_overflow"]
+    let ids <- [for (f in forms); "a1.log_not.int.if.external.{f}.upward_file.none"]
+    let res <- native_of("arm.c", probes_named("a1", ids))
+    t |> success(!res.failed, res.text)
+    for (id, f in ids, forms) {
+        t |> equal(res.values?[id] ?? "", f == "live_overflow" ? "v 1" : "v 2", id)
+    }
+}
+
+[test(description = "a unit of upward_spliced probes holds the pragma across a line splice and no contiguous FENV_ROUND, and clang answers each as under upward_file; a unit of upward_file probes spells it")]
+def test_spliced_unit(t : T?) {
+    let sites <- ["if", "while", "ternary", "and_left"]
+    let spliced <- probes_named("a1", [for (s in sites); "a1.log_not.int.{s}.external.literal.upward_spliced.none"])
+    let plain <- probes_named("a1", [for (s in sites); "a1.log_not.int.{s}.external.literal.upward_file.none"])
+    let text = unit_c(spliced)
+    t |> success(find(text, "FENV_ROUND") < 0, text)
+    t |> success(find(text, "#pragma STDC FENV_\\\nROUND FE_UPWARD\n") >= 0, text)
+    t |> success(find(unit_c(plain), "FENV_ROUND") >= 0)
+    var both : array<Probe>
+    both |> push_from(spliced)
+    both |> push_from(plain)
+    let units <- group_units(both, 100, {"" => true})
+    t |> equal(length(units), 2)
+    let rs <- native_of("spliced.c", spliced)
+    let rp <- native_of("plain.c", plain)
+    t |> success(!rs.failed && !rp.failed, rs.text)
+    for (s, ps, pp in sites, spliced, plain) {
+        t |> equal(rs.values?[probe_id(ps)] ?? "", rp.values?[probe_id(pp)] ?? "x", s)
     }
 }
