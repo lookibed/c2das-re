@@ -3051,31 +3051,44 @@ def c_lr_labelled(var cp : CParser; n : int; c : CLrToken; s : int) : int {
     return end >= 0 ? c_lr_ends(cp, n, end) : c_lr_closed(cp, n, c)
 }
 
-//! Node `n` returned, marked open (`CParser.open_nodes`) when its closer `r` is a prefix's end, as
-//! the RD parser's `closing` marks it.
+//! Node `n` returned, marked open (`CParser.open_nodes`) when its closer `r` is a prefix's end - not
+//! past an error - as the RD parser's `closing` marks it.
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
 def c_lr_closing(var cp : CParser; r : CLrToken; n : int) : int {
-    if (c_lr_at_prefix_end(cp, r)) {
+    if (c_lr_at_prefix_end(cp, r) && !cp.failed) {
         cp.open_nodes[n] = true
     }
     return c_lr_closed(cp, n, r)
 }
 
 //! The binary operation `a` `t` `b`; where `b` is the open operand list a prefix's end cut
-//! (`END_OPERAND`), `a` joins it first instead, as the RD parser's `cut_operands` gathers the
-//! operands waiting on their operators into one open call.
+//! (`END_OPERAND`), `a` joins it instead (`open_call_joined`).
 [arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
 def c_lr_binary(var cp : CParser; a : int; t : CLrToken; b : int) : int {
-    if (b >= 0 && cp.ast.nodes[b].kind == CNode.CALL && key_exists(cp.open_nodes, b) && cp.unit.toks[cp.ast.nodes[b].tok].kind == int(CTok.EOF)) {
-        let first = cp.ast.nodes[b].a
-        if (first >= 0) {
-            cp.ast.nodes[first].next = cp.ast.nodes[b].b
-            cp.ast.nodes[b].b = first
-        }
-        cp.ast.nodes[b].a = a
-        return b
+    if (b >= 0 && cp.ast.nodes[b].kind == CNode.CALL && cp.unit.toks[cp.ast.nodes[b].tok].kind == int(CTok.EOF)) {
+        return open_call_joined(cp, b, a)
     }
     return c_lr_node(cp, CNode.BINARY, c_lr_start(cp, a), t.kind, a, b, t.index)
+}
+
+//! The open call `n` with operand `a` put before those it holds, as the RD parser's `cut_operands`
+//! gathers the operands waiting on their operators: its depth counted over them all and bounded, and
+//! the call no longer marked open once that refuses it
+[cold_path, arch(at="ARCHITECTURE_GRAMMAR.md#c-lr-prefix")]
+def private open_call_joined(var cp : CParser; n, a : int) : int {
+    let first = cp.ast.nodes[n].a
+    if (first >= 0) {
+        cp.ast.nodes[first].next = cp.ast.nodes[n].b
+        cp.ast.nodes[n].b = first
+    }
+    cp.ast.nodes[n].a = a
+    let depth = c_expr_depth(cp.ast, CNode.CALL, a, cp.ast.nodes[n].b, -1)
+    cp.ast.nodes[n].depth = depth
+    if (depth > C_MAX_EXPR_DEPTH) {
+        c_expr_too_deep(cp, CNode.CALL, cp.ast.nodes[n].tok, -1)
+        cp.open_nodes |> erase(n)
+    }
+    return n
 }
 
 //! Token `r` is a prefix's end the grammar reads as a closer.
@@ -3624,7 +3637,7 @@ def private prefix_array_closed(var lx : CLrLexer) {
 def c_lr_array(var cp : CParser; at, inner : int; a : int4) : int {
     let n = c_lr_node(cp, CNode.D_ARRAY, at, a.y & 3, inner, a.w, a.z)
     cp.ast.nodes[n].d = a.x
-    if ((a.y & 8) != 0) {
+    if ((a.y & 8) != 0 && !cp.failed) {
         cp.open_nodes[n] = true
     }
     return n

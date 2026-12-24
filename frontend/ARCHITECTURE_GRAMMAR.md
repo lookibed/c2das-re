@@ -235,15 +235,17 @@ end stands right after a declaration's specifiers, they end there as at any othe
 (`specs_end`), so a list with no type specifier is read as the RD parser reads it; inside a specifier's
 parentheses - `_Alignas(`, `typeof(` - such a list ends there too (`untyped_at_end`).
 `END_OPERAND` is the empty open call `cut_operands` makes; a binary operator over one makes no
-node but puts its left operand first in the call (`c_lr_binary`), so the operands waiting on their
-operators gather in one open call as in the RD parser, and `END_CUT` makes the call over the
-condition. The rules of a call, a subscript, a parenthesised expression, an initializer list and an
-array declarator mark their node in `open_nodes` when their closer is the end (`c_lr_closing`,
-`c_lr_at_prefix_end`), as `closing` does. The new terminals are reachable only from the hook, so
-outside a prefix the grammar reads what it read before. Neither parser marks a node open past an
-error - the RD parser's `closing` and `cut_operands` mark nothing once it has failed - so a re-read
-that fails at the end, after a unary operator, a cast or an initializer item's designators, keeps
-the open nodes marked before its error.
+node but puts its left operand first in the call (`c_lr_binary`, `open_call_joined`), so the operands waiting on
+their operators gather in one open call as in the RD parser, and `END_CUT` makes the call over the
+condition. Each operand put in the call counts its depth again over all it holds
+(`ARCHITECTURE_PARSER.md#c-expression-depth`), so the call and the nodes over it have the RD parser's depths, and a
+call too deep is refused at the end. The rules of a call, a subscript, a parenthesised expression, an initializer list
+and an array declarator mark their node in `open_nodes` when their closer is the end (`c_lr_closing`,
+`c_lr_at_prefix_end`), as `closing` does. The new terminals are reachable only from the hook, so outside a prefix the
+grammar reads what it read before. Neither parser marks a node open past an error - the RD parser's `closing` and
+`cut_operands` and the grammar's `c_lr_closing` and `c_lr_array` mark nothing once it has failed, and
+`open_call_joined` unmarks the call it refuses - so a re-read that fails at the end, after a unary operator, a cast or
+an initializer item's designators, keeps the open nodes marked before its error.
 
 ## Statements in the grammar {#c-lr-statements}
 
