@@ -391,3 +391,23 @@ def test_contract_errors(t : T?) {
 def test_contract_refusals(t : T?) {
     refused_rows(t, REFUSAL_ROWS)
 }
+
+[test(description = "a unit whose complete part is too deep to re-read before its error: each parser backend gives the parse error, not the builder's of the undeclared name before it (clang's first), which only the re-read finds")]
+def test_contract_deep_prefix(t : T?) {
+    let head = "struct N \{ struct N *n; int v; \};\nint g(int);\nint f(struct N *p) \{ return "
+    for (row in fixed_array(
+            ("p{repeat("->n", 510)}->v + zz * @", "3:1571"),
+            ("{repeat("(", 200)}zz{repeat("->n", 511)} + @", "3:1767"),
+            ("{repeat("(1+", 253)}zz{repeat("->n", 400)} + @", "3:1993"),
+            ("zz + @", ""))) {
+        for (parser in each(CParserKind.RD)) {
+            var p : CParser
+            open_text(p, "{head}{row._0}; \}\n")
+            let u = c_unit_by(p, parser)
+            var r = new CIr
+            c_ir_open(*r, target_lp64_linux(), "")
+            let want = empty(row._1) ? "builder: t.c:3:29: use of undeclared identifier 'zz'" : "parser: t.c:{row._1}: expected expression"
+            t |> equal(c_ir_unit_error(*r, p, u, parser), want, "{parser}: {row._1}")
+        }
+    }
+}

@@ -1038,17 +1038,27 @@ let private PREFIX_ROWS = fixed_array(
     "int f(void) \{ x =", "int f(void) \{ do x; while (1",
     "int f(void) \{ int g", "int f(void) \{ int i = 0; int g(int *p)", "int f(void) \{ int a[] = \{", "int f(void) \{ struct S \{ int a", "typedef", "static", "const", "typedef int", "int f(void) \{ typedef")
 
-// `text` read as a prefix by the RD parser or the LR grammar, in `decls`' form
-def private prefix_decls(text : string; lr : bool) : string {
+// every node with a depth as `kind@tok:depth`, sorted
+def private depth_dump(ast : CAst) : string {
+    var words <- [for (n in ast.nodes); "{n.kind}@{n.tok}:{n.depth}"; where n.depth > 0]
+    sort(words)
+    return join(words, " ")
+}
+
+// `text` read as a prefix by the RD parser or the LR grammar, one declaration in `decls`' form or
+// the `whole` unit, with every node's depth
+def private prefix_decls(text : string; lr : bool; whole : bool = false) : string {
     var p : CLrParser
     opened(p.lexer.cp, text, false)
     p.lexer.cp.prefix = true
-    let d = lr ? c_lr_declaration(p) : c_declaration(p.lexer.cp)
+    let d = (whole ? (lr ? c_lr_unit(p) : c_unit(p.lexer.cp))
+        : lr ? c_lr_declaration(p) : c_declaration(p.lexer.cp))
     let side = c_side_dump(p.lexer.cp)
-    return p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}" : "pos={p.lexer.cp.pos}\n{c_tree_dump(p.lexer.cp.ast, d)}\n{side}"
+    return (p.lexer.cp.failed ? "error: {p.lexer.cp.err}\n{side}"
+        : "pos={p.lexer.cp.pos}\n{c_tree_dump(p.lexer.cp.ast, d)}\n{depth_dump(p.lexer.cp.ast)}\n{side}")
 }
 
-[test(description = "declarations read as a prefix the end closes: the LR entry equals the RD parser - the tree, the open nodes, the cursor and the side tables")]
+[test(description = "declarations read as a prefix the end closes: the LR entry equals the RD parser - the tree, each node's depth, the open nodes, the cursor and the side tables")]
 def test_lr_decl_prefix(t : T?) {
     var equal_rows = 0
     var refused = 0
@@ -1064,4 +1074,122 @@ def test_lr_decl_prefix(t : T?) {
         t |> success(rd == lr, text)
     }
     to_log(LOG_INFO, "S5-COUNT prefix {equal_rows}/{length(PREFIX_ROWS)} accepted={length(PREFIX_ROWS) - refused} refused={refused}\n")
+}
+
+// a member chain `k` nodes deep
+def private chain(k : int) : string => "p{repeat("->n", k - 1)}"
+
+// cut declarations, each with the place the depth refusal stands at, another error whole, or "CALL@tok:depth" of
+// the open call where it is taken
+def private depth_rows() : array<tuple<string; string>> {
+    var rows <- [
+        ("int x = {chain(510)} +", "CALL@1023:511"), ("int x = {chain(511)} +", "CALL@1025:512"), ("int x = {chain(512)} +", "1:1545"),
+        ("int x = {chain(510)} ?", "CALL@1023:511"), ("int x = {chain(511)} ?", "CALL@1025:512"), ("int x = {chain(512)} ?", "1:1545"),
+        // each operand of the call counts, whichever joins last
+        ("int x = a + b[1] *", "CALL@10:3"), ("int x = (a + {chain(511)} *", "1:9"), ("int x = (a || {chain(511)} && c |", "1:9"),
+        ("int x = a || a && a | a ^ a & {chain(512)} == a < a << a + a *", "1:1585"),
+        ("int x = {chain(512)} || a && a | a ^ a & a == a < a << a + a *", "1:1585"),
+        ("int x = a || a && a | a ^ a & a == a < a << a + a *", "CALL@23:2"),
+        // a node over the call, at its own place
+        ("int x = (a+{chain(510)} +", "1:9"), ("int x = {repeat("(", 100)}{chain(500)} +", "1:97"), ("int x = (a, {chain(511)} +", "1:11"),
+        ("int x = (a, {chain(510)} +", "1:9"), ("int x = c = {chain(511)} +", "1:11"), ("int x = c += {chain(511)} *", "1:11"),
+        ("int x = c ? b : {chain(511)} +", "1:9"), ("int x = c ? b : {chain(510)} +", "CALL@1027:511"),
+        ("int x = c ? b : {chain(511)} ?", "1:9"), ("int x = c ? b : {chain(512)} ?", "1:1553"),
+        // another token wanted after the call
+        ("int x = c ? {chain(512)} +", "1:1549"), ("int x = c ? a +", "1:16: expected ':'"), ("int x[] = \{ [{chain(512)} +", "1:1550"),
+        ("int x[] = \{ [1 ... {chain(512)} +", "1:1556"), ("int x __attribute__((aligned({chain(512)} +", "1:1566"),
+        ("int x __attribute__((aligned({chain(511)} +", "1:1563: expected ')'"),
+        // an operation reduced before the cut
+        ("int x = {chain(511)} * q +", "1:1546"), ("int x = {chain(512)} * q +", "1:1544"),
+        ("int x = a{repeat(" + a", 511)} +", "1:2056"), ("int x = a{repeat(" + a", 511)} *", "CALL@1027:512"),
+        // a deep operand outside the call, and the count started again in an initializer list
+        ("int x = f({chain(511)}, b +", "CALL@1029:2"), ("int x = f({chain(512)}, b +", "1:9"), ("int x = f((T)\{ {chain(511)} +", "CALL@1031:512"),
+        // no call holding an operand is made
+        ("int x = {chain(512)} + -", "1:1547: expected expression"), ("int x = {chain(512)} + (T)", "1:1549: expected expression"),
+        ("int x = {chain(512)} + sizeof", "1:1552: expected expression"), ("int x = {chain(511)} + (", "CALL@1026:1"),
+        ("int x = {chain(512)} + (", "1:1544"), ("int x = {chain(512)}(", "1:9"), ("int x = {chain(512)}[", "1:9"),
+        ("int x = {chain(512)} + 1e", "1:1547: exponent has no digits"),
+        // each place an expression stands in
+        ("int x[] = \{ {chain(512)} +", "1:1549"), ("struct S x = \{ .a = {chain(512)} +", "1:1557"), ("int a[{chain(512)} +", "1:1543"),
+        ("int f(int a[{chain(512)} +", "1:1549"), ("struct S \{ int a : {chain(512)} +", "1:1556"), ("enum E \{ A = {chain(512)} +", "1:1550"),
+        ("_Static_assert({chain(512)} +", "1:1552"), ("typeof({chain(512)} +", "1:1544"), ("_Alignas({chain(512)} +", "1:1546"),
+        ("int x = b +c, y = {chain(512)} +", "1:1555"),
+        // short ones
+        ("int x = a + b * c +", "CALL@9:4"), ("int x = f(g(a +", "CALL@9:2"), ("int x = c ? b : d +", "CALL@9:2"),
+        ("int x = (T)a +", "CALL@8:3"), ("int x = (a, b +", "CALL@8:2")]
+    let ops = fixed_array("*", "/", "%", "+", "-", "<<", ">>", "<", ">", "<=", ">=", "==", "!=", "&", "^", "|", "&&", "||")
+    rows |> reserve(length(rows) + length(ops))
+    for (op in ops) {
+        rows |> push(("int x = {chain(512)} {op}", "1:{1544 + length(op)}"))
+    }
+    return <- rows
+}
+
+// cut units, in `depth_rows`' form, `zz`'s 908 nodes deep, then complete ones
+def private depth_unit_rows() : array<tuple<string; string>> {
+    let f = "int f(int c) \{ "
+    var rows <- [
+        ("{f}asm goto(\"nop\" : : : : l); l: c = {chain(512)} +", "1:20: asm goto is not parsed"),
+        ("{f}c = {chain(509)} + (\{ {chain(511)} +", "CALL@2051:512"),
+        ("int f(struct N *p) \{ return {repeat("(1+", 253)}zz{repeat("->n", 400)} +", "1:622"),
+        ("int f(struct N *p) \{ return {chain(511)}->v + 1; \}", "1:1564"),
+        ("int f(struct N *p) \{ return {repeat("(1+", 250)}{chain(511)}->v + 1{repeat(")", 250)}; \}", "1:778"),
+        ("int f(int c) \{ switch (c) \{ case {repeat("1 + ", 512)}1: ; \} \}", "1:2080")]
+    let sites = fixed_array("switch (c) \{ case ", "switch (c) \{ case 1 ... ", "c = __builtin_va_arg(", "for (", "for (; ", "for (;; ",
+        "for (int i = ", "if (", "switch (", "do c; while (", "l: ", "return ", "c = (\{ ", "asm(\"\" : \"=r\"(", "asm(\"\" : : \"r\"(")
+    rows |> reserve(length(rows) + length(sites) + 1)
+    for (site in sites) {
+        rows |> push(("{f}{site}{chain(512)} +", "1:{length(f) + length(site) + 1537}"))
+    }
+    rows |> push(("int f(a) int a; \{ return {chain(512)} +", "1:1562"))
+    return <- rows
+}
+
+def private check_depth_rows(t : T?; rows : array<tuple<string; string>>; whole : bool) {
+    let refusal = "an expression deeper than 512 levels is not converted (a converter limit: clang accepts it)"
+    for (row in rows) {
+        let rd = prefix_decls(row._0, false, whole)
+        let name = length(row._0) > 60 ? "{slice(row._0, 0, 60)}.. {length(row._0)}" : row._0
+        if (starts_with(row._1, "CALL")) {
+            t |> success(find(rd, " {row._1} ") >= 0 || find(rd, "\n{row._1} ") >= 0, "{name}: {row._1}")
+        } else {
+            let want = find(row._1, ": ") >= 0 ? row._1 : "{row._1}: {refusal}"
+            t |> equal("error: t.c:{want}", slice(rd, 0, find(rd, "\n")), name)
+        }
+        t |> success(prefix_decls(row._0, true, whole) == rd, "{name}: the LR grammar")
+    }
+}
+
+[test(description = "the depth of the open call a prefix's end makes of the waiting operands: 512 taken and 513 refused at the end, a node over it refused at its own place, in both parsers alike, each node's depth and the open nodes included")]
+def test_prefix_cut_depth(t : T?) {
+    var inscope rows <- depth_rows()
+    check_depth_rows(t, rows, false)
+}
+
+[test(description = "as `test_prefix_cut_depth`, in a function's body: every statement that holds an expression, a tree 908 nodes deep, and complete expressions past the bound")]
+def test_prefix_cut_depth_units(t : T?) {
+    var inscope rows <- depth_unit_rows()
+    check_depth_rows(t, rows, true)
+}
+
+// the reading of the unit `text` and of its prefix (`c_reading_dump`)
+def private unit_reading(text : string; lr : bool) : string {
+    var p : CParser
+    var mem = new PpMemoryProvider()
+    mem->add("t.c", text)
+    c_parser_open_source(p, mem, "t.c", array<string>(), array<string>())
+    let u = lr ? c_lr_unit_of(p) : c_unit(p)
+    return c_reading_dump(p, u, false) $(var q) => lr ? c_lr_unit_of(q) : c_unit(q)
+}
+
+[test(description = "a unit whose prefix is refused for its depth, at the end of the text, a parenthesis or a macro's token: no prefix tree, and the LR grammar's reading equals the RD parser's, the open nodes left by the refused prefix included")]
+def test_prefix_depth_reading(t : T?) {
+    for (row in [("int x = {chain(512)} + @;", "1:1548"), ("int x = {chain(512)} ? @;", "1:1548"), ("int x = {chain(512)}( @;", "1:9"),
+            ("int x = ({chain(511)} + @;", "1:9"), ("int a[{chain(512)} + @];", "1:1547"),
+            ("#define OPEN (a +\n#define D {chain(510)}\nint x = OPEN D + @;", "3:9")]) {
+        let rd = unit_reading(row._0, false)
+        let name = "{slice(row._0, 0, 12)}.. {row._1}"
+        t |> success(find(rd, "prefix:\nnone\nerror: t.c:{row._1}: an expression deeper") >= 0, name)
+        t |> success(unit_reading(row._0, true) == rd, "{name}: the LR grammar")
+    }
 }
