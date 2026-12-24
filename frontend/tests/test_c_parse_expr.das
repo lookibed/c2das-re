@@ -454,10 +454,15 @@ def private chains(depth : int) : array<tuple<string; int>> {
         (("p{repeat("->n", depth - 1)}", 1537)), (("s{repeat(".m", depth - 1)}", 1025)), (("p{repeat("[0]", depth - 1)}", 1)),
         (("f{repeat("()", depth - 1)}", 1)), (("p{repeat("->n", 255)}{repeat(" + a", depth - 256)}", 1792)),
         (("sizeof (a{repeat(" + a", depth - 3)})", 1)), (("f(b, a{repeat(" + a", depth - 2)}, c)", 1)),
-        (("q[a{repeat(" + a", depth - 2)}]", 1)), (("b ? c : a{repeat(" + a", depth - 2)}", 1))]
+        (("q[a{repeat(" + a", depth - 2)}]", 1)), (("b ? c : a{repeat(" + a", depth - 2)}", 1)),
+        (("sizeof (T)\{1\}{repeat(" + a", depth - 2)}", 2055)), (("(_Alignof (int)){repeat(".m", depth - 2)}", 1038)),
+        (("((T)\{1\}){repeat(".m", depth - 2)}", 1030)), (("__extension__ a{repeat(" + a", depth - 2)}", 2057)),
+        (("__builtin_va_arg(v, int){repeat(" + a", depth - 2)}", 2066)), (("(__builtin_offsetof(T, m)){repeat(".m", depth - 2)}", 1048)),
+        (("(__builtin_types_compatible_p(int, int)){repeat(".m", depth - 2)}", 1062)), (("-(a{repeat(" + a", depth - 3)})", 1)),
+        (("(T)(a{repeat(" + a", depth - 3)})", 1)), (("x = a{repeat(" + a", depth - 2)}", 3)), (("(a{repeat(" + a", depth - 3)})++", 2044))]
 }
 
-[test(description = "an expression is at most C_MAX_EXPR_DEPTH (512) nodes deep: a left chain of `+`, `&&` or `,`, a postfix chain of `->`, `.`, subscripts or calls, a mixed one, and a sum that is a `sizeof`'s operand, a middle argument, a subscript or a conditional's last operand parse at 512 and are refused at 513, at the operator of the node that passes the bound (a member's name) or the first token of a node with none; a 5000-term sum is refused at the same token; an initializer list, adjacent string literals and an argument list are no depth")]
+[test(description = "an expression is at most C_MAX_EXPR_DEPTH (512) nodes deep: a left chain of `+`, `&&` or `,`, a postfix chain of `->`, `.`, subscripts or calls, a mixed one, and a sum that is a `sizeof`'s operand, a middle argument, a subscript or a conditional's last operand, a sum whose first operand is a `sizeof` of a compound literal, `__extension__` or `__builtin_va_arg`, and a member chain on a parenthesized `_Alignof` of a type, compound literal, `__builtin_offsetof` or `__builtin_types_compatible_p` (a sum's leaf operand would hide their depth of 1) and a parenthesized sum under a unary operator, a cast or a postfix `++`, or an assignment's right operand, parse at 512 and are refused at 513, at the operator of the node that passes the bound (a member's name) or the first token of a node with none; a 5000-term sum is refused at the same token; an initializer list, adjacent string literals and an argument list are no depth")]
 def test_expression_depth(t : T?) {
     let refusal = "an expression deeper than 512 levels is not converted (a converter limit: clang accepts it)"
     var deep <- chains(513)
