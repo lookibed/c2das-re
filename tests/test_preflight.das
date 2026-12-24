@@ -546,10 +546,10 @@ def test_ast_verify_gate_translator_stage(t : T?) {
 let private COUNTS_WATCHED = fixed_array("frontend/c_stand_in.das", "frontend/tests/_parse_counts.das", "VERSIONS.md")
 let private COUNTS_UNWATCHED = fixed_array("frontend/tests/test_stand_in.das", "frontend/ARCHITECTURE.md", "converter/stand_in.das")
 
-//! `--only parse-counts` over the uncommitted changes of the repository `repo`, `daslang` standing in for the binary that runs the counter, `fetches` for the corpus fetches
-def private parse_counts_gate(repo, daslang, fetches : string; var out : string&) : int {
-    let cmd = "PREFLIGHT_BASE=HEAD PREFLIGHT_PARSE_COUNTS_REPO=\"$1\" DASLANG=\"$2\" PREFLIGHT_PARSE_COUNTS_FETCHES=\"$3\" exec bash scripts/preflight.sh --only parse-counts 2>&1"
-    return run_and_capture(["bash", "-c", cmd, "gate", repo, daslang, fetches], out, 300.0)
+//! `--only parse-counts` over the uncommitted changes of the repository `repo`, `daslang` standing in for the binary that runs the counter, `fetches` for the corpus fetches, `base` the ref it is compared with, one this repository has too
+def private parse_counts_gate(repo, daslang, fetches : string; var out : string&; base : string = "HEAD") : int {
+    let cmd = "PREFLIGHT_BASE=\"$4\" PREFLIGHT_PARSE_COUNTS_REPO=\"$1\" DASLANG=\"$2\" PREFLIGHT_PARSE_COUNTS_FETCHES=\"$3\" exec bash scripts/preflight.sh --only parse-counts 2>&1"
+    return run_and_capture(["bash", "-c", cmd, "gate", repo, daslang, fetches, base], out, 300.0)
 }
 
 [test(description = "the parse-counts gate is skipped until a frontend/*.das, its counter or VERSIONS.md changes, then passes or fails with the counter's exit code, and a failed corpus fetch fails it before the counter runs", timeout = 600)]
@@ -600,6 +600,140 @@ def test_parse_counts_gate(t : T?) {
         t |> equal(rc, 1, out)
         t |> success(out |> contains("[FAIL] parse-counts - false cannot fetch its corpus at the VERSIONS.md pin"), out)
         t |> success(!(out |> contains("_parse_counts.das\n")), out)
+    }
+    rmdir_rec(dir)
+}
+
+let private COUNTS_LR = "\"doom lr\" => (13.25lf, 270.5lf)"
+
+//! a counter's source holding the `REFERENCE` entries `entries` and the limit `rise`
+def private counts_source(entries, rise : string) : string =>
+    "let RISE = {rise}\nlet REFERENCE <- \{\n    {entries}\n\}\n"
+
+//! commits `entries` and `rise` as the counter's in the repository `repo` under `message`
+def private commit_counts(t : T?; repo, entries, message : string; rise : string = "1.01lf") {
+    mkdir_rec(path_join(repo, "frontend/tests"))
+    fwrite(path_join(repo, "frontend/tests/_parse_counts.das"), counts_source(entries, rise))
+    let git = "cd \"$1\" && git add -A && git -c user.name=stand-in -c user.email=stand-in@example.invalid -c commit.gpgsign=false commit -q -m \"$2\" 2>&1"
+    var out : string
+    let rc = run_and_capture(["bash", "-c", git, "git", repo, message], out, 60.0)
+    t |> equal(rc, 0, out)
+}
+
+def private counts_git(t : T?; repo, command : string) {
+    var out : string
+    let rc = run_and_capture(["bash", "-c", "cd \"$1\" && {command} 2>&1", "git", repo], out, 60.0)
+    t |> equal(rc, 0, out)
+}
+
+let private COUNTS_BEFORE = "\"doom rd\" => (14.00lf, 50.00lf), {COUNTS_LR}"
+let private COUNTS_REFUSAL = "[FAIL] parse-counts - RISE or a REFERENCE number of frontend/tests/_parse_counts.das is raised, or a key added or removed (above): take the added work out, or write a line 'parse-counts-raise: <reason>' in a commit message of the branch and the same line in the PR body\n"
+
+//! a scratch repository whose `start` tag and `origin/main` hold a counter with `COUNTS_BEFORE`
+def private counts_repo(t : T?) : string {
+    var dir_error : string
+    let dir = create_temp_directory("c2das_preflight_parse_reference", dir_error)
+    t |> equal(dir_error, "")
+    counts_git(t, dir, "git init -q")
+    commit_counts(t, dir, COUNTS_BEFORE, "base")
+    counts_git(t, dir, "git tag start && git update-ref refs/remotes/origin/main start")
+    return dir
+}
+
+//! the gate's output over one commit of `entries` and `rise` on `start`, its exit code `want`
+def private counts_over_start(t : T?; dir, entries, message : string; want : int; rise : string = "1.01lf") : string {
+    counts_git(t, dir, "git reset -q --hard start")
+    commit_counts(t, dir, entries, message, rise)
+    var out : string
+    let rc = parse_counts_gate(dir, "echo", "true", out, "origin/main")
+    t |> equal(rc, want, out)
+    t |> equal(out |> contains("[PASS] parse-counts\n"), want == 0, out)
+    to_log(LOG_INFO, "{message}:\n{out}\n")
+    return out
+}
+
+[test(description = "the parse-counts gate prints each REFERENCE entry that differs from the merge base, and a raised number or a key added or removed fails it unless a commit of the branch has a parse-counts-raise line with a reason", timeout = 600)]
+def test_parse_counts_reference(t : T?) {
+    let dir = counts_repo(t)
+    let raised = "\"doom rd\" => (14.00lf, 55.00lf), {COUNTS_LR}"
+    let raised_line = "REFERENCE doom rd: entries 14.00 -> 14.00 (+0.00 %), statements 50.00 -> 55.00 (+10.00 %) RAISED\n"
+    t |> run("a table whose numbers stay prints no entry and passes") @(t : T?) {
+        let out = counts_over_start(t, dir, "{COUNTS_LR},\n    \"doom rd\" => (14.0lf, 50.0lf) // \"old rd\" => (1.0lf, 1.0lf)", "respelled", 0)
+        t |> success(!(out |> contains("REFERENCE ")), out)
+    }
+    t |> run("a lowered number is printed and passes") @(t : T?) {
+        let out = counts_over_start(t, dir, "\"doom rd\" => (14.00lf, 45.00lf), {COUNTS_LR}", "lowered", 0)
+        t |> success(out |> contains("REFERENCE doom rd: entries 14.00 -> 14.00 (+0.00 %), statements 50.00 -> 45.00 (-10.00 %)\n"), out)
+        t |> success(!(out |> contains("REFERENCE doom lr")), out)
+    }
+    t |> run("a raised number is printed and fails") @(t : T?) {
+        let out = counts_over_start(t, dir, raised, "raised", 1)
+        t |> success(out |> contains(raised_line), out)
+        t |> success(out |> contains(COUNTS_REFUSAL), out)
+    }
+    t |> run("either number raised by any amount fails, the other lowered") @(t : T?) {
+        let out = counts_over_start(t, dir, "\"doom rd\" => (14.01lf, 40.00lf), {COUNTS_LR}", "raised a little", 1)
+        t |> success(out |> contains("entries 14.00 -> 14.01 (+0.07 %), statements 50.00 -> 40.00 (-20.00 %) RAISED\n"), out)
+    }
+    t |> run("a line with no reason, or not at the start of a line, justifies nothing") @(t : T?) {
+        counts_over_start(t, dir, raised, "raised\n\nparse-counts-raise:", 1)
+        counts_over_start(t, dir, raised, "raised\n\nsee parse-counts-raise: a reason", 1)
+    }
+    t |> run("a raised number with its reason in a commit is printed and passes") @(t : T?) {
+        let out = counts_over_start(t, dir, raised, "raised\n\nparse-counts-raise: a depth per node", 0)
+        t |> success(out |> contains(raised_line), out)
+        t |> success(out |> contains("\nparse-counts-raise: a depth per node\n"), out)
+    }
+    t |> run("a removed key fails") @(t : T?) {
+        let out = counts_over_start(t, dir, COUNTS_LR, "removed", 1)
+        t |> success(out |> contains("REFERENCE doom rd: REMOVED, was entries 14.00, statements 50.00\n"), out)
+        t |> success(out |> contains(COUNTS_REFUSAL), out)
+    }
+    t |> run("an added key fails, and passes with its reason") @(t : T?) {
+        let added = "{COUNTS_BEFORE}, \"lua rd\" => (15.0lf, 60.0lf)"
+        let added_line = "REFERENCE lua rd: ADDED, entries 15.0, statements 60.0, no number at the merge base to compare with\n"
+        let out = counts_over_start(t, dir, added, "added", 1)
+        t |> success(out |> contains(added_line), out)
+        t |> success(out |> contains(COUNTS_REFUSAL), out)
+        let reasoned = counts_over_start(t, dir, added, "added\n\nparse-counts-raise: a new corpus", 0)
+        t |> success(reasoned |> contains(added_line), reasoned)
+    }
+    rmdir_rec(dir)
+}
+
+[test(description = "the parse-counts gate holds RISE as it holds a REFERENCE number, compares with the merge base and not the base's tip, and takes every key as added when the merge base has no counter", timeout = 600)]
+def test_parse_counts_limit_and_base(t : T?) {
+    let dir = counts_repo(t)
+    t |> run("a raised RISE fails, and passes with its reason; a lowered one passes; one the gate cannot read fails") @(t : T?) {
+        let out = counts_over_start(t, dir, COUNTS_BEFORE, "RISE raised", 1, "1.02lf")
+        t |> success(out |> contains("RISE: 1.01 -> 1.02 (+0.99 %) RAISED\n"), out)
+        t |> success(out |> contains(COUNTS_REFUSAL), out)
+        counts_over_start(t, dir, COUNTS_BEFORE, "RISE raised\n\nparse-counts-raise: a noisy counter", 0, "1.02lf")
+        let lowered = counts_over_start(t, dir, COUNTS_BEFORE, "RISE lowered", 0, "1.005lf")
+        t |> success(lowered |> contains("RISE: 1.01 -> 1.005 (-0.50 %)\n"), lowered)
+        let unread = counts_over_start(t, dir, COUNTS_BEFORE, "RISE computed", 1, "1.01lf * 2.0lf")
+        t |> success(unread |> contains("RISE: REMOVED, was 1.01\n"), unread)
+    }
+    t |> run("a number the base lowered after the branch left it is no raise of the branch") @(t : T?) {
+        counts_git(t, dir, "git reset -q --hard start && git checkout -q -b moved")
+        commit_counts(t, dir, "\"doom rd\" => (14.00lf, 45.00lf), {COUNTS_LR}", "lowered on the base")
+        counts_git(t, dir, "git update-ref refs/remotes/origin/main moved && git checkout -q -b behind start")
+        var out : string
+        let rc = parse_counts_gate(dir, "echo", "true", out, "origin/main")
+        t |> equal(rc, 0, out)
+        t |> success(!(out |> contains("REFERENCE ")), out)
+        t |> success(out |> contains("[PASS] parse-counts\n"), out)
+    }
+    t |> run("with no counter at the merge base every key is added") @(t : T?) {
+        counts_git(t, dir, "git checkout -q -b bare start && git rm -q frontend/tests/_parse_counts.das && git -c user.name=stand-in -c user.email=stand-in@example.invalid -c commit.gpgsign=false commit -q -m bare && git update-ref refs/remotes/origin/main bare")
+        commit_counts(t, dir, COUNTS_BEFORE, "the first table")
+        var out : string
+        let rc = parse_counts_gate(dir, "echo", "true", out, "origin/main")
+        t |> equal(rc, 1, out)
+        for (key in ["RISE", "REFERENCE doom rd", "REFERENCE doom lr"]) {
+            t |> success(out |> contains("{key}: ADDED, "), out)
+        }
+        t |> success(out |> contains(COUNTS_REFUSAL), out)
     }
     rmdir_rec(dir)
 }
