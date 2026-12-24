@@ -224,7 +224,7 @@ fit.
 The walks after the parser (record names, builder, C-IR, emitter) take a frame per node, and a chain of binary or
 postfix operators opens no nesting level, so an expression's depth, the nodes on its longest path to a leaf, is
 bounded: `C_MAX_EXPR_DEPTH`, 512. A node carries its own (`CNodeRec.depth`, `c_expr_depth`, spliced into both parsers'
-node makers, so it adds no call): for an expression one more than its deepest operand or list item, else 0, so a
+node makers, so it adds no call; the RD parser's `node` gives a leaf 1 by its kind alone and `expr_node` (`quick_node` for a frequent kind) makes every expression with operands, so `node` stays one push the inliner splices): for an expression one more than its deepest operand or list item, else 0, so a
 statement, a type name or an initializer list restarts it. Past it the node is the first error, `an expression deeper than 512 levels is not converted (a converter limit: clang accepts
 it)`, at its operator (a member's name), else its first token; the nesting bound, met on the way down, comes first.
 

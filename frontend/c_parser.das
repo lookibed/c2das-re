@@ -995,26 +995,33 @@ def private leave(var p : CParser) {
 }
 
 //! a new node of `kind` from token `tok` to the token before the cursor, its `last` unless the
-//! caller sets it; a frequent expression with operands is made by `expr_node` itself, one call fewer
+//! caller sets it: a leaf expression 1 deep, any other kind but an expression with operands 0;
+//! an expression with operands is `expr_node`'s, so this one stays small enough to splice
 [arch(at="ARCHITECTURE_PARSER.md#c-expression-depth")]
 def private node(var p : CParser; kind : CNode; tok : int; op : int = 0; a : int = -1; b : int = -1; c : int = -1) : int {
-    let fields = EXPR_FIELDS[int(kind)]
-    return expr_node(p, kind, tok, op, a, b, c) if (fields > 1)
-    return pushed(p, kind, tok, op, a, b, c, fields)
+    p.ast.nodes |> push(unsafe(CNodeRec(uninitialized kind = kind, op = op, a = a, b = b, c = c, d = -1, next = -1, tok = tok, last = c_node_has_last(kind) ? p.pos - 1 : -1, depth = int(kind) <= int(CNode.FUNC_NAME) ? 1 : 0)))
+    return length(p.ast.nodes) - 1
 }
 
-//! `node` for a kind with operands: its depth is counted and bounded
+//! `node` for a kind with operands: its depth is counted and bounded (a frequent kind's is `quick_node`'s)
 [arch(at="ARCHITECTURE_PARSER.md#c-expression-depth")]
 def private expr_node(var p : CParser; kind : CNode; tok, op, a : int; b : int = -1; c : int = -1) : int {
     let depth = c_expr_depth(p.ast, kind, a, b, c)
     if (depth > C_MAX_EXPR_DEPTH) {
         c_expr_too_deep(p, kind, tok, c)
     }
-    return pushed(p, kind, tok, op, a, b, c, depth)
+    p.ast.nodes |> push(unsafe(CNodeRec(uninitialized kind = kind, op = op, a = a, b = b, c = c, d = -1, next = -1, tok = tok, last = c_node_has_last(kind) ? p.pos - 1 : -1, depth = depth)))
+    return length(p.ast.nodes) - 1
 }
 
-[inline]
-def private pushed(var p : CParser; kind : CNode; tok, op, a, b, c, depth : int) : int {
+//! `expr_node` for a frequent kind whose operand nodes are `a` and, with `two`, `b`: one more than
+//! the deeper one's depth, read with no `EXPR_FIELDS` lookup
+[arch(at="ARCHITECTURE_PARSER.md#c-expression-depth")]
+def private quick_node(var p : CParser; kind : CNode; tok, op, a, b, c : int; two : bool) : int {
+    let depth = max(a >= 0 ? p.ast.nodes[a].depth : 0, two && b >= 0 ? p.ast.nodes[b].depth : 0) + 1
+    if (depth > C_MAX_EXPR_DEPTH) {
+        c_expr_too_deep(p, kind, tok, c)
+    }
     p.ast.nodes |> push(unsafe(CNodeRec(uninitialized kind = kind, op = op, a = a, b = b, c = c, d = -1, next = -1, tok = tok, last = c_node_has_last(kind) ? p.pos - 1 : -1, depth = depth)))
     return length(p.ast.nodes) - 1
 }
@@ -2225,7 +2232,7 @@ def private postfix(var p : CParser; first : int) : int {
         let k = kind(p)
         if (accept(p, CTok.LBRACKET)) {
             let index = c_expression(p)
-            lhs = closing(p, CTok.RBRACKET, expr_node(p, CNode.INDEX, at, 0, lhs, index))
+            lhs = closing(p, CTok.RBRACKET, quick_node(p, CNode.INDEX, at, 0, lhs, index, -1, true))
         } elif (accept(p, CTok.LPAREN)) {
             var args = CList()
             if (kind(p) != int(CTok.RPAREN)) {
@@ -2243,10 +2250,10 @@ def private postfix(var p : CParser; first : int) : int {
             }
             let name = sym(p)
             p.pos++
-            lhs = expr_node(p, CNode.MEMBER, at, k, lhs, name, p.pos - 1)
+            lhs = quick_node(p, CNode.MEMBER, at, k, lhs, name, p.pos - 1, false)
         } elif (k == int(CTok.INC) || k == int(CTok.DEC)) {
             p.pos++
-            lhs = expr_node(p, CNode.POSTFIX, at, k, lhs, -1, p.pos - 1)
+            lhs = quick_node(p, CNode.POSTFIX, at, k, lhs, -1, p.pos - 1, false)
         } else {
             break
         }
@@ -2257,7 +2264,7 @@ def private postfix(var p : CParser; first : int) : int {
 //! `(T){...}` after its type name `t`, the cursor at `{`; postfix operators may follow it
 def private compound_literal(var p : CParser; at, t : int) : int {
     let list = init_list(p)
-    return postfix(p, node(p, CNode.COMPOUND_LITERAL, at, 0, t, list))
+    return postfix(p, expr_node(p, CNode.COMPOUND_LITERAL, at, 0, t, list))
 }
 
 //! `__builtin_offsetof(T, member-designator)`, the cursor past the keyword
@@ -2278,7 +2285,7 @@ def private offsetof_expr(var p : CParser; at : int) : int {
     p.pos++
     c_append(p.ast, path, designators(p, false))
     take(p, CTok.RPAREN)
-    return node(p, CNode.OFFSETOF, at, 0, t, path.head)
+    return expr_node(p, CNode.OFFSETOF, at, 0, t, path.head)
 }
 
 def private primary(var p : CParser) : int {
@@ -2302,7 +2309,7 @@ def private primary(var p : CParser) : int {
         }
         p.pos++
         let e = c_expression(p)
-        return closing(p, CTok.RPAREN, expr_node(p, CNode.PAREN, at, 0, e))
+        return closing(p, CTok.RPAREN, quick_node(p, CNode.PAREN, at, 0, e, -1, -1, false))
     } elif (k == int(CTok.VA_ARG)) {
         p.pos++
         take(p, CTok.LPAREN)
@@ -2310,7 +2317,7 @@ def private primary(var p : CParser) : int {
         take(p, CTok.COMMA, "expected ','")
         let t = c_type_name(p)
         take_plain(p, CTok.RPAREN)
-        return node(p, CNode.VA_ARG, at, 0, e, t)
+        return expr_node(p, CNode.VA_ARG, at, 0, e, t)
     } elif (k == int(CTok.OFFSETOF)) {
         p.pos++
         return offsetof_expr(p, at)
@@ -2321,7 +2328,7 @@ def private primary(var p : CParser) : int {
         take(p, CTok.COMMA, "expected ')'")
         let second = c_type_name(p)
         take(p, CTok.RPAREN)
-        return node(p, CNode.TYPES_COMPATIBLE, at, 0, first, second)
+        return expr_node(p, CNode.TYPES_COMPATIBLE, at, 0, first, second)
     }
     let what = refused_word(k)
     if (!empty(what)) {
@@ -2364,13 +2371,13 @@ def private size_or_align(var p : CParser; at, k : int) : int {
                 stop(p, postfix)
                 return -1
             }
-            return node(p, is_size ? CNode.SIZEOF_TYPE : CNode.ALIGNOF_TYPE, at, op, t)
+            return expr_node(p, is_size ? CNode.SIZEOF_TYPE : CNode.ALIGNOF_TYPE, at, op, t)
         }
         let lit = compound_literal(p, lp, t)
-        return node(p, is_size ? CNode.SIZEOF_EXPR : CNode.ALIGNOF_EXPR, at, op, lit)
+        return expr_node(p, is_size ? CNode.SIZEOF_EXPR : CNode.ALIGNOF_EXPR, at, op, lit)
     }
     let e = unary(p)
-    return node(p, is_size ? CNode.SIZEOF_EXPR : CNode.ALIGNOF_EXPR, at, op, e)
+    return expr_node(p, is_size ? CNode.SIZEOF_EXPR : CNode.ALIGNOF_EXPR, at, op, e)
 }
 
 //! `k` starts a unary expression by a prefix operator or keyword
@@ -2413,16 +2420,16 @@ def private unary(var p : CParser) : int {
     var n = -1
     if (k == int(CTok.INC) || k == int(CTok.DEC)) {
         p.pos++
-        n = expr_node(p, CNode.UNARY, at, k, unary(p))
+        n = quick_node(p, CNode.UNARY, at, k, unary(p), -1, -1, false)
     } elif (k != int(CTok.SIZEOF) && k != int(CTok.ALIGNOF) && k != int(CTok.GNU_ALIGNOF) && k != int(CTok.EXTENSION)) {
         p.pos++
-        n = expr_node(p, CNode.UNARY, at, k, cast_expr(p))
+        n = quick_node(p, CNode.UNARY, at, k, cast_expr(p), -1, -1, false)
     } elif (k == int(CTok.SIZEOF) || k == int(CTok.ALIGNOF) || k == int(CTok.GNU_ALIGNOF)) {
         p.pos++
         n = size_or_align(p, at, k)
     } else {
         p.pos++
-        n = node(p, CNode.EXTENSION, at, 0, cast_expr(p))
+        n = expr_node(p, CNode.EXTENSION, at, 0, cast_expr(p))
     }
     leave(p)
     return n
@@ -2442,7 +2449,7 @@ def private cast_expr(var p : CParser) : int {
     if (kind(p) == int(CTok.LBRACE)) {
         n = compound_literal(p, at, t)
     } else {
-        n = expr_node(p, CNode.CAST, at, 0, t, cast_expr(p))
+        n = quick_node(p, CNode.CAST, at, 0, t, cast_expr(p), -1, true)
     }
     leave(p)
     return n
@@ -2480,7 +2487,7 @@ def private reduce(var p : CParser) {
     let at = p.operators[length(p.operators) - 1]
     p.operators |> pop()
     p.operands |> pop()
-    let n = expr_node(p, CNode.BINARY, start_of(p, lhs), p.unit.toks[at].kind, lhs, rhs, at)
+    let n = quick_node(p, CNode.BINARY, start_of(p, lhs), p.unit.toks[at].kind, lhs, rhs, at, true)
     p.operands[top - 1] = n
 }
 
@@ -2497,7 +2504,7 @@ def private cut_operands(var p : CParser; waiting : array<int>) : int {
     for (i in range(1, length(waiting))) {
         c_append(p.ast, rest, waiting[i])
     }
-    let n = node(p, CNode.CALL, p.pos, 0, empty(waiting) ? -1 : waiting[0], rest.head)
+    let n = expr_node(p, CNode.CALL, p.pos, 0, empty(waiting) ? -1 : waiting[0], rest.head)
     if (!p.failed) {
         p.open_nodes[n] = true
     }
@@ -2574,7 +2581,7 @@ def c_assignment(var p : CParser) : int {
         let at = p.pos
         p.pos++
         let rhs = c_assignment(p)
-        n = expr_node(p, CNode.ASSIGN, start_of(p, n), k, n, rhs, at)
+        n = quick_node(p, CNode.ASSIGN, start_of(p, n), k, n, rhs, at, true)
     }
     leave(p)
     return n
@@ -2586,7 +2593,7 @@ def c_expression(var p : CParser) : int {
     while (!p.failed && accept(p, CTok.COMMA)) {
         let at = p.pos - 1
         let rhs = c_assignment(p)
-        lhs = expr_node(p, CNode.BINARY, start_of(p, lhs), int(CTok.COMMA), lhs, rhs, at)
+        lhs = quick_node(p, CNode.BINARY, start_of(p, lhs), int(CTok.COMMA), lhs, rhs, at, true)
     }
     return lhs
 }
