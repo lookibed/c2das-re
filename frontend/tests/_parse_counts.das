@@ -16,11 +16,12 @@ require ../../doom/doom_sources.das
 //! on a rise over `RISE`. Run from the repository root by preflight's `parse-counts` gate. A call
 //! the inliner stops splicing, or one more call per node, shows here and in no driver count.
 
-//! The highest rise taken, one percent.
+//! The highest rise taken, one percent. The gate treats a raised one as a raised `REFERENCE` number.
 let RISE = 1.01lf
 
-//! Per corpus and parser, the entries and the statements per token. A change that means to raise one
-//! writes the printed number here and gives its reason in the commit message.
+//! Per corpus and parser, the entries and the statements per token. The gate prints each number that
+//! differs from the merge base's; a raised number, or a key added or removed, fails it unless a commit
+//! message of the branch has a line `parse-counts-raise: <reason>`, which the PR body repeats.
 let REFERENCE <- {
     "doom rd" => (14.2212lf, 61.1048lf), "doom lr" => (13.2575lf, 270.8667lf),
     "lua rd" => (15.5075lf, 63.4049lf), "lua lr" => (14.1282lf, 265.6896lf)
