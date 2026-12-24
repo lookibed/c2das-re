@@ -144,7 +144,7 @@ def test_node_builders_set_every_field(t : T?) {
             }
         }
     }
-    t |> equal(builders, 6, "the uninitialized-form builder lines of c_ast.das, c_parser.das, c_lr.das and c_grammar.das")
+    t |> equal(builders, 8, "the uninitialized-form builder lines of c_ast.das, c_parser.das, c_lr.das and c_grammar.das")
 }
 
 // the string literals between double quotes on line `line`

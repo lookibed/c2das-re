@@ -22,8 +22,8 @@ let RISE = 1.01lf
 //! Per corpus and parser, the entries and the statements per token. A change that means to raise one
 //! writes the printed number here and gives its reason in the commit message.
 let REFERENCE <- {
-    "doom rd" => (14.2212lf, 61.1048lf), "doom lr" => (13.2575lf, 270.8667lf),
-    "lua rd" => (15.5075lf, 63.4049lf), "lua lr" => (14.1282lf, 265.6896lf)
+    "doom rd" => (14.2208lf, 56.3571lf), "doom lr" => (13.2575lf, 270.8667lf),
+    "lua rd" => (15.5070lf, 58.2719lf), "lua lr" => (14.1282lf, 265.6896lf)
 }
 
 // counts the function entries and the statements between `count_switch(true)` and `count_switch(false)`
