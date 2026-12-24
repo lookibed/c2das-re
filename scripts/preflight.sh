@@ -33,7 +33,7 @@ ast-verify   fast   -dry-run --ast-verify of every changed .das, web/translator/
 md-ascii     fast   no em-dash, arrow or ellipsis added to a rule document (docs/ is exempt: authored elsewhere)
 review-md    fast   the REVIEW.das gates of every folder the diff touches
 pp-oracle    fast   the token oracle's fast set, `compare/pp/run.das -- --pp6 --fast` (the fixtures, the own headers, c-testsuite, fetched by its fetch.sh, and the oracle's fixture lists): no unit differs from clang -E but those compare/pp/known_differences.txt lists with their difference and cause, each printed with its cause
-parse-counts fast   when frontend/*.das, its counter or VERSIONS.md changed: frontend/tests/_parse_counts.das, the function entries and executed statements per token of both parsers over PureDOOM and Lua, each fetched first, at most 1 % over the reference numbers it holds
+parse-counts fast   when frontend/*.das, its counter or VERSIONS.md changed: frontend/tests/_parse_counts.das, the function entries and executed statements per token of both parsers over PureDOOM and Lua, each fetched first, at most 1 % over the reference numbers it holds; first its RISE and every REFERENCE number the branch changed, old -> new, a raised one or an added or removed key red unless a commit of the branch has a line `parse-counts-raise: <reason>`
 criteria     fast   a report: the readability criteria of metrics/criteria_linux.json, the delta against the base's and the sample's freshness; red only when the capture is missing or unreadable
 pp-oracle-full lane the token oracle's full set, `--pp6 --full` (the fast set, gcc-torture, Lua, PureDOOM, chibicc, the Rust checkout's projects, every list of compare/pp/corpus/), each corpus fetched by its fetch.sh first, every list line naming a unit of the set (--check-lists); budget 1800 s
 parser-ab    lane   the RD parser and the LR grammar over one preprocessing per unit, `compare/parse/ab.das -- --quiet --corpus <c>` for fixtures, types-fixtures, converter-fixtures, c-testsuite, gcc-torture, lua, doom, chibicc, chibicc-tests, projects (the Rust checkout's) and csmith (the ratchet's seeds, generated) under linux, each unit under its lane's flags, and `--dialect msvc` for types-fixtures, c-testsuite and gcc-torture, each fetched first and run 200 units (csmith 50) to a das process: every unit's tree, end cursor, typedef table, side tables, error and prefix alike, every unit not EQUAL listed with its message; budget 3600 s
@@ -166,17 +166,50 @@ gate_criteria() {
     echo "$out"
     [ $rc = 0 ] && pass criteria || fail criteria "metrics/criteria_linux.json is missing or unreadable: run scripts/run_criteria.sh"
 }
-# PREFLIGHT_PARSE_COUNTS_REPO names the repository whose diff decides whether the counter runs (default this
-# one) and PREFLIGHT_PARSE_COUNTS_FETCHES replaces the fetches (a space between scripts), for a test of the gate
+# the counter's RISE and the entries of its REFERENCE table read from stdin, a `RISE|limit|` line and a
+# `REFERENCE key|entries|statements` line each
+parse_counts_table() {
+    local source; source=$(cat)
+    sed -nE 's:^[^/]*\bRISE *= *([0-9.]+)lf *(//.*)?$:RISE|\1|:p' <<< "$source"
+    sed -n '/REFERENCE *<-/,/^}/p' <<< "$source" | sed 's://.*::' | tr '\n' ' ' \
+        | grep -oE '"[^"]+" *=> *\( *[0-9.]+lf, *[0-9.]+lf *\)' | sed -E 's/"([^"]+)"[^(]*\( *([0-9.]+)lf, *([0-9.]+)lf *\)/REFERENCE \1|\2|\3/'
+}
+# prints RISE and each REFERENCE entry of the repository $1 that differ from the merge base; nonzero when
+# a number rose or a key is added (no number to compare it with) or gone, and no commit since the merge
+# base has a `parse-counts-raise: <reason>` line
+parse_counts_reference() {
+    local counter=frontend/tests/_parse_counts.das from reasons
+    from=$(git -C "$1" merge-base "$base" HEAD) || from="$base"
+    awk -F'|' '
+        function moved(a, b) { return a " -> " b sprintf(" (%+.2f %%)", a > 0 ? (b / a - 1) * 100 : 0) }
+        function shown(a, b) { return b == "" ? a : "entries " a ", statements " b }
+        side == "old" { first[$1] = $2; second[$1] = $3; keys[++n] = $1; next }
+        { seen[$1] = 1 }
+        !($1 in first) { red = 1; print $1 ": ADDED, " shown($2, $3) ", no number at the merge base to compare with"; next }
+        $2 + 0 != first[$1] + 0 || $3 + 0 != second[$1] + 0 {
+            up = $2 + 0 > first[$1] + 0 || $3 + 0 > second[$1] + 0
+            red = red || up
+            print $1 ": " shown(moved(first[$1], $2), $3 == "" ? "" : moved(second[$1], $3)) (up ? " RAISED" : "")
+        }
+        END {
+            for (i = 1; i <= n; i++) if (!(keys[i] in seen)) { red = 1; print keys[i] ": REMOVED, was " shown(first[keys[i]], second[keys[i]]) }
+            exit red
+        }' side=old <(git -C "$1" show "$from:$counter" 2>/dev/null | parse_counts_table) side=new <(parse_counts_table < "$1/$counter") && return 0
+    reasons=$(git -C "$1" log --format=%B "$from..HEAD" | grep -E '^parse-counts-raise: +[^[:space:]]') || return 1
+    echo "$reasons"
+}
+# PREFLIGHT_PARSE_COUNTS_REPO names the repository whose diff decides whether the counter runs and whose
+# RISE and REFERENCE are compared (default this one) and PREFLIGHT_PARSE_COUNTS_FETCHES replaces the fetches (a space between scripts), for a test of the gate
 gate_parse_counts() {
     local f out rc
     [ -n "$(git -C "${PREFLIGHT_PARSE_COUNTS_REPO:-.}" diff --name-only "$base" -- ':(glob)frontend/*.das' frontend/tests/_parse_counts.das VERSIONS.md)" ] || { skipped parse-counts "no frontend/*.das and no pin changed"; return 0; }
+    parse_counts_reference "${PREFLIGHT_PARSE_COUNTS_REPO:-.}" || { fail parse-counts "RISE or a REFERENCE number of frontend/tests/_parse_counts.das is raised, or a key added or removed (above): take the added work out, or write a line 'parse-counts-raise: <reason>' in a commit message of the branch and the same line in the PR body"; return 1; }
     for f in ${PREFLIGHT_PARSE_COUNTS_FETCHES-lua/fetch.sh doom/fetch.sh}; do
         "$f" >/dev/null || { fail parse-counts "$f cannot fetch its corpus at the VERSIONS.md pin"; return 1; }
     done
     out=$(DAS_LOG_LEVEL=info das frontend/tests/_parse_counts.das 2>&1); rc=$?
     echo "$out" | tail -8
-    [ $rc = 0 ] && pass parse-counts || fail parse-counts "a parser does over 1 % more work per token than frontend/tests/_parse_counts.das holds, or a unit is refused: take the added calls out, or write the new numbers there with the reason in the commit message"
+    [ $rc = 0 ] && pass parse-counts || fail parse-counts "a parser does over 1 % more work per token than frontend/tests/_parse_counts.das holds, or a unit is refused: take the added calls out, or write the new numbers there with a line 'parse-counts-raise: <reason>' in the commit message and the PR body"
 }
 gate_pp_oracle() {
     suites/c_testsuite/fetch.sh >/dev/null || { fail pp-oracle "suites/c_testsuite/fetch.sh cannot put c-testsuite at its pin"; return 1; }
