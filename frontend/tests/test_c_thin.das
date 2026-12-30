@@ -134,7 +134,9 @@ let private UNIT_ROWS = fixed_array(
     "void f(int a, int a);", "typedef int T = 1;", "int x[const 3];", "int x[*];", "void f(int a[*], int b[static 3], int c[const]);", "const x;", "int a", "int f(int a;", "",
     "int x = \{1\};", "int f(void) \{\}", "int x = (\{ 1; \});", "struct S \{ int a; \} s;", "enum \{ A \} a;", "int f(a, b);", "int x asm(\"y\");", "asm(\"\");",
     "__attribute__((unused)) int x;", "int x [[deprecated]];", "_Alignas(8) int x;", "#pragma pack(1)\nint x;", "#pragma whatever\nint x;", "unsigned char c =\n#embed \"one.bin\"\n;",
-    "int x = (int)\{1\};", "typedef int T; int x = sizeof(T)\{1\};", "__auto_type x = 1;", "int x = &&l;", "int x = \x01;")
+    "int x = (int)\{1\};", "typedef int T; int x = sizeof(T)\{1\};", "__auto_type x = 1;", "int x = &&l;", "int x = \x01;",
+    "int x = sizeof a[1] + sizeof f() + sizeof f(1, a)(2) + sizeof a.b + sizeof a->b + sizeof a++ + sizeof a-- + sizeof (a) + sizeof -a + sizeof sizeof a;",
+    "int x = _Alignof a[1] + __alignof__ a.b + _Alignof(int) * __alignof__(int [2]);", "int x = sizeof &&l;", "int x = _Alignof(int)\{1\};", "int x = ++(int)\{1\};", "int x = sizeof (int)1;")
 
 [test(description = "the scope and binding rows, the constructs at the class's border and each check of the mode's own helpers: equal to the RD parser's reading in the class, refused outside it")]
 def test_thin_units(t : T?) {
@@ -157,29 +159,39 @@ def test_thin_depth(t : T?) {
             ("int x = ", "__builtin_va_arg(", "a", ", int)", "", 255), ("int x = ", "__builtin_offsetof(struct S, a[", "0", "])", "", 255), ("int x = ", "sizeof(int [", "1", "])", "", 85),
             ("int x = ", "__builtin_types_compatible_p(typeof(", "1", "), int)", "", 127), ("", "typeof(", "int", ")", " x", 256), ("", "_Atomic(", "int", ")", " x", 256),
             ("int ", "*", "x", "", "", 256), ("int ", "(", "x", ")", "", 256), ("void x(int ", "(", "*", ")", ")", 254), ("int x[", "(", "1", ")", "]", 255), ("int x", "[]", "[1]", "", "", 300),
-            ("void x", "(int (*)", "(int)", ")", "", 255), ("void x", "(int y", "(int [1])", ")", "", 254)]) {
+            ("void x", "(int (*)", "(int)", ")", "", 255), ("void x", "(int y", "(int [1])", ")", "", 254),
+            ("int x = ", "a[", "1", "]", "", 255), ("int x = ", "f(a, ", "1", ")", "", 255), ("int x = ", "(a, ", "1", ")", "", 255), ("int x = ", "a[b, ", "1", "]", "", 255),
+            ("int x = ", "a ?: ", "1", "", "", 255), ("int x = ", "sizeof ", "a", "", "", 255), ("int x = ", "(", "_Alignof(int)", ")", "", 254), ("int x = ", "(", "__alignof__(int)", ")", "", 254),
+            ("int x = ", "(", "__builtin_offsetof(int, a)", ")", "", 254), ("int x = ", "(", "__builtin_types_compatible_p(int, int)", ")", "", 254),
+            ("int x = ", "__builtin_types_compatible_p(int, typeof(", "1", "))", "", 127), ("int x = ", "__builtin_va_arg(a, typeof(", "1", "))", "", 127),
+            ("", "typeof(", "1", ")", " x", 256), ("int x = ", "sizeof(typeof(", "1", "))", "", 85), ("_Static_assert(", "(", "1", ")", ")", 255)]) {
         for (count in range(row._5 - 2, row._5 + 3)) {
             var rd, lr : CThinParser
             let text = "typedef int T; {row._0}{repeat(row._1, count)}{row._2}{repeat(row._3, count)}{row._4};"
             t |> equal(reading(lr, text, Entry.UNIT, true), reading(rd, text, Entry.UNIT, false), "{count} of {row._1}")
         }
     }
+    for (count in range(253, 258)) {
+        var rd, lr : CThinParser
+        let text = "{repeat("(T)", count)}1"
+        t |> equal(reading(lr, text, Entry.EXPRESSION, true), reading(rd, text, Entry.EXPRESSION, false), "{count} casts from the first token on")
+    }
 }
 
 let private TEXT_ROWS = fixed_array(
-    ("int x [[deprecated]];", "1:7: an attribute is not parsed"), ("__auto_type x = 1;", "1:1: __auto_type is not parsed"), ("int x = &&l;", "1:9: a label address (&&label) is not parsed"),
+    ("[[deprecated]] int x;", "1:1: an attribute is not parsed"), ("int x [[deprecated]];", "1:7: an attribute is not parsed"), ("__auto_type x = 1;", "1:1: __auto_type is not parsed"), ("int x = &&l;", "1:9: a label address (&&label) is not parsed"),
     ("static extern int x;", "1:8: expected a storage class that combines with those before it, got 'extern'"), ("int int x;", "1:5: expected a type specifier that combines with those before it, got 'int'"),
     ("int struct S x[*];", "1:5: expected a type specifier that combines with those before it, got 'struct'"), ("int a; typedef int a;", "1:20: redefinition of 'a' as different kind of symbol"),
     ("typedef int T = 1;", "1:15: illegal initializer (only variables can be initialized)"), ("void f(static int x);", "1:8: expected 'register' as a parameter's storage class, got 'static'"),
     ("void f(int a, int a);", "1:19: redefinition of parameter 'a'"), ("int x[*];", "1:6: star modifier used outside of function prototype"), ("int f(int a b);", "1:13: unexpected IDENTIFIER, expected one of: "))
 
-[test(description = "the text and place of each error the mode raises itself, of the first of two, and of the driver's; the cursor at the end and every scope closed after it")]
+[test(description = "the text and place of each error the mode raises itself, of the first of two, and of the driver's; the cursor at the end, every scope closed and every level left after it")]
 def test_thin_errors(t : T?) {
     for (row in TEXT_ROWS) {
         var lr : CThinParser
         let got = reading(lr, row._0, Entry.UNIT, true)
         t |> success(starts_with(got, "error: t.c:{row._1}"), "{row._0}: {got}")
-        t |> equal(int2(lr.lexer.cp.pos, length(lr.lexer.cp.scopes.marks)), int2(lr.lexer.cp.last, 0), row._0)
+        t |> equal(int3(lr.lexer.cp.pos, length(lr.lexer.cp.scopes.marks), lr.lexer.cp.depth), int3(lr.lexer.cp.last, 0, 0), row._0)
     }
 }
 
@@ -256,8 +268,8 @@ let private LABEL_ROWS = fixed_array(
     ("IF ( I ) T : I ; ELSE I : ;", true), ("I = I ? I : N ; CASE I ? N : N : ;", true), ("FOR ( T I = N ; ; ) I : ;", true), ("EXTENSION I ; I , I ;", true),
     ("IF ( I ) INT I ;", false), ("IF ( I ) I : INT I ;", false), ("IF ( I ) I :", false), ("I + I : ;", false))
 
-[test(description = "the statement rules behind the refused `\{`, run as tables: a word before a `:` where a statement starts is a label by the rules alone, before a declaration and a `}` in a block and before neither in a substatement")]
-def test_thin_labels(t : T?) {
+// the tables the mode's parser runs, from the rules in its grammar's file, and the builder that names their symbols
+def private thin_tables() : tuple<gb : LalrBuilder; t : LalrTables> {
     var rules : array<TextRule>
     var precs : array<TextPrec>
     for (line in split(fread("frontend/c_thin_grammar.das"), "\n")) {
@@ -269,18 +281,62 @@ def test_thin_labels(t : T?) {
         }
     }
     let tokens <- {for (k in each(CLrTok.IDENTIFIER)); "{k}" => int(k)}
-    let g <- grammar_from_text(rules, precs, "start", tokens)
-    let res <- resolve_precedence(build_lalr(g.builder, g.root, DefaultReduction.consistent), g.builder)
+    var g <- grammar_from_text(rules, precs, "start", tokens)
+    var res <- resolve_precedence(build_lalr(g.builder, g.root, DefaultReduction.consistent), g.builder)
+    return <- (gb <- g.builder, t <- res.tables)
+}
+
+[test(description = "the statement rules behind the refused `\{`, run as tables: a word before a `:` where a statement starts is a label by the rules alone, before a declaration and a `}` in a block and before neither in a substatement")]
+def test_thin_labels(t : T?) {
+    let g <- thin_tables()
     let words <- {"(" => "LPAREN", ")" => "RPAREN", ";" => "SEMI", ":" => "COLON", "?" => "QUESTION", "=" => "ASSIGN", "+" => "PLUS", "," => "COMMA",
         "I" => "IDENTIFIER", "T" => "TYPEDEF_NAME", "N" => "INT_CONSTANT"}
     for (row in LABEL_ROWS) {
-        var inscope terms <- [for (word in split("DECL_START INT I ( INT ) LBRACE {row._0} RBRACE", " ")); g.builder.term_index?[words?[word] ?? word] ?? -1]
-        t |> equal(lr_parse(res.tables, terms).ok, row._1, row._0)
+        var inscope terms <- [for (word in split("DECL_START INT I ( INT ) LBRACE {row._0} RBRACE", " ")); g.gb.term_index?[words?[word] ?? word] ?? -1]
+        t |> equal(lr_parse(g.t, terms).ok, row._1, row._0)
     }
 }
 
-[test(description = "the mode's two modules name no bracket stack, no token re-decided after an action and no old grammar")]
+[test(description = "each empty rule of a level stands where the token it reports is the one it names: `level` with the operand's first token read, or right after a prefix operator or an entry's lead, `cast_level` with the type name's first token read, `level_next` where no token is read")]
+def test_thin_level_rules(t : T?) {
+    let g <- thin_tables()
+    var held : table<string>
+    var next, read = 0
+    for (state in range(g.t.nstates)) {
+        let k = g.t.kernels[state][0]
+        let before = k.y > 0 ? g.t.prods[k.x].rhs[k.y - 1] : -1
+        let after = before >= 0 ? g.t.term_names[before] : "a rule"
+        if (g.t.defaulted[state]) {
+            let rule = g.t.rule_names[g.t.prods[g.t.defred[state]].lhs]
+            t |> success(rule != "cast_level", "state {state} after {after} opens a cast with no token read")
+            if (rule == "level") {
+                let of = g.t.rule_names[g.t.prods[k.x].lhs]
+                t |> success(of == "prefixed" || of == "start", "state {state} after {after} in {of} opens the held token's level with no token read")
+                held |> insert(after)
+            }
+            next += rule == "level_next" ? 1 : 0
+        } else {
+            for (term in range(g.t.nterms)) {
+                let a = g.t.action[state * g.t.nterms + term]
+                continue if (a >= 0)
+                let rule = g.t.rule_names[g.t.prods[reduce_prod(a)].lhs]
+                t |> success(rule != "level_next", "state {state} after {after} opens the next token's level with {g.t.term_names[term]} read")
+                read += rule == "level" || rule == "cast_level" ? 1 : 0
+            }
+        }
+    }
+    var inscope names <- [for (name in keys(held)); name]
+    sort(names)
+    t |> equal(join(names, " "), "ALIGNOF AMP ASSIGN_START CONST_START DEC EXCLAIM EXTENSION GNU_ALIGNOF INC MINUS PLUS SIZEOF STAR TILDE TYPE_START")
+    t |> success(next > 0 && read > 0)
+}
+
+[test(description = "the mode's two modules name no bracket stack, no token re-decided after an action and no old grammar; the adapter reads the kind of no token beside the one it is given")]
 def test_thin_apart(t : T?) {
+    let adapter = fread("frontend/c_thin.das")
+    for (word in ["tok.index].kind", "toks[t - ", "toks[t + ", "SCAN_SIZE_WORD", "SCAN_ASSIGN_OP"]) {
+        t |> equal(find(adapter, word), -1, "the adapter names {word}")
+    }
     for (path in ["frontend/c_thin.das", "frontend/c_thin_grammar.das"]) {
         let text = fread(path)
         for (word in ["CLrNest", ".nest", "CLrSlot", "reclassify =", "TEMPORARY", "require c_grammar", "LABEL_NAME", "END_CUT"]) {

@@ -35,8 +35,10 @@ and cursor are the RD parser's. Every other construct is refused with `<construc
 
 - a `{`, by the rule that takes it: `block_open`, `record_body`, `enum_body`, `init_list`; and the first name of an
   old-style parameter list, by `idlist`;
-- an attribute (`[[` too), `_Alignas`, asm and a pragma that leaves a token, by the scan from the token alone
-  (`outside_word`), with the words the RD parser refuses; `#embed` and any other pragma by the unit's entry.
+- an attribute, `_Alignas`, asm and a pragma that leaves a token, by the scan from the token alone (`outside_word`),
+  with the words the RD parser refuses; `#embed` and any other pragma by the unit's entry;
+- `[[`, two tokens, by a rule where a declaration or an array declarator starts; elsewhere it is the driver's error. The
+  RD parser takes it nowhere.
 
 `_Alignas` is out because the RD parser takes it after some `(` and not after others, which no word class tells. An
 in-class input with an error is refused where the RD parser refuses it, in the driver's words, not clang's.
@@ -69,6 +71,20 @@ time. After an error the entry closes the scopes the read left open and leaves t
 ## Levels {#c-thin-levels}
 
 Both of the RD parser's bounds hold with its text at its token. The tree depth is `c_lr_node`'s. The 256 nesting levels are
-`CParser.depth`, entered by empty rules where the RD parser enters them: `level` before an assignment, a conditional's
-last arm, a constant expression and after a prefix operator, `type_level` before a type name, with the level of the cast
-whose `(` precedes it. The actions that end the constructs leave them.
+`CParser.depth`, entered by empty rules where the RD parser enters them, and left by the actions that end the constructs.
+Which rule stands at a place says how many levels open and which token a refusal names; no action looks at a token's
+kind for it, only at the held token's index, and the driver's `consistent` reductions fix what that token is:
+
+- `level` - one level at the held token: the operand's or type name's first, where the state reads a token to choose a
+  rule, or a prefix operator just read, or an entry's lead, which has the index of the token after it;
+- `level_next` - one level at the token after the held one: the state has this one reduction, so it runs before the
+  operand's or type name's first token is read (after `,`, `:`, `[`, an assignment operator, `typeof (`, a builtin's `(`);
+- `cast_level` - two levels, for a parenthesised type name that a cast or a compound literal starts with: the cast's at
+  the token before the held one, which the rule says is its `(`, and the type name's at the held one.
+
+`assign_next` and `expr_next` are `assign` and `expr` after `level_next`. `tests/test_c_thin.das` checks over the tables
+that each of these rules stands only in states of its kind.
+
+The operand of `sizeof`, `_Alignof` and `__alignof__` is a rule of its own, `sized`: a compound literal there opens no
+cast's level in the RD parser, and in the state after `sizeof (` the literal's empty rule and the type operand's would
+conflict if they differed. `sized_postfix` therefore repeats the postfix operators over a literal with one level.

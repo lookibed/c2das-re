@@ -66,11 +66,10 @@ def private thin_refused(k : int) : string {
     return ""
 }
 
-// the construct token `t` names by its kind alone that the class leaves out or the RD parser refuses, "" for none
+// the construct token `tk` names by its kind alone that the class leaves out or the RD parser refuses, "" for none
 [arch(at="ARCHITECTURE_THIN.md#c-thin-class")]
-def private outside_word(cp : CParser; t : int) : string {
-    let tk = cp.unit.toks[t]
-    if (tk.kind == int(CTok.ATTRIBUTE) || (tk.kind == int(CTok.LBRACKET) && cp.unit.toks[t + 1].kind == int(CTok.LBRACKET))) {
+def private outside_word(tk : CToken) : string {
+    if (tk.kind == int(CTok.ATTRIBUTE)) {
         return "an attribute"
     } elif (tk.kind == int(CTok.ALIGNAS)) {
         return "an _Alignas specifier"
@@ -96,8 +95,8 @@ def c_thin_scan(var lx : CThinLexer) : bool {
     lx.lead = 0
     if (kind == int(CTok.IDENTIFIER)) {
         kind = int(c_is_typedef(lx.cp, tk.sym) ? CLrTok.TYPEDEF_NAME : CLrTok.IDENTIFIER)
-    } elif (!led && (kind == int(CTok.LBRACKET) || kind >= int(CTok.ALIGNAS) || kind == int(CTok.UNKNOWN))) {
-        let what = outside_word(lx.cp, t)
+    } elif (!led && (kind >= int(CTok.ALIGNAS) || kind == int(CTok.UNKNOWN))) {
+        let what = outside_word(tk)
         if (!empty(what)) {
             c_thin_refuse(lx.cp, t, what)
         }
@@ -120,36 +119,21 @@ def private too_deep(var cp : CParser; t : int) {
     c_thin_refuse(cp, t, "nesting deeper than {C_MAX_DEPTH} levels")
 }
 
-// the first token of the operand or type name a level opens for: the held token, or the one after it where the grammar
-// asks for the level with no token read ahead, so that the held one is what comes before the operand
-def private operand_token(lx : CThinLexer) : int {
-    let t = lx.tok.index
-    let k = lx.cp.unit.toks[t].kind
-    let keyed = k == int(CTok.LPAREN) && t > 0 && (lx.cp.unit.toks[t - 1].kind == int(CTok.VA_ARG) || lx.cp.unit.toks[t - 1].kind == int(CTok.STATIC_ASSERT))
-    return keyed || k == int(CTok.COMMA) || k == int(CTok.COLON) || k == int(CTok.LBRACKET) || k == int(CTok.ELLIPSIS) || (SCAN_CLASS[k] & SCAN_ASSIGN_OP) != 0 ? t + 1 : t
-}
-
-//! One level for the operand that starts here, or for the prefix operator just read.
+//! One level for the operand, the type name or the prefix operator at token `t`.
 [arch(at="ARCHITECTURE_THIN.md#c-thin-levels")]
-def c_thin_enter(var lx : CThinLexer) {
+def c_thin_enter(var lx : CThinLexer; t : int) {
     lx.cp.depth++
     if (lx.cp.depth > C_MAX_DEPTH) {
-        too_deep(lx.cp, operand_token(lx))
+        too_deep(lx.cp, t)
     }
 }
 
-//! The level of the type name that starts here, and before it the cast's at its `(`; `sizeof`, `_Alignof`, `typeof`,
-//! `_Atomic` and the builtins open none for theirs.
+//! The level of a cast at its `(` and the one of its type name, whose first token is held.
 [arch(at="ARCHITECTURE_THIN.md#c-thin-levels")]
-def c_thin_enter_type(var lx : CThinLexer) {
-    let held = lx.cp.unit.toks[lx.tok.index].kind
-    let t = lx.tok.index + (held == int(CTok.LPAREN) || held == int(CTok.COMMA) ? 1 : 0)
-    let word = t > 1 && lx.cp.unit.toks[t - 1].kind == int(CTok.LPAREN) ? lx.cp.unit.toks[t - 2].kind : int(CTok.SIZEOF)
-    let casts = ((SCAN_CLASS[word] & SCAN_SIZE_WORD) == 0 && word != int(CTok.TYPEOF) && word != int(CTok.ATOMIC)
-        && word != int(CTok.OFFSETOF) && word != int(CTok.TYPES_COMPATIBLE))
-    lx.cp.depth += casts ? 2 : 1
+def c_thin_enter_cast(var lx : CThinLexer) {
+    lx.cp.depth += 2
     if (lx.cp.depth > C_MAX_DEPTH) {
-        too_deep(lx.cp, casts && lx.cp.depth - 1 > C_MAX_DEPTH ? t - 1 : t)
+        too_deep(lx.cp, lx.cp.depth - 1 > C_MAX_DEPTH ? lx.tok.index - 1 : lx.tok.index)
     }
 }
 
