@@ -26,26 +26,35 @@ def c_thin_parse(var p : CThinParser) : int {  // nolint:STYLE038 - a grammar is
     rule("simple", "RETURN SEMI") <| $(k : CLrToken; t : CLrToken) => c_lr_node(p.lexer.cp, CNode.RETURN, k.index, 0, -1)
     rule("statement", "simple") <| $(s : int) => s
     rule("statement", "if_stmt") <| $(s : int) => s
-    rule("if_stmt", "IF LPAREN expr_next RPAREN secondary") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int) => c_lr_node(p.lexer.cp, CNode.IF, k.index, 0, e, s)
-    rule("if_stmt", "IF LPAREN expr_next RPAREN secondary ELSE if_stmt") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int; x : CLrToken; o : int) => c_lr_node(p.lexer.cp, CNode.IF, k.index, 0, e, s, o)
-    rule("if_stmt", "IF LPAREN expr_next RPAREN secondary ELSE level else_labelled") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int; x : CLrToken; o : int) => c_lr_node(p.lexer.cp, CNode.IF, k.index, 0, e, s, c_lr_leave(p.lexer.cp, o))
+    rule("if_stmt", "IF LPAREN expr_next RPAREN secondary branch_end") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int) => c_lr_node(p.lexer.cp, CNode.IF, k.index, 0, e, s)
+    rule("if_stmt", "IF LPAREN expr_next RPAREN secondary branch_end ELSE else_start if_stmt") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int; x : CLrToken; o : int) => c_lr_node(p.lexer.cp, CNode.IF, k.index, 0, e, s, o)
+    rule("if_stmt", "IF LPAREN expr_next RPAREN secondary branch_end ELSE else_start level else_labelled") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int; x : CLrToken; o : int) => c_lr_node(p.lexer.cp, CNode.IF, k.index, 0, e, s, c_lr_leave(p.lexer.cp, o))
+    rule("branch_end", "") <| $() {
+        c_thin_suspend(p.lexer)
+    }
+    rule("else_start", "") <| $() {
+        c_thin_resume(p.lexer)
+    }
     rule("secondary", "level_next labelled") <| $(s : int) => c_lr_leave(p.lexer.cp, s)
     rule("else_labelled", "simple") <| $(s : int) => s
     rule("else_labelled", "label labelled") <| $(l : int2; s : int) => c_thin_labelled(p.lexer.cp, l, s)
     rule("simple", "WHILE LPAREN expr_next RPAREN secondary") <| $(k : CLrToken; l : CLrToken; e : int; r : CLrToken; s : int) => c_lr_node(p.lexer.cp, CNode.WHILE, k.index, 0, e, s)
-    rule("simple", "DO secondary WHILE LPAREN expr_next RPAREN SEMI") <| $(k : CLrToken; s : int; w : CLrToken; l : CLrToken; e : int; r : CLrToken; t : CLrToken) => c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.DO, k.index, 0, s, e), r)
+    rule("simple", "DO secondary do_tail WHILE LPAREN expr_next RPAREN SEMI") <| $(k : CLrToken; s : int; w : CLrToken; l : CLrToken; e : int; r : CLrToken; t : CLrToken) => c_lr_closed(p.lexer.cp, c_lr_node(p.lexer.cp, CNode.DO, k.index, 0, s, e), r)
+    rule("do_tail", "") <| $() {
+        c_thin_do_tail(p.lexer)
+    }
     rule("simple", "FOR LPAREN for_part for_part for_step secondary") <| $(k : CLrToken; l : CLrToken; i : int; c : int; e : int; s : int) => c_lr_for(p.lexer.cp, k, i, c, e, s)
-    rule("simple", "FOR LPAREN for_decl for_part for_step secondary") <| $(k : CLrToken; l : CLrToken; i : int; c : int; e : int; s : int) => c_lr_for(p.lexer.cp, k, i, c, e, s)
+    rule("simple", "FOR LPAREN for_decl for_part for_step secondary") <| $(k : CLrToken; l : CLrToken; i : int; c : int; e : int; s : int) => c_thin_statement_close(p.lexer, c_lr_for(p.lexer.cp, k, i, c, e, s))
     rule("goto_kw", "GOTO") <| $(t : CLrToken) => c_thin_keyword(p.lexer, t, "a goto statement")
     rule("switch_kw", "SWITCH") <| $(t : CLrToken) => c_thin_keyword(p.lexer, t, "a switch statement")
     rule("case_kw", "CASE") <| $(t : CLrToken) => c_thin_keyword(p.lexer, t, "a case label")
     rule("default_kw", "DEFAULT") <| $(t : CLrToken) => c_thin_keyword(p.lexer, t, "a default label")
-    rule("for_decl", "for_door unextended") <| $(d : int) => d
-    rule("for_decl", "level EXTENSION level for_extended") <| $(e : CLrToken; d : int) => d
-    rule("for_extended", "for_door unextended") <| $(d : int) => d
+    rule("for_decl", "for_scope unextended") <| $(d : int) => d
+    rule("for_decl", "level EXTENSION level for_extended") <| $(e : CLrToken; d : int) => c_thin_outside(p.lexer, e, "a declaration after __extension__ in a for loop")
+    rule("for_extended", "for_scope unextended") <| $(d : int) => d
     rule("for_extended", "EXTENSION level for_extended") <| $(e : CLrToken; d : int) => d
-    rule("for_door", "") <| $() {
-        c_thin_refuse(p.lexer.cp, p.lexer.tok.index, "a declaration in a for loop")
+    rule("for_scope", "") <| $() {
+        c_thin_statement_open(p.lexer)
     }
     rule("simple", "goto_kw STAR expr_next SEMI") <| $(k : CLrToken; star : CLrToken; e : int; t : CLrToken) : int {
         c_lr_refuse(p.lexer.cp, star.index, "a computed goto (goto *) is not parsed")
@@ -72,8 +81,8 @@ def c_thin_parse(var p : CThinParser) : int {  // nolint:STYLE038 - a grammar is
     rule("label", "case_kw level_next cond COLON") <| $(k : CLrToken; v : int; c : CLrToken) => int2(c_lr_node(p.lexer.cp, CNode.CASE, k.index, 0, c_lr_leave(p.lexer.cp, v)), c.index)
     rule("label", "case_kw level_next cond ELLIPSIS level_next cond COLON") <| $(k : CLrToken; v : int; e : CLrToken; w : int; c : CLrToken) => int2(c_lr_node(p.lexer.cp, CNode.CASE, k.index, 0, v, c_lr_leave(p.lexer.cp, w, 2)), c.index)
     rule("label", "default_kw COLON") <| $(k : CLrToken; c : CLrToken) => int2(c_lr_node(p.lexer.cp, CNode.DEFAULT, k.index), c.index)
-    rule("block_open", "LBRACE") <| $(l : CLrToken) => c_thin_block_open(p.lexer, l)
-    rule("compound", "block_open block_end") <| $(l : CLrToken; b : int2) => c_thin_block(p.lexer, l.index, b)
+    rule("block_open", "LBRACE") <| $(l : CLrToken) => c_thin_block_open(p.lexer, l.index)
+    rule("compound", "block_open block_end") <| $(o : int2; b : int2) => c_thin_block(p.lexer, o, b)
     rule("block_end", "RBRACE") <| $(r : CLrToken) => int2(-1, r.index)
     rule("block_end", "block_items RBRACE") <| $(items : int2; r : CLrToken) => int2(items.x, r.index)
     rule("block_end", "last_labels RBRACE") <| $(n : int; r : CLrToken) => int2(n, r.index)
@@ -716,7 +725,7 @@ def c_thin_parse(var p : CThinParser) : int {  // nolint:STYLE038 - a grammar is
     }
     rule("fn_head", "dspecs decl_head LBRACE") <| $(s : int4; n : int; l : CLrToken) => c_thin_function(p.lexer, s, n, l)
     rule("declaration", "fn_head block_end") <| $(h : int4; b : int2) : int {
-        let body = c_thin_block(p.lexer, h.z, b)
+        let body = c_thin_block(p.lexer, int2(h.z, 0), b)
         return c_lr_definition(p.lexer.cp, h.w, 0, h.x, h.y, body)
     }
     rule("dtor", "ndecl") <| $(d : int) : int {
@@ -885,6 +894,7 @@ def private thin_entry(var p : CThinParser; lead : int) : int {
     p.lexer.failed = false
     p.lexer.lead = lead
     p.lexer.decl_specs |> clear()
+    p.lexer.suspended = 0
     let marks = length(p.lexer.cp.scopes.marks)
     let depth = p.lexer.cp.depth
     let n = c_thin_parse(p)
