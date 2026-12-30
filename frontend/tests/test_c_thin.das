@@ -265,16 +265,20 @@ let private FOR_SCOPE_ROWS = fixed_array(
     "for (int T; ; ) if (a) \{ ; \} T * p;", "for (int T; ; ) if (a) \{ int T; T * 2; \} else \{ T * 3; \} T * p;", "\{ for (int T; ; ) if (a) b; \} T * p;",
     "int T; for (int i; ; ) ; if (a) ; T * a;", "int T; for (int i; ; ) if (a) ; b; T * a;", "int T; for (int i; ; ) if (a) ; T * a;", "for (int i; ; ) if (a) ; T * p;", "for (int; ; ) if (a) ; T * p;", "for (int i; ; ) if (a) ; i;",
     "for (int T; ; ) do T * 1; while (T); T * p;", "for (int T; ; ) do \{ if (a) b; \} while (T); T * p;", "for (int T; ; ) do if (a) ; else T; while (T); T * p;", "do for (int T; ; ) if (a) T * 2; while ((T)-1); T * p;", "for (int T; ; ) do for (int a; ; ) ; while (T); T * p;",
-    "for (int T; ; ) \{ int T; T * 2; \} T * p;", "for (int T(int T); ; ) T(1); T * p;", "for (_Static_assert(1, \"\"); ; ) if (a) ; T * p;", "for (extern int a; ; ) a; T * p;", "for (int g(void) \{ \} ; ; ) ;",
+    "for (int T; ; ) do if (T) ; while (T); T * p;", "for (int T; ; ) do for (int a; ; ) if (a) ; while (T); T * p;", "for (int T; ; ) if (a) do for (; ; ) if (a) ; while (T); T * p;",
+    "for (int T; ; ) do if (T) ; while ((T)-1); (T)-1;", "for (int T; ; ) do while (a) if (b) ; while ((T)-1); T * p;", "for (int T; ; ) do for (typedef int T; ; ) if (a) ; while ((T)-1); T * p;",
+    "for (int T; ; ) if (a) ; else do if (b) ; while ((T)-1); T * p;", "for (int T; ; ) if (a) do if (b) ; while ((T)-1); else (T)-1; T * p;", "for (int T; ; ) do do if (a) ; while ((T)-1); while ((T)-1); T * p;",
+    "for (int a; ; ) for (int T; ; ) do if (a) ; while ((T)-1); T * p;", "int U; for (typedef char U; ; ) do if (a) ; while ((U)-1); U * a;",
+    "for (int T; ; ) \{ int T; T * 2; \} T * p;", "for (int i; ; ) \{ int T; if (a) b; T * 2; \} T * p;", "for (int T(int T); ; ) T(1); T * p;", "for (_Static_assert(1, \"\"); ; ) if (a) ; T * p;", "for (extern int a; ; ) a; T * p;", "for (int g(void) \{ \} ; ; ) ;",
     "for (int T; ; ) if (a) b; else T * 2", "for (int T; ; ) if (a) b; else int x;", "for (int T; int x; ) ;", "for (int T; ; T * p) ; T * T;", "for (int T = 0) ;")
 
-[test(description = "the scope of a declaration in a `for`: its names are seen to the loop's end, in every `else` branch too, and not by the word after the loop, whichever statement the body ends in")]
+[test(description = "the scope of a declaration in a `for`: its names are seen to the loop's end, in every `else` branch and `do` condition too, and not by the word after the loop, whichever statement the body ends in")]
 def test_thin_for_scopes(t : T?) {
     var counts = int3(0)
     for (body in FOR_SCOPE_ROWS) {
         compare(t, "typedef char T; int a, b; void f(void) \{ {body} \} T z;", Entry.UNIT, counts)
     }
-    t |> equal(counts, int3(46, 5, 1), "in class, refused by both, refused by name")
+    t |> equal(counts, int3(58, 5, 1), "in class, refused by both, refused by name")
 }
 
 [test(description = "a parser whose last read failed with a `for`'s scope suspended reads the next text with no scope suspended")]
@@ -299,9 +303,6 @@ let private TEXT_ROWS = fixed_array(
     ("typedef int f(void) \{\}", "1:21: expected ';' after top level declarator, got '\{'"), ("int f; int f(int a[*]) \{ int b", "1:18: variable length array must be bound in function definition"),
     ("void f(int a) \{ int a; \}", "1:21: redefinition of 'a'"), ("void f(void) \{ \{ int a; a: ; \} \}", "1:25: a label is not parsed"), ("typedef int T; void f(void) \{ T: ; \}", "1:31: a label is not parsed"),
     ("void f(void) \{ int i; for (__extension__ __extension__ int i; ; ) ; \}", "1:28: a declaration after __extension__ in a for loop is not parsed"), ("void f(void) \{ for (int i, i; ; ) ; \}", "1:28: redefinition of 'i'"),
-    ("typedef int T; void f(void) \{ for (int T; ; ) do if (T) ; while (T); \}", "1:59: a do body that ends in an if inside a for loop with a declaration is not parsed"),
-    ("void f(void) \{ for (int T; ; ) do for (int a; ; ) if (a) ; while (T); \}", "1:60: a do body that ends in an if inside a for loop with a declaration is not parsed"),
-    ("void f(int a) \{ for (int i; ; ) if (a) do for (; ; ) if (a) ; while (a); \}", "1:63: a do body that ends in an if inside a for loop with a declaration is not parsed"),
     ("void f(void) \{ switch (1) ; \}", "1:16: a switch statement is not parsed"), ("void f(void) \{ case 1: ; \}", "1:16: a case label is not parsed"), ("void f(void) \{ default: ; \}", "1:16: a default label is not parsed"),
     ("void f(void) \{ goto a; \}", "1:16: a goto statement is not parsed"),
     ("void f(void) \{ (\{ 1; \}); \}", "1:17: a statement expression is not parsed"), ("void f(void) \{ __extension__ int a; \}", "1:16: a declaration after __extension__ in a block is not parsed"))
@@ -452,7 +453,7 @@ def test_thin_level_rules(t : T?) {
     t |> success(next > 0 && read > 0)
 }
 
-[test(description = "the scopes of a `for`'s declaration are suspended, seen again and asked about before a token is read: each empty rule for it stands only in states that reduce with none")]
+[test(description = "the scopes of a `for`'s declaration are suspended and seen again before a token is read: each empty rule for it stands only in states that reduce with none")]
 def test_thin_scope_rules(t : T?) {
     let g <- thin_tables()
     var stands : table<string; int>
