@@ -13,10 +13,11 @@ a stack of brackets; here the grammar's own states know that, and the adapter kn
 
 ## Repeated helpers {#c-thin-repeats}
 
-`c_thin.das` repeats fifteen helpers of `c_lr.das`:
+`c_thin.das` repeats sixteen helpers of `c_lr.das`:
 
-- three that are private there, under names of their own: `thin_specifier` (`with_specifier`, with its table `SPEC_SETS`),
-  `thin_storage` (`with_storage`) and `thin_refused` (`refused_word`). Each returns the same for the same arguments.
+- four that are private there, under names of their own: `thin_specifier` (`with_specifier`, with its table `SPEC_SETS`),
+  `thin_storage` (`with_storage`), `thin_refused` (`refused_word`) and `thin_bound_params` (`unbound_stars`). Each returns
+  the same for the same arguments.
 - twelve that take the lexer record, as overloads of the same name over `CThinLexer`: `c_lr_declarator_level`,
   `c_lr_group_mark`, `c_lr_group`, `c_lr_params_scope`, `c_lr_function`, `c_lr_array_open`, `c_lr_array_end`,
   `c_lr_specs_word`, `c_lr_specs_node`, `c_lr_typedef_specifier`, `c_lr_typedef_decl` and `c_lr_init_declarator`. In the
@@ -29,25 +30,33 @@ refused words to the RD parser's.
 
 ## The class {#c-thin-class}
 
-The mode reads expressions and file-scope declarations: specifiers of keywords, typedef names, tag references, `typeof`
-and `_Atomic(...)`; declarators; expression initializers; `_Static_assert`; `__extension__`. In that class its tree, tables
-and cursor are the RD parser's. Every other construct is refused with `<construct> is not parsed`, and no tree:
+The mode reads:
 
-- a `{`, by the rule that takes it: `block_open`, `record_body`, `enum_body`, `init_list`; and the first name of an
-  old-style parameter list, by `idlist`;
+- expressions;
+- declarations at file scope and in a block: specifiers of keywords, typedef names, tag references, `typeof` and
+  `_Atomic(...)`; declarators; expression initializers; `_Static_assert`; at file scope `__extension__` before one;
+- function definitions with a prototype, and in a body the compound, expression, null, `return` and `if` statements.
+
+In that class its tree, tables and cursor are the RD parser's. Every other construct is refused with
+`<construct> is not parsed`, and no tree:
+
+- a `{`, by the rule that takes it: `record_body`, `enum_body`, `init_list`, and `primary` for a statement expression's;
+  and the first name of an old-style parameter list, by `idlist`;
+- a statement outside the class, by the rule of its keyword (`while_kw`, `do_kw`, `for_kw`, `switch_kw`, `case_kw`,
+  `default_kw`, `goto_kw`, `break_kw`, `continue_kw`); a label, by the two rules that read its `:`;
+- a declaration after `__extension__` in a block, by `block_item`, once it is read to its `;`;
 - an attribute, `_Alignas`, asm and a pragma that leaves a token, by the scan from the token alone (`outside_word`),
   with the words the RD parser refuses; `#embed` and any other pragma by the unit's entry;
-- `[[`, two tokens, by a rule where a declaration or an array declarator starts; elsewhere it is the driver's error. The
-  RD parser takes it nowhere.
+- `[[`, two tokens, by a rule where a file-scope declaration or an array declarator starts; elsewhere it is the driver's
+  error. The RD parser takes it nowhere.
 
 `_Alignas` is out because the RD parser takes it after some `(` and not after others, which no word class tells. An
-in-class input with an error is refused where the RD parser refuses it, in the driver's words, not clang's.
+in-class input with an error is refused where the RD parser refuses it, in the driver's words, not clang's; a function
+definition in a block is such an error, at its `{`.
 
-The statement rules stand behind the refused `{`. A label there is a rule, `member_name COLON` before a statement, a
-declaration or a block's `}`, so no terminal of the adapter's names one. A statement's first operand opens its level
-late (`first_expr`), since a word is a label or an operand until the token after it, and a block's `__extension__`
-starts an expression only, since the rules cannot yet tell the declaration it may start. The one conflict declared is
-the dangling `else`.
+The rules of the refused statements stand behind their keywords' rules. A label is a rule, a name and a `:` before a
+statement, a declaration or a block's `}`, so no terminal of the adapter's names one. The one conflict declared is the
+dangling `else`.
 
 ## Words and scopes {#c-thin-scan}
 
@@ -58,8 +67,14 @@ scope runs before the next word is scanned or while no word is held:
 - a declarator's name binds as `decl_head` reduces, on the `,`, `=`, `;` or `{` after it (C11 6.2.1p7);
 - a parameter's binds as `param` reduces, on the `,` or `)` after its declarator, so its own array size still reads the
   outer meaning and the next parameter the new one;
+- a block's scope opens as `block_open` reduces and a body's as `fn_head` does, both on the `{` with no token after it
+  read; the body's binds the parameters again and is the scope of its outermost block (C11 6.2.1p4). Each closes at the
+  `}`, a state that reduces with no token read (`consistent`), so the word after a block has its outer meaning;
 - a parameter list's scope opens at `popen`, on the list's first token, and a scope just opened changes no word; it
   closes as the declarator's rule ends at its `)`, a state that reduces with no token read (`consistent`).
+
+An `if` and its branches open no scope here, though C gives them one: in the class only a declaration and a parameter
+bind a name, and neither stands directly in an `if`.
 
 Which meaning a type word has among specifiers is the grammar's: after a type specifier it is the declared name.
 
@@ -81,6 +96,13 @@ kind for it, only at the held token's index, and the driver's `consistent` reduc
   operand's or type name's first token is read (after `,`, `:`, `[`, an assignment operator, `typeof (`, a builtin's `(`);
 - `cast_level` - two levels, for a parenthesised type name that a cast or a compound literal starts with: the cast's at
   the token before the held one, which the rule says is its `(`, and the type name's at the held one.
+
+A block enters its level at its `{`. A branch of an `if` enters one at its first token - `level_next` after the `)`,
+`level` after `else`, where the token read tells an `else if`, which enters none - and leaves it with its last token, so
+the `else` branch stands no deeper than the first.
+
+A name that starts a statement is an operand or a label until the token after it, so `level` stands before both: a label
+where 256 levels are open is refused for the level.
 
 `assign_next` and `expr_next` are `assign` and `expr` after `level_next`. `tests/test_c_thin.das` checks over the tables
 that each of these rules stands only in states of its kind.
