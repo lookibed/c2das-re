@@ -17,6 +17,8 @@ recursive-descent parser the grammar reproduces).
   `c_lr_declaration`, `c_lr_statement` and `c_lr_unit` (`#c-lr-stop`, `#c-lr-statements`,
   `ARCHITECTURE_GRAMMAR_UNITS.md#c-lr-unit`), and `c_lr_unit_of`, the unit entry over an opened RD
   parser (`ARCHITECTURE_GRAMMAR_UNITS.md#c-parser-switch`).
+- `c_thin.das`, `c_thin_grammar.das`, `tests/test_c_thin.das` - the thin LR mode (`ARCHITECTURE_THIN.md`), its adapter, grammar
+  and test. Nothing here requires them.
 - `tests/test_c_dump.das` - the dump's order independence and completeness, the side dump's too.
 - `tests/test_c_lr_expr.das` - the LR grammar against the RD parser on every expression input of
   `tests/test_c_parse_expr.das`, the constant-expression and assignment entries, the nesting
