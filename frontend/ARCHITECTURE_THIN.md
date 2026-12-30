@@ -47,8 +47,6 @@ In that class its tree, tables and cursor are the RD parser's. Every other const
   by the two rules that read its `:`;
 - a declaration after `__extension__` in a block, by `block_item`, and as a `for`'s first clause, by `for_decl`, once it
   is read to its `;`;
-- a `do` whose body ends in an `if` with no `else`, where a `for` with a declaration stands between it and its innermost
-  block, by the empty rule `do_tail` at the `while` (`c-thin-suspended`);
 - an attribute, `_Alignas`, asm and a pragma that leaves a token, by the scan from the token alone (`outside_word`),
   with the words the RD parser refuses; `#embed` and any other pragma by the unit's entry;
 - `[[`, two tokens, by a rule where a file-scope declaration or an array declarator starts; elsewhere it is the driver's
@@ -95,8 +93,9 @@ both, each in states that reduce with no token read:
 - `branch_end`, at the end of an `if`'s first branch, suspends the statement scopes above the innermost block's: a word
   scanned while they are suspended has the meaning it has outside them;
 - `else_start`, after `ELSE`, has them seen again before the branch's first word is scanned;
-- `do_tail`, at the end of a `do`'s body, asks whether scopes are suspended. An `if` that ends there did not end the
-  loops around the `do`, and the condition reads in their scopes, so the form is refused.
+- `do_tail`, at the end of a `do`'s body, has them seen again before the condition's first word is scanned: an `if` that
+  ends there did not end the loops around the `do`. No scope is suspended at a `do` keyword the parser has taken, so
+  what is suspended at its body's end was suspended in the body, and all of it is seen again.
 
 A block is a scope of its own kind: the statement scopes under it are not on top while it is open, so a branch in it
 suspends only those opened since its `{`. `block_open`'s value carries their number to the block's end, on the parser's

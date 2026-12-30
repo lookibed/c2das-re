@@ -438,12 +438,10 @@ def c_thin_resume(var lx : CThinLexer) {
     lx.suspended = 0
 }
 
-//! A `do`'s body ended: refused where that left a statement scope around the loop suspended, which its condition reads in.
+//! A `do`'s body ended: the statement scopes an `if` at its end suspended seen again before the condition is read.
 [arch(at="ARCHITECTURE_THIN.md#c-thin-suspended")]
 def c_thin_do_tail(var lx : CThinLexer) {
-    if (lx.suspended > 0) {
-        c_thin_refuse(lx.cp, lx.tok.index, "a do body that ends in an if inside a for loop with a declaration")
-    }
+    lx.suspended = 0
 }
 
 // false with clang's error where a parameter of definition declarator `f` holds a `[*]`
