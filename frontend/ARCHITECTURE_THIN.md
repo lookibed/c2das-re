@@ -35,15 +35,19 @@ The mode reads:
 - expressions;
 - declarations at file scope and in a block: specifiers of keywords, typedef names, tag references, `typeof` and
   `_Atomic(...)`; declarators; expression initializers; `_Static_assert`; at file scope `__extension__` before one;
-- function definitions with a prototype, and in a body the compound, expression, null, `return` and `if` statements.
+- function definitions with a prototype, and in a body the compound, expression, null, `return`, `if`, `while` and
+  `do` statements, the `for` statement whose first clause is empty or an expression, and `break` and `continue`, which
+  stand anywhere, as in the RD parser.
 
 In that class its tree, tables and cursor are the RD parser's. Every other construct is refused with
 `<construct> is not parsed`, and no tree:
 
 - a `{`, by the rule that takes it: `record_body`, `enum_body`, `init_list`, and `primary` for a statement expression's;
   and the first name of an old-style parameter list, by `idlist`;
-- a statement outside the class, by the rule of its keyword (`while_kw`, `do_kw`, `for_kw`, `switch_kw`, `case_kw`,
-  `default_kw`, `goto_kw`, `break_kw`, `continue_kw`); a label, by the two rules that read its `:`;
+- a statement outside the class, by the rule of its keyword (`switch_kw`, `case_kw`, `default_kw`, `goto_kw`); a label,
+  by the two rules that read its `:`;
+- a declaration as a `for`'s first clause, by the empty rule `for_door`, at its first token past any `__extension__` and
+  before a name of it binds;
 - a declaration after `__extension__` in a block, by `block_item`, once it is read to its `;`;
 - an attribute, `_Alignas`, asm and a pragma that leaves a token, by the scan from the token alone (`outside_word`),
   with the words the RD parser refuses; `#embed` and any other pragma by the unit's entry;
@@ -74,8 +78,14 @@ scope runs before the next word is scanned or while no word is held:
 - a parameter list's scope opens at `popen`, on the list's first token, and a scope just opened changes no word; it
   closes as the declarator's rule ends at its `)`, a state that reduces with no token read (`consistent`).
 
-An `if` and its branches open no scope here, though C gives them one: in the class only a declaration and a parameter
-bind a name, and neither stands directly in an `if`.
+An `if`, a loop and their substatements open no scope here, though C gives them one: in the class only a declaration and
+a parameter bind a name, and neither stands directly in one.
+
+The end of its scope is why a `for` with a declaration is outside the class. A body that ends in an `if` with no `else`
+ends once the token after it is read, to see whether that is an `else`. The state after the branch holds both items, the
+shift of `ELSE` and the end of the `if`, so no empty rule on the second runs before the read, and a word read there has
+the meaning it has in the loop: in `for (int T = 0; T; T++) if (T) ; T * x;` the last `T` is a typedef name outside the
+loop.
 
 Which meaning a type word has among specifiers is the grammar's: after a type specifier it is the declared name.
 
@@ -98,9 +108,9 @@ kind for it, only at the held token's index, and the driver's `consistent` reduc
 - `cast_level` - two levels, for a parenthesised type name that a cast or a compound literal starts with: the cast's at
   the token before the held one, which the rule says is its `(`, and the type name's at the held one.
 
-A block enters its level at its `{`. A branch of an `if` enters one at its first token - `level_next` after the `)`,
-`level` after `else`, where the token read tells an `else if`, which enters none - and leaves it with its last token, so
-the `else` branch stands no deeper than the first.
+A block enters its level at its `{`. A branch of an `if` and a loop's body enter one at their first token - `level_next`
+after the `)` or `do`, `level` after `else`, where the token read tells an `else if`, which enters none - and leave it
+with their last token, so the `else` branch stands no deeper than the first.
 
 A name that starts a statement is an operand or a label until the token after it, so `level` stands before both: a label
 where 256 levels are open is refused for the level.
