@@ -51,8 +51,9 @@ In that class its tree, tables and cursor are the RD parser's. Every other const
   error. The RD parser takes it nowhere.
 
 `_Alignas` is out because the RD parser takes it after some `(` and not after others, which no word class tells. An
-in-class input with an error is refused where the RD parser refuses it, in the driver's words, not clang's; a function
-definition in a block is such an error, at its `{`.
+in-class input with an error is refused at the token the table driver holds, in the driver's words, not clang's. That
+is the RD parser's place for most errors and not for all: where a `;` is missing the RD parser names the end of the
+token before and this mode names the token after. A function definition in a block is such an error, at its `{`.
 
 The rules of the refused statements stand behind their keywords' rules. A label is a rule, a name and a `:` before a
 statement, a declaration or a block's `}`, so no terminal of the adapter's names one. The one conflict declared is the
