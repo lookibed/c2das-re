@@ -45,6 +45,12 @@ def c_thin_outside(var lx : CThinLexer; t : CLrToken; what : string) : int {
     return -1
 }
 
+//! Token `t`, the keyword a statement or a label outside the class starts with, refused as `what`.
+def c_thin_keyword(var lx : CThinLexer; t : CLrToken; what : string) : CLrToken {
+    c_thin_refuse(lx.cp, t.index, what)
+    return t
+}
+
 //! The construct a keyword names that the RD parser refuses wherever it stands, "" for any other kind.
 [arch(at="ARCHITECTURE_THIN.md#c-thin-repeats")]
 def private thin_refused(k : int) : string {
@@ -362,4 +368,63 @@ def c_thin_labelled(var cp : CParser; l : int2; s : int) : int {
         cp.ast.nodes[l.x].a = s
     }
     return c_lr_labelled(cp, l.x, CLrToken(index = l.y), s)
+}
+
+//! The label of name token `n` and its `:` `c`, refused, `levels` open for the expression the name could have started.
+def c_thin_label(var lx : CThinLexer; n, c : CLrToken; levels : int) : int2 {
+    c_thin_refuse(lx.cp, n.index, "a label")
+    return int2(c_lr_leave(lx.cp, c_lr_node(lx.cp, CNode.LABEL, n.index, 0, lx.cp.unit.toks[n.index].sym), levels), c.index)
+}
+
+//! A block's level and scope at its `{`, token `t`, opened before the token after it is read.
+[arch(at="ARCHITECTURE_THIN.md#c-thin-scan")]
+def c_thin_block_open(var lx : CThinLexer; t : CLrToken) : CLrToken {
+    c_thin_enter(lx, t.index)
+    c_scope_open(lx.cp)
+    return t
+}
+
+//! The block of the `{` at token `at`, `b` its first item and its `}`: its scope and level closed before the token
+//! after it is read.
+[arch(at="ARCHITECTURE_THIN.md#c-thin-scan")]
+def c_thin_block(var lx : CThinLexer; at : int; b : int2) : int {
+    c_scope_close(lx.cp)
+    return c_lr_leave(lx.cp, c_lr_ends(lx.cp, c_lr_node(lx.cp, CNode.COMPOUND, at, 0, b.x), b.y))
+}
+
+// false with clang's error where a parameter of definition declarator `f` holds a `[*]`
+[arch(at="ARCHITECTURE_THIN.md#c-thin-repeats")]
+def private thin_bound_params(var cp : CParser; f : int) : bool {
+    var param = cp.ast.nodes[f].b
+    while (param >= 0) {
+        var star, first = -1
+        var at = cp.ast.nodes[param].b
+        while (at >= 0) {
+            let n = cp.ast.nodes[at]
+            let sized = n.kind == CNode.D_ARRAY
+            star = star < 0 && sized && (n.op & 2) != 0 ? n.d : star
+            first = n.kind == CNode.D_NAME ? n.tok : sized ? n.d : -1
+            at = n.kind == CNode.D_NAME ? -1 : n.a
+        }
+        if (star >= 0) {
+            c_lr_fail(cp, first < 0 ? star : first, "variable length array must be bound in function definition")
+            return false
+        }
+        param = cp.ast.nodes[param].next
+    }
+    return true
+}
+
+//! The head of a function definition of specifiers `s` and init-declarator `id` at its body's `{` `l`, the body's scope
+//! open with the parameters bound in it: the first specifier's node, `id`, the `{` and the definition's first token.
+[arch(at="ARCHITECTURE_THIN.md#c-thin-scan")]
+def c_thin_function(var lx : CThinLexer; s : int4; id : int; l : CLrToken) : int4 {
+    let f = c_lr_typedef_decl(lx) ? -1 : c_name_function(lx.cp.ast, lx.cp.ast.nodes[id].a)
+    c_thin_block_open(lx, l)
+    if (f < 0) {
+        c_lr_fail(lx.cp, l.index, "expected ';' after top level declarator, got '\{'")
+    } elif (thin_bound_params(lx.cp, f)) {
+        c_parameters_declare(lx.cp, f)
+    }
+    return int4(s.x, id, l.index, s.w)
 }

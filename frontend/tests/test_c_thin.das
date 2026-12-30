@@ -14,6 +14,11 @@ require ../c_dump.das
 //! The thin LR mode (`ARCHITECTURE_THIN.md`) against the RD parser: whether an input is in the mode's class is told by
 //! the RD parser's tree and tokens; in it the two readings are equal, outside it the mode refuses by name.
 
+// per node kind outside the class whatever its fields, the mode's words for it
+let private OUTSIDE_KINDS <- {CNode.STMT_EXPR => "a statement expression", CNode.INIT_LIST => "an initializer list", CNode.IDENT_PARAM => "an old-style parameter list",
+    CNode.WHILE => "a loop", CNode.DO => "a loop", CNode.FOR => "a loop", CNode.SWITCH => "a switch statement", CNode.CASE => "a case label", CNode.DEFAULT => "a default label",
+    CNode.GOTO => "a goto statement", CNode.LABEL => "a label", CNode.BREAK => "a break statement", CNode.CONTINUE => "a continue statement"}
+
 // the constructs outside the class in what the RD parser `p` read
 def private outside(p : CParser) : table<string> {
     var found : table<string>
@@ -26,11 +31,14 @@ def private outside(p : CParser) : table<string> {
         found |> insert("an _Alignas specifier") if (tok.kind == int(CTok.ALIGNAS))
     }
     for (n in p.ast.nodes) {
-        found |> insert("a function body or a statement expression") if (n.kind == CNode.FUNC_DEF || n.kind == CNode.STMT_EXPR)
-        found |> insert("an initializer list") if (n.kind == CNode.INIT_LIST)
+        found |> insert(OUTSIDE_KINDS?[n.kind] ?? "") if (key_exists(OUTSIDE_KINDS, n.kind))
         found |> insert("a struct or union body") if (n.kind == CNode.SPEC_RECORD && n.b == 1)
         found |> insert("an enum body") if (n.kind == CNode.SPEC_ENUM && n.b == 1)
-        found |> insert("an old-style parameter list") if (n.kind == CNode.IDENT_PARAM)
+        var item = n.kind == CNode.COMPOUND ? n.a : -1
+        while (item >= 0) {
+            found |> insert("a declaration after __extension__ in a block") if (p.ast.nodes[item].kind == CNode.DECL && p.ast.nodes[item].op == 1)
+            item = p.ast.nodes[item].next
+        }
     }
     return <- found
 }
@@ -164,7 +172,11 @@ def test_thin_depth(t : T?) {
             ("int x = ", "a ?: ", "1", "", "", 255), ("int x = ", "sizeof ", "a", "", "", 255), ("int x = ", "(", "_Alignof(int)", ")", "", 254), ("int x = ", "(", "__alignof__(int)", ")", "", 254),
             ("int x = ", "(", "__builtin_offsetof(int, a)", ")", "", 254), ("int x = ", "(", "__builtin_types_compatible_p(int, int)", ")", "", 254),
             ("int x = ", "__builtin_types_compatible_p(int, typeof(", "1", "))", "", 127), ("int x = ", "__builtin_va_arg(a, typeof(", "1", "))", "", 127),
-            ("", "typeof(", "1", ")", " x", 256), ("int x = ", "sizeof(typeof(", "1", "))", "", 85), ("_Static_assert(", "(", "1", ")", ")", 255)]) {
+            ("", "typeof(", "1", ")", " x", 256), ("int x = ", "sizeof(typeof(", "1", "))", "", 85), ("_Static_assert(", "(", "1", ")", ")", 255),
+            ("void f(void) ", "\{", ";", "\}", "", 256), ("void f(void) ", "\{", "f;", "\}", "", 255), ("void f(void) ", "\{", "int x = 1;", "\}", "", 255), ("void f(void) ", "\{", "return;", "\}", "", 256),
+            ("void f(void) \{ ", "if (1) ", ";", "", " \}", 255), ("void f(void) \{ ", "if (1) \{ ", "", "\} ", "\}", 127), ("void f(void) \{ ", "if (1) ; else \{ ", "", "\} ", "\}", 127),
+            ("void f(void) \{ ", "if (1) ; else ", ";", "", " \}", 300), ("void f(void) ", "\{", "if (1) ; else f;", "\}", "", 254), ("void f(void) \{ ", "\{ \} ", "", "", "\}", 300),
+            ("void f(void) \{ ", "if (1) f; ", "", "", "\}", 300), ("void f(void) \{ ", "if (1) ; else f; ", "", "", "\}", 300), ("void f(void) \{ ", "(", "1", ")", "; \}", 254)]) {
         for (count in range(row._5 - 2, row._5 + 3)) {
             var rd, lr : CThinParser
             let text = "typedef int T; {row._0}{repeat(row._1, count)}{row._2}{repeat(row._3, count)}{row._4};"
@@ -178,12 +190,48 @@ def test_thin_depth(t : T?) {
     }
 }
 
+let private BLOCK_ROWS = fixed_array(
+    "int f(void) \{\}", "int f() \{ return 0; \} int g(int a, char *b) \{ return a; \} int z;", "static int *(f)(int a), g; int *(*h(int a))(int b) \{ return 0; \}", "__extension__ int f(void) \{ return 1; \}",
+    "void f(void) \{ ; ; 1; f(), 2; return; \{\} \{ ; \{ 3; \} \} \}", "int f(int a) \{ if (a) return 1; else if (a + 1) return 2; else \{ a = 3; \} if (a) if (a) ; else a; return a, a; \}",
+    "typedef int T; void f(int x) \{ T * x1; \{ int T = 2; T * x; \} T * y; \} T z;", "typedef int T; void f(void) \{ T T; T = 1; \} T z;", "typedef int T; int f(int T) \{ return T * T; \} T z;",
+    "typedef int T; void f(T T) \{ \{ typedef char T; T x; \} T = 1; \} T z;", "void f(void) \{ typedef int U; U u; \{ U U; U = 1; \} U v; \} int U;", "typedef int T; void f(void) \{ int T = sizeof(T), x = T; if (T) \{ typedef int V; V v; \} else T * x; \}",
+    "typedef int T; void f(void) \{ if (1) \{ int T; \} T x; if (1) ; T y; \}", "typedef int T; T f(T a) \{ T *b = (T *)a, c[sizeof(T)]; int g(int T), h(T x); extern T e; static T s = 1; return *b; \}",
+    "typedef char T; int (*f(int a))(int T) \{ int x = (T)-1; x = sizeof(T); return 0; \} T y;", "typedef char T; int (*f(int T))(T x) \{ int x = (T)-1; x = sizeof(T); return 0; \} T y;",
+    "typedef char T; void f(int x) \{ if (x) ; else \{ int T = 2; T * x; \} T * p; if (x) if (x) \{ int T; \} T * q; \}", "typedef char T; void f(void) \{ \{ int T = 2, a = 3; __extension__ T * a; \} __extension__ T (b); \}",
+    "void f(int a) \{ int a; \}", "void f(int a) \{ \{ int a; \} \}", "int f; void f(void) \{\}", "typedef int f; void f(void) \{\}", "void f(void) \{ int a; char a; \}", "void f(void) \{ extern int a; extern int a; \}",
+    "void f(void) \{ int f; f = 1; \} void g(void) \{ f(); \}", "void f(int a[*]) \{\}", "void f(int [*][2]) \{\}", "void f(int (*a)[*]) \{\}", "void f(int *[*]) \{\}", "void f(int (*)[*]) \{\}", "void f(int g(int [*]), int b[static 2]) \{\}",
+    "typedef int f(void) \{\}", "typedef int F(void); F f \{\}", "int x \{\}", "int (*f)(void) \{\}", "int f(void), g(void) \{\}", "void f(void) \{ int g(void) \{\} \}", "void f(void) \{", "void f(void) \{ if (1) \}", "void f(void) \{ if (1) int x; \}",
+    "void f(void) \{ else ; \}", "void f(void) \{ 1 \}", "typedef int T; void f(void) \{ T; T x; \}", "void f(void) \{ _Static_assert(1, \"a\"); struct S *p; enum E e; const char *n = __func__; \}",
+    "void f(void) \{ __extension__ 1; __extension__ __extension__ f(); if (1) __extension__ 2; \}", "void f(void) \{ __extension__ int x; \}", "typedef int T; void f(void) \{ 1; __extension__ __extension__ T x; \}", "void f(void) \{ if (1) __extension__ int x; \}",
+    "void f(void) \{ while (1) ; \}", "void f(void) \{ do ; while (1); \}", "void f(void) \{ for (;;) ; \}", "void f(void) \{ for (int i = 0; i; i++) break; \}", "void f(void) \{ if (1) switch (1) \{ case 1: default: ; \} \}", "void f(void) \{ if (1) ; else while (1) continue; \}",
+    "void f(void) \{ goto l; l: ; \}", "void f(void) \{ l: ; goto l; \}", "typedef int T; void f(void) \{ T: ; \}", "void f(void) \{ if (1) l: ; \}", "void f(void) \{ if (1) ; else l: ; \}", "void f(void) \{ l: \}", "void f(void) \{ goto *f; \}",
+    "void f(void) \{ case 1: ; \}", "void f(void) \{ default: ; \}", "void f(void) \{ break; \}", "void f(void) \{ continue; \}",
+    "int f(void) \{ return (\{ 1; \}); \}", "void f(void) \{ int a[1] = \{ 1 \}; \}", "void f(void) \{ struct S \{ int a; \} s; \}", "void f(void) \{ enum \{ A \} a; \}", "void f(void) \{ (int)\{1\}; \}", "void f(a) int a; \{\}",
+    "void f(void) \{ asm(\"\"); \}", "void f(void) \{ __attribute__((unused)) int x; \}", "void f(void) \{ _Alignas(8) int x; \}", "void f(void) \{ int x; \n#pragma pack(1)\n \}")
+
+[test(description = "function bodies, blocks, `if` and block-scope declarations, their scopes, and each construct refused in a block: equal to the RD parser's reading in the class, refused outside it")]
+def test_thin_blocks(t : T?) {
+    var counts = int3(0)
+    for (text in BLOCK_ROWS) {
+        compare(t, text, Entry.UNIT, counts)
+    }
+    t |> equal(counts, int3(25, 21, 29), "in class, refused by both, refused by name")
+}
+
 let private TEXT_ROWS = fixed_array(
     ("[[deprecated]] int x;", "1:1: an attribute is not parsed"), ("int x [[deprecated]];", "1:7: an attribute is not parsed"), ("__auto_type x = 1;", "1:1: __auto_type is not parsed"), ("int x = &&l;", "1:9: a label address (&&label) is not parsed"),
     ("static extern int x;", "1:8: expected a storage class that combines with those before it, got 'extern'"), ("int int x;", "1:5: expected a type specifier that combines with those before it, got 'int'"),
     ("int struct S x[*];", "1:5: expected a type specifier that combines with those before it, got 'struct'"), ("int a; typedef int a;", "1:20: redefinition of 'a' as different kind of symbol"),
     ("typedef int T = 1;", "1:15: illegal initializer (only variables can be initialized)"), ("void f(static int x);", "1:8: expected 'register' as a parameter's storage class, got 'static'"),
-    ("void f(int a, int a);", "1:19: redefinition of parameter 'a'"), ("int x[*];", "1:6: star modifier used outside of function prototype"), ("int f(int a b);", "1:13: unexpected IDENTIFIER, expected one of: "))
+    ("void f(int a, int a);", "1:19: redefinition of parameter 'a'"), ("int x[*];", "1:6: star modifier used outside of function prototype"), ("int f(int a b);", "1:13: unexpected IDENTIFIER, expected one of: "),
+    ("void f(int a[*]) \{\}", "1:12: variable length array must be bound in function definition"), ("void f(int [2][*]) \{\}", "1:12: variable length array must be bound in function definition"),
+    ("void f(int *[*]) \{\}", "1:13: variable length array must be bound in function definition"), ("void f(int (*)[*][*]) \{\}", "1:18: variable length array must be bound in function definition"), ("void f(int a, int b[*]) \{\}", "1:19: variable length array must be bound in function definition"), ("int x \{\}", "1:7: expected ';' after top level declarator, got '\{'"),
+    ("typedef int f(void) \{\}", "1:21: expected ';' after top level declarator, got '\{'"), ("int f; int f(int a[*]) \{ int b", "1:18: variable length array must be bound in function definition"),
+    ("void f(int a) \{ int a; \}", "1:21: redefinition of 'a'"), ("void f(void) \{ \{ int a; a: ; \} \}", "1:25: a label is not parsed"), ("typedef int T; void f(void) \{ T: ; \}", "1:31: a label is not parsed"),
+    ("void f(void) \{ while (1) ; \}", "1:16: a loop is not parsed"), ("void f(void) \{ do ; while (1); \}", "1:16: a loop is not parsed"), ("void f(void) \{ for (;;) ; \}", "1:16: a loop is not parsed"),
+    ("void f(void) \{ switch (1) ; \}", "1:16: a switch statement is not parsed"), ("void f(void) \{ case 1: ; \}", "1:16: a case label is not parsed"), ("void f(void) \{ default: ; \}", "1:16: a default label is not parsed"),
+    ("void f(void) \{ goto a; \}", "1:16: a goto statement is not parsed"), ("void f(void) \{ break; \}", "1:16: a break statement is not parsed"), ("void f(void) \{ continue; \}", "1:16: a continue statement is not parsed"),
+    ("void f(void) \{ (\{ 1; \}); \}", "1:17: a statement expression is not parsed"), ("void f(void) \{ __extension__ int a; \}", "1:16: a declaration after __extension__ in a block is not parsed"))
 
 [test(description = "the text and place of each error the mode raises itself, of the first of two, and of the driver's; the cursor at the end, every scope closed and every level left after it")]
 def test_thin_errors(t : T?) {
@@ -286,7 +334,7 @@ def private thin_tables() : tuple<gb : LalrBuilder; t : LalrTables> {
     return <- (gb <- g.builder, t <- res.tables)
 }
 
-[test(description = "the statement rules behind the refused `\{`, run as tables: a word before a `:` where a statement starts is a label by the rules alone, before a declaration and a `}` in a block and before neither in a substatement")]
+[test(description = "the label rules behind their refusal, run as tables: a word before a `:` where a statement starts is a label by the rules alone, before a declaration and a `}` in a block and before neither in a substatement")]
 def test_thin_labels(t : T?) {
     let g <- thin_tables()
     let words <- {"(" => "LPAREN", ")" => "RPAREN", ";" => "SEMI", ":" => "COLON", "?" => "QUESTION", "=" => "ASSIGN", "+" => "PLUS", "," => "COMMA",
@@ -311,7 +359,7 @@ def test_thin_level_rules(t : T?) {
             t |> success(rule != "cast_level", "state {state} after {after} opens a cast with no token read")
             if (rule == "level") {
                 let of = g.t.rule_names[g.t.prods[k.x].lhs]
-                t |> success(of == "prefixed" || of == "start", "state {state} after {after} in {of} opens the held token's level with no token read")
+                t |> success(of == "prefixed" || of == "start" || after == "EXTENSION", "state {state} after {after} in {of} opens the held token's level with no token read")
                 held |> insert(after)
             }
             next += rule == "level_next" ? 1 : 0
