@@ -146,3 +146,32 @@ def test_frontend_gate_requires(t : T?) {
         t |> success(find(found, "\nb.das:3: requires `{CLANG_MODULE}` (required from ") > 0, found)
     }
 }
+
+[test(description = "the gate over the thin LR mode's error hook: the hook names no token but the held one, and every function it calls, and what that one calls, reads the kind of no token beside the one it is given")]
+def test_error_hook_gate(t : T?) {
+    let found_in = @(body : string; modules : array<string>) : string {
+        let path = path_join(test_temp_dir(), "error_hook.das")
+        fwrite(path, "def private f(cp : CParser; held : int) \{\n    {body}\n\}\n")
+        gate_reset()
+        check_error_hook(path, modules)
+        var inscope found <- gate_findings()
+        gate_reset()
+        return join([for (one in found); slice(one, length(path))], "\n")
+    }
+    let parser <- ["frontend/c_parser.das", "frontend/c_tokens.das"]
+    for (body in ["let k = cp.unit.toks[held].kind", "return c_expression_wanted(cp, held, 0)", "return c_lparen_wanted(cp.unit, held, 0, \"\")", "return c_semi_wanted(cp.unit, held, \"\")",
+            "return c_expected_text(cp.unit, held, \"\", \"\")", "return c_error_where(cp.unit, held)", "// toks[held - 1].kind", "return \"toks[held - 1]\""]) {
+        t |> equal(invoke(found_in, body, parser), "", body)
+    }
+    for (body in ["let k = cp.unit.toks[held - 1].kind", "let k = cp.unit.toks[t].kind", "return c_spelling(cp.unit, held - 1)", "return c_spelling(cp.unit, held + 1)", "let k = cp.unit.toks[cp.last].kind", "let t = p.lexer.tok.index", "let t = cp.last", "let t = cp.pos"]) {
+        t |> equal(invoke(found_in, body, parser), ":2: names a token beside the held one: the hook reads the state, the held token and a place", body)
+    }
+    for (name in ["c_missing_expression", "c_missing_lparen", "c_missing_rparen", "c_missing_semi", "c_missing_rbrace", "c_semi_missed"]) {
+        t |> success(find(invoke(found_in, "return {name}(cp, held)", parser), ": reaches `{name}`, which reads a token beside") >= 0, name)
+    }
+    let module_path = path_join(test_temp_dir(), "error_hook_module.das")
+    for (line in ["let last = toks[t - 1]\n    return last.kind", "var at = t - 1\n    return toks[at].kind", "var at = t\n    at--\n    return toks[at].kind", "return h(u, t - 1)", "return toks[t + 1].kind"]) {
+        fwrite(module_path, "def g(u : CUnit; t : int) : int \{\n    return h(u, t)\n\}\n\ndef private h(u : CUnit; t : int) : int \{\n    {line}\n\}\n")
+        t |> success(find(invoke(found_in, "return g(u, held)", [module_path]), ": reaches `h`, which reads a token beside") >= 0, line)
+    }
+}
