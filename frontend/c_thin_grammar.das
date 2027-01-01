@@ -4,11 +4,11 @@ options indenting = 4
 module c_thin_grammar public
 
 require bison/bison_macro public
-require c_thin public
+require c_thin_errors public
 
 //! The thin LR mode's grammar: C's expressions, simple declarations, function bodies and the statements of its class.
 [arch(at="ARCHITECTURE_THIN.md#c-thin-class"),
- bison(tokens = CLrTok, lexer = c_thin_scan, end_before = true, positions = false, default_reduction = "consistent", expected = 1, expected_rr = 0, stack_reserve = 256)]
+ bison(tokens = CLrTok, lexer = c_thin_scan, on_error = c_thin_on_error, state_items = "c_thin_items", end_before = true, positions = false, default_reduction = "consistent", expected = 1, expected_rr = 0, stack_reserve = 256)]
 def c_thin_parse(var p : CThinParser) : int {  // nolint:STYLE038 - a grammar is one rule list by construction
     prec_nonassoc("ATOMIC")
     prec_nonassoc("LPAREN")
@@ -947,4 +947,14 @@ def c_thin_unit(var p : CThinParser) : int {
     }
     c_expect_end(p.lexer.cp)
     return c_lr_node(p.lexer.cp, CNode.UNIT, at, 0, list.x)
+}
+
+//! The count of the grammar's states, each read by `c_thin_state_kernel`.
+def c_thin_state_count() : int => length(c_thin_items)
+
+def private state_kernel(s : int) : array<string> => <- clone_to_move(c_thin_items[s])
+
+[init]
+def private c_thin_kernel_init() {
+    c_thin_state_kernel = @@state_kernel
 }
