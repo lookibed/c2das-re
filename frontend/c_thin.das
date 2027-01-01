@@ -24,6 +24,8 @@ struct CThinLexer {
     lead : int
     at_end : bool       //!< the scan met the end of input: the driver's lookahead is that, not `tok`
     decl_specs : array<int>     //!< per open declaration, innermost last, its specifiers' entry (`c_lr_decl_entry`)
+    statement_scopes : int      //!< the scopes of `for` declarations open above the innermost block's
+    suspended : int             //!< the innermost scopes whose bindings a word does not see, 0 or `statement_scopes`
 }
 
 //! The parser: the driver's status over the adapter.
@@ -85,6 +87,16 @@ def private outside_word(tk : CToken) : string {
     return tk.annot != CAnnot.none ? "a pragma" : thin_refused(tk.kind)
 }
 
+// symbol `sym` names a typedef outside the innermost `scopes` scopes: the first binding one of them made of it holds
+// what it was before
+[arch(at="ARCHITECTURE_THIN.md#c-thin-suspended"), cold_path]
+def private typedef_outside(cp : CParser; sym, scopes : int) : bool {
+    for (at in range(cp.scopes.marks[length(cp.scopes.marks) - scopes], length(cp.scopes.undo))) {
+        return (cp.scopes.undo[at].was & C_SCOPE_KIND) == int(CBinding.TYPEDEF) if (cp.scopes.undo[at].sym == sym)
+    }
+    return c_is_typedef(cp, sym)
+}
+
 //! The next token for the driver: the entry's lead terminal first, a word by the scopes now, any other token as it is.
 [arch(at="ARCHITECTURE_THIN.md#c-thin-scan")]
 def c_thin_scan(var lx : CThinLexer) : bool {
@@ -100,7 +112,8 @@ def c_thin_scan(var lx : CThinLexer) : bool {
     var kind = led ? lx.lead : tk.kind
     lx.lead = 0
     if (kind == int(CTok.IDENTIFIER)) {
-        kind = int(c_is_typedef(lx.cp, tk.sym) ? CLrTok.TYPEDEF_NAME : CLrTok.IDENTIFIER)
+        let named = lx.suspended > 0 ? typedef_outside(lx.cp, tk.sym, lx.suspended) : c_is_typedef(lx.cp, tk.sym)
+        kind = int(named ? CLrTok.TYPEDEF_NAME : CLrTok.IDENTIFIER)
     } elif (!led && (kind >= int(CTok.ALIGNAS) || kind == int(CTok.UNKNOWN))) {
         let what = outside_word(tk)
         if (!empty(what)) {
@@ -376,20 +389,60 @@ def c_thin_label(var lx : CThinLexer; n, c : CLrToken; levels : int) : int2 {
     return int2(c_lr_leave(lx.cp, c_lr_node(lx.cp, CNode.LABEL, n.index, 0, lx.cp.unit.toks[n.index].sym), levels), c.index)
 }
 
-//! A block's level and scope at its `{`, token `t`, opened before the token after it is read.
+//! A block's level and scope at its `{`, token `t`, opened before the token after it is read: that token and the
+//! statement scopes under the block.
 [arch(at="ARCHITECTURE_THIN.md#c-thin-scan")]
-def c_thin_block_open(var lx : CThinLexer; t : CLrToken) : CLrToken {
-    c_thin_enter(lx, t.index)
+def c_thin_block_open(var lx : CThinLexer; t : int) : int2 {
+    let under = lx.statement_scopes
+    lx.statement_scopes = 0
+    c_thin_enter(lx, t)
     c_scope_open(lx.cp)
-    return t
+    return int2(t, under)
 }
 
-//! The block of the `{` at token `at`, `b` its first item and its `}`: its scope and level closed before the token
-//! after it is read.
+//! The block `o` opened (`c_thin_block_open`), `b` its first item and its `}`: its scope and level closed before the
+//! token after it is read.
 [arch(at="ARCHITECTURE_THIN.md#c-thin-scan")]
-def c_thin_block(var lx : CThinLexer; at : int; b : int2) : int {
+def c_thin_block(var lx : CThinLexer; o, b : int2) : int {
     c_scope_close(lx.cp)
-    return c_lr_leave(lx.cp, c_lr_ends(lx.cp, c_lr_node(lx.cp, CNode.COMPOUND, at, 0, b.x), b.y))
+    lx.statement_scopes = o.y
+    return c_lr_leave(lx.cp, c_lr_ends(lx.cp, c_lr_node(lx.cp, CNode.COMPOUND, o.x, 0, b.x), b.y))
+}
+
+//! The scope of a `for`'s declaration, opened before a name of it binds.
+[arch(at="ARCHITECTURE_THIN.md#c-thin-suspended")]
+def c_thin_statement_open(var lx : CThinLexer) {
+    c_scope_open(lx.cp)
+    lx.statement_scopes++
+}
+
+//! `for` statement `n`, the scope of its declaration closed, suspended or not. No scope is left counted as suspended: a
+//! branch's end, a `do`'s tail or a block's item list sets the count before the next word is scanned.
+[arch(at="ARCHITECTURE_THIN.md#c-thin-suspended")]
+def c_thin_statement_close(var lx : CThinLexer; n : int) : int {
+    c_scope_close(lx.cp)
+    lx.statement_scopes--
+    lx.suspended = 0
+    return n
+}
+
+//! The end of an `if`'s first branch, before the token after it is read: the statement scopes above the innermost
+//! block's suspended.
+[arch(at="ARCHITECTURE_THIN.md#c-thin-suspended")]
+def c_thin_suspend(var lx : CThinLexer) {
+    lx.suspended = lx.statement_scopes
+}
+
+//! An `else` read: the statement scopes its `if`'s branch suspended seen again before the next token is read.
+[arch(at="ARCHITECTURE_THIN.md#c-thin-suspended")]
+def c_thin_resume(var lx : CThinLexer) {
+    lx.suspended = 0
+}
+
+//! A `do`'s body ended: the statement scopes an `if` at its end suspended seen again before the condition is read.
+[arch(at="ARCHITECTURE_THIN.md#c-thin-suspended")]
+def c_thin_do_tail(var lx : CThinLexer) {
+    lx.suspended = 0
 }
 
 // false with clang's error where a parameter of definition declarator `f` holds a `[*]`
@@ -420,7 +473,7 @@ def private thin_bound_params(var cp : CParser; f : int) : bool {
 [arch(at="ARCHITECTURE_THIN.md#c-thin-scan")]
 def c_thin_function(var lx : CThinLexer; s : int4; id : int; l : CLrToken) : int4 {
     let f = c_lr_typedef_decl(lx) ? -1 : c_name_function(lx.cp.ast, lx.cp.ast.nodes[id].a)
-    c_thin_block_open(lx, l)
+    c_thin_block_open(lx, l.index)
     if (f < 0) {
         c_lr_fail(lx.cp, l.index, "expected ';' after top level declarator, got '\{'")
     } elif (thin_bound_params(lx.cp, f)) {

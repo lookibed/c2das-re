@@ -35,16 +35,18 @@ The mode reads:
 - expressions;
 - declarations at file scope and in a block: specifiers of keywords, typedef names, tag references, `typeof` and
   `_Atomic(...)`; declarators; expression initializers; `_Static_assert`; at file scope `__extension__` before one;
-- function definitions with a prototype, and in a body the compound, expression, null, `return` and `if` statements.
+- function definitions with a prototype, and in a body the compound, expression, null, `return`, `if`, `while`, `do`
+  and `for` statements, and `break` and `continue`, which stand anywhere, as in the RD parser.
 
 In that class its tree, tables and cursor are the RD parser's. Every other construct is refused with
 `<construct> is not parsed`, and no tree:
 
 - a `{`, by the rule that takes it: `record_body`, `enum_body`, `init_list`, and `primary` for a statement expression's;
   and the first name of an old-style parameter list, by `idlist`;
-- a statement outside the class, by the rule of its keyword (`while_kw`, `do_kw`, `for_kw`, `switch_kw`, `case_kw`,
-  `default_kw`, `goto_kw`, `break_kw`, `continue_kw`); a label, by the two rules that read its `:`;
-- a declaration after `__extension__` in a block, by `block_item`, once it is read to its `;`;
+- a statement outside the class, by the rule of its keyword (`switch_kw`, `case_kw`, `default_kw`, `goto_kw`); a label,
+  by the two rules that read its `:`;
+- a declaration after `__extension__` in a block, by `block_item`, and as a `for`'s first clause, by `for_decl`, once it
+  is read to its `;`;
 - an attribute, `_Alignas`, asm and a pragma that leaves a token, by the scan from the token alone (`outside_word`),
   with the words the RD parser refuses; `#embed` and any other pragma by the unit's entry;
 - `[[`, two tokens, by a rule where a file-scope declaration or an array declarator starts; elsewhere it is the driver's
@@ -74,10 +76,33 @@ scope runs before the next word is scanned or while no word is held:
 - a parameter list's scope opens at `popen`, on the list's first token, and a scope just opened changes no word; it
   closes as the declarator's rule ends at its `)`, a state that reduces with no token read (`consistent`).
 
-An `if` and its branches open no scope here, though C gives them one: in the class only a declaration and a parameter
-bind a name, and neither stands directly in an `if`.
+An `if`, a loop and their substatements open no scope here, though C gives them one, but for the scope of a `for`'s
+declaration: in the class only a declaration and a parameter bind a name, and neither stands directly in the others.
 
 Which meaning a type word has among specifiers is the grammar's: after a type specifier it is the declared name.
+
+## Statement scopes {#c-thin-suspended}
+
+A `for` with a declaration opens a statement scope, by the empty rule `for_scope` with the declaration's first token
+held, and closes it as its rule ends. Where the body ends at a `;` or a `}` no token after it is read by then. Where the
+body ends in an `if` with no `else`, the parser first reads the token after the branch, to see whether it is an `else`,
+and the two answers give that place two meanings: before an `else` the loop goes on, before any other token it is over,
+and in `for (int T = 0; T; T++) if (T) ; T * x;` the last `T` has its meaning outside the loop. Three empty rules hold
+both, each in states that reduce with no token read:
+
+- `branch_end`, at the end of an `if`'s first branch, suspends the statement scopes above the innermost block's: a word
+  scanned while they are suspended has the meaning it has outside them;
+- `else_start`, after `ELSE`, has them seen again before the branch's first word is scanned;
+- `do_tail`, at the end of a `do`'s body, has them seen again before the condition's first word is scanned: an `if` that
+  ends there did not end the loops around the `do`. No scope is suspended at a `do` keyword the parser has taken, so
+  what is suspended at its body's end was suspended in the body, and all of it is seen again.
+
+A block is a scope of its own kind: the statement scopes under it are not on top while it is open, so a branch in it
+suspends only those opened since its `{`. `block_open`'s value carries their number to the block's end, on the parser's
+own stack; the adapter holds the number above the innermost block and how many are suspended. No binding is undone to
+suspend a scope: `typedef_outside` finds a word's outer meaning in the undo log the scopes keep, where the first entry
+the suspended ones made for it holds it, and a scope closes the same way suspended or not. The scan pays one comparison
+per word, and the search only for a word right after such a branch.
 
 ## Entries {#c-thin-entries}
 
@@ -98,9 +123,9 @@ kind for it, only at the held token's index, and the driver's `consistent` reduc
 - `cast_level` - two levels, for a parenthesised type name that a cast or a compound literal starts with: the cast's at
   the token before the held one, which the rule says is its `(`, and the type name's at the held one.
 
-A block enters its level at its `{`. A branch of an `if` enters one at its first token - `level_next` after the `)`,
-`level` after `else`, where the token read tells an `else if`, which enters none - and leaves it with its last token, so
-the `else` branch stands no deeper than the first.
+A block enters its level at its `{`. A branch of an `if` and a loop's body enter one at their first token - `level_next`
+after the `)` or `do`, `level` after `else`, where the token read tells an `else if`, which enters none - and leave it
+with their last token, so the `else` branch stands no deeper than the first.
 
 A name that starts a statement is an operand or a label until the token after it, so `level` stands before both: a label
 where 256 levels are open is refused for the level.

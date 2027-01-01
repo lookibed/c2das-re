@@ -16,8 +16,8 @@ require ../c_dump.das
 
 // per node kind outside the class whatever its fields, the mode's words for it
 let private OUTSIDE_KINDS <- {CNode.STMT_EXPR => "a statement expression", CNode.INIT_LIST => "an initializer list", CNode.IDENT_PARAM => "an old-style parameter list",
-    CNode.WHILE => "a loop", CNode.DO => "a loop", CNode.FOR => "a loop", CNode.SWITCH => "a switch statement", CNode.CASE => "a case label", CNode.DEFAULT => "a default label",
-    CNode.GOTO => "a goto statement", CNode.LABEL => "a label", CNode.BREAK => "a break statement", CNode.CONTINUE => "a continue statement"}
+    CNode.SWITCH => "a switch statement", CNode.CASE => "a case label", CNode.DEFAULT => "a default label",
+    CNode.GOTO => "a goto statement", CNode.LABEL => "a label"}
 
 // the constructs outside the class in what the RD parser `p` read
 def private outside(p : CParser) : table<string> {
@@ -34,6 +34,7 @@ def private outside(p : CParser) : table<string> {
         found |> insert(OUTSIDE_KINDS?[n.kind] ?? "") if (key_exists(OUTSIDE_KINDS, n.kind))
         found |> insert("a struct or union body") if (n.kind == CNode.SPEC_RECORD && n.b == 1)
         found |> insert("an enum body") if (n.kind == CNode.SPEC_ENUM && n.b == 1)
+        found |> insert("a declaration after __extension__ in a for loop") if (n.kind == CNode.FOR && n.a >= 0 && p.ast.nodes[n.a].kind == CNode.DECL && p.ast.nodes[n.a].op == 1)
         var item = n.kind == CNode.COMPOUND ? n.a : -1
         while (item >= 0) {
             found |> insert("a declaration after __extension__ in a block") if (p.ast.nodes[item].kind == CNode.DECL && p.ast.nodes[item].op == 1)
@@ -176,7 +177,15 @@ def test_thin_depth(t : T?) {
             ("void f(void) ", "\{", ";", "\}", "", 256), ("void f(void) ", "\{", "f;", "\}", "", 255), ("void f(void) ", "\{", "int x = 1;", "\}", "", 255), ("void f(void) ", "\{", "return;", "\}", "", 256),
             ("void f(void) \{ ", "if (1) ", ";", "", " \}", 255), ("void f(void) \{ ", "if (1) \{ ", "", "\} ", "\}", 127), ("void f(void) \{ ", "if (1) ; else \{ ", "", "\} ", "\}", 127),
             ("void f(void) \{ ", "if (1) ; else ", ";", "", " \}", 300), ("void f(void) ", "\{", "if (1) ; else f;", "\}", "", 254), ("void f(void) \{ ", "\{ \} ", "", "", "\}", 300),
-            ("void f(void) \{ ", "if (1) f; ", "", "", "\}", 300), ("void f(void) \{ ", "if (1) ; else f; ", "", "", "\}", 300), ("void f(void) \{ ", "(", "1", ")", "; \}", 254)]) {
+            ("void f(void) \{ ", "if (1) f; ", "", "", "\}", 300), ("void f(void) \{ ", "if (1) ; else f; ", "", "", "\}", 300), ("void f(void) \{ ", "(", "1", ")", "; \}", 254),
+            ("void f(void) \{ ", "while (1) ", ";", "", " \}", 255), ("void f(void) \{ ", "for (;;) ", ";", "", " \}", 255), ("void f(void) \{ ", "do ", ";", " while (1);", " \}", 255),
+            ("void f(void) \{ ", "while (1) f; ", "", "", "\}", 300), ("void f(void) \{ ", "for (;;) f; ", "", "", "\}", 300), ("void f(void) \{ ", "do f; while (1); ", "", "", "\}", 300),
+            ("void f(void) \{ ", "for (int T; ; ) ", ";", "", " \}", 255), ("void f(void) \{ ", "for (int T; ; ) \{ ", "T;", "\} ", "\}", 127), ("void f(void) \{ ", "for (int T = 1; ; ) ", "T * 1;", "", " T * x; \}", 255),
+            ("void f(void) \{ ", "for (int T; ; ) if (T) ", ";", "", " T * x; \}", 127), ("void f(void) \{ ", "for (int T; ; ) if (T) ", "", "; else T", "; T * x; \}", 127), ("void f(void) \{ ", "for (int T; ; ) if (T) ; ", "", "", "T x; \}", 300),
+            ("void f(void) ", "\{", "for (int i; ; ) ;", "\}", "", 254), ("void f(void) ", "\{", "for (int i = 1; ; ) ;", "\}", "", 254), ("void f(void) \{ for (int i = ", "(", "1", ")", "; ; ) ; \}", 253),
+            ("void f(void) \{ while (", "(", "1", ")", ") ; \}", 254), ("void f(void) \{ do ; while (", "(", "1", ")", "); \}", 254), ("void f(void) \{ for (", "(", "1", ")", "; ; ) ; \}", 254),
+            ("void f(void) \{ for (; ", "(", "1", ")", "; ) ; \}", 254), ("void f(void) \{ for (; ; ", "(", "1", ")", ") ; \}", 254), ("void f(void) ", "\{", "while (1) ;", "\}", "", 255),
+            ("void f(void) ", "\{", "do ; while (1);", "\}", "", 255), ("void f(void) ", "\{", "for (;;) ;", "\}", "", 255), ("void f(void) ", "\{", "for (1; ; ) ;", "\}", "", 255)]) {
         for (count in range(row._5 - 2, row._5 + 3)) {
             var rd, lr : CThinParser
             let text = "typedef int T; {row._0}{repeat(row._1, count)}{row._2}{repeat(row._3, count)}{row._4};"
@@ -203,9 +212,9 @@ let private BLOCK_ROWS = fixed_array(
     "typedef int f(void) \{\}", "typedef int F(void); F f \{\}", "int x \{\}", "int (*f)(void) \{\}", "int f(void), g(void) \{\}", "void f(void) \{ int g(void) \{\} \}", "void f(void) \{", "void f(void) \{ if (1) \}", "void f(void) \{ if (1) int x; \}",
     "void f(void) \{ else ; \}", "void f(void) \{ 1 \}", "typedef int T; void f(void) \{ T; T x; \}", "void f(void) \{ _Static_assert(1, \"a\"); struct S *p; enum E e; const char *n = __func__; \}",
     "void f(void) \{ __extension__ 1; __extension__ __extension__ f(); if (1) __extension__ 2; \}", "void f(void) \{ __extension__ int x; \}", "typedef int T; void f(void) \{ 1; __extension__ __extension__ T x; \}", "void f(void) \{ if (1) __extension__ int x; \}",
-    "void f(void) \{ while (1) ; \}", "void f(void) \{ do ; while (1); \}", "void f(void) \{ for (;;) ; \}", "void f(void) \{ for (int i = 0; i; i++) break; \}", "void f(void) \{ if (1) switch (1) \{ case 1: default: ; \} \}", "void f(void) \{ if (1) ; else while (1) continue; \}",
+    "void f(void) \{ if (1) switch (1) \{ case 1: default: ; \} \}",
     "void f(void) \{ goto l; l: ; \}", "void f(void) \{ l: ; goto l; \}", "typedef int T; void f(void) \{ T: ; \}", "void f(void) \{ if (1) l: ; \}", "void f(void) \{ if (1) ; else l: ; \}", "void f(void) \{ l: \}", "void f(void) \{ goto *f; \}",
-    "void f(void) \{ case 1: ; \}", "void f(void) \{ default: ; \}", "void f(void) \{ break; \}", "void f(void) \{ continue; \}",
+    "void f(void) \{ case 1: ; \}", "void f(void) \{ default: ; \}",
     "int f(void) \{ return (\{ 1; \}); \}", "void f(void) \{ int a[1] = \{ 1 \}; \}", "void f(void) \{ struct S \{ int a; \} s; \}", "void f(void) \{ enum \{ A \} a; \}", "void f(void) \{ (int)\{1\}; \}", "void f(a) int a; \{\}",
     "void f(void) \{ asm(\"\"); \}", "void f(void) \{ __attribute__((unused)) int x; \}", "void f(void) \{ _Alignas(8) int x; \}", "void f(void) \{ int x; \n#pragma pack(1)\n \}")
 
@@ -215,7 +224,72 @@ def test_thin_blocks(t : T?) {
     for (text in BLOCK_ROWS) {
         compare(t, text, Entry.UNIT, counts)
     }
-    t |> equal(counts, int3(25, 21, 29), "in class, refused by both, refused by name")
+    t |> equal(counts, int3(25, 21, 22), "in class, refused by both, refused by name")
+}
+
+let private LOOP_ROWS = fixed_array(
+    "void f(int a) \{ while (a) a--; while (a, 1) \{ ; \} while (a) while (1) ; \}", "void f(int a) \{ do a--; while (a); do \{ ; \} while (a, 1); do do ; while (1); while (a); \}",
+    "void f(int a) \{ for (;;) ; for (a = 1, a; ; ) a; for (; a; ) \{\} for (; ; a++, a) ; for (a; a + 1; a + 2) for (;;) return; \}", "void f(void) \{ break; continue; \{ break; \} if (1) continue; else break; \}",
+    "void f(int a) \{ while (a) if (a) break; else continue; for (;;) if (a) break; do if (a) continue; while (a); do if (a) ; else a; while (a); \}",
+    "void f(int a) \{ if (a) while (a) if (a) ; else a; else for (;;) if (a) ; else do ; while (a); if (a) for (;;) if (a) ; a; \}",
+    "typedef char T; int x; void f(void) \{ while (1) \{ int T = 1; T * x; \} T * x; \} T z;", "typedef char T; int x; void f(void) \{ do \{ int T = 1; T * x; \} while (sizeof(T)); T * x; \} T z;",
+    "typedef char T; int x; void f(void) \{ for (x = sizeof(T); (T)1; x = (T)2) \{ int T = 1; T * x; \} T * x; \} T z;", "typedef char T; int x; void f(void) \{ for (;;) if (x) \{ int T = 1; T * x; \} T * x; \} T z;",
+    "typedef char T; int x; void f(void) \{ int T; for (T = 1; T * x; T++) T * x; while (T * x) T * x; do T * x; while (T * x); \} T z;", "void f(void) \{ for (__extension__ 1; ; ) ; for (__extension__ __extension__ f(); ; ) ; \}",
+    "void f(void) \{ int i; for (int i = 0, j; i; i++) break; \}", "typedef int T; void f(void) \{ for (T T = 0; T; T++) ; \}", "void f(void) \{ for (int; ; ) ; \}", "void f(void) \{ for (static const int i; ; ) ; \}",
+    "void f(void) \{ for (struct S *p; ; ) ; \}", "void f(void) \{ for (_Static_assert(1); ; ) ; \}", "void f(void) \{ int i; for (__extension__ int i = 0; i; ) ; \}", "void f(void) \{ int i; for (__extension__ __extension__ int i = 0; i; ) ; \}",
+    "typedef char T; int x; void f(void) \{ for (int T = 0; T; T++) if (T) ; T * x; \}", "void f(void) \{ while (1) l: ; \}", "void f(void) \{ do case 1: ; while (1); \}", "void f(void) \{ for (;;) switch (1) default: break; \}",
+    "void f(void) \{ while () ; \}", "void f(void) \{ while 1 ; \}", "void f(void) \{ while (1) \}", "void f(void) \{ while (1) int x; \}", "void f(void) \{ while (int x = 1) ; \}", "void f(void) \{ do ; \}", "void f(void) \{ do ; while (1) \}",
+    "void f(void) \{ do ; ; while (1); \}", "void f(void) \{ do while (1); \}", "void f(void) \{ do int x; while (1); \}", "void f(void) \{ for () ; \}", "void f(void) \{ for (;) ; \}", "void f(void) \{ for (;;;) ; \}", "void f(void) \{ for (1, ; ; ) ; \}",
+    "void f(void) \{ for (;;) \}", "void f(void) \{ for (;;) int x; \}", "void f(void) \{ for (; int x; ) ; \}", "void f(void) \{ break \}", "void f(void) \{ continue 1; \}", "while (1) ;", "void f(void) \{ while (1) ; else ; \}")
+
+[test(description = "`while`, `do`, `for`, `break` and `continue`, the scopes of the blocks in them and the word after them, and a `for` with a declaration after `__extension__` refused by name: equal to the RD parser's reading in the class, refused outside it")]
+def test_thin_loops(t : T?) {
+    var counts = int3(0)
+    for (text in LOOP_ROWS) {
+        compare(t, text, Entry.UNIT, counts)
+    }
+    t |> equal(counts, int3(19, 21, 5), "in class, refused by both, refused by name")
+}
+
+// a function body's statements where `T` is a typedef name and `a`, `b` are objects at file scope
+let private FOR_SCOPE_ROWS = fixed_array(
+    "for (int T; T; T++) T * 2; T * p;", "for (int T; ; ) \{ T * 2; \} T * p;", "for (int T; ; ) ; (T)-1;", "for (int T = sizeof(T), a = T; ; ) ; T * p;", "for (T T = 0; T; T++) T; T T;",
+    "for (int T; ; ) if (a) T * 1; T * p;", "for (int T; ; ) if (a) T * 1; else T * 2; T * p;", "for (int T; ; ) if (a) ; else if (T) T * 1; else if (b) T * 2; T * p;", "for (int T; ; ) if (a) ; else if (T) ; else T * 3; T * p;",
+    "for (int T; ; ) if (a) if (b) T * 1; T * p;", "for (int T; ; ) if (a) if (b) ; else T * 2; T * p;", "for (int T; ; ) if (a) if (b) ; else T * 2; else T * 3; T * p;",
+    "for (int T; ; ) while (T) if (a) T * 1; T * p;", "for (int T; ; ) while (T) if (a) ; else T * 2; T * p;", "for (int T; ; ) for (; T; ) if (a) ; T * p;",
+    "if (a) for (int T; ; ) if (b) T * 1; else T * 2; else (T)-1; T * p;", "if (a) ; else for (int T; ; ) if (b) T * 1; T * p;",
+    "for (int T; ; ) for (int a; ; ) if (a) T * a; T * p;", "for (int a; ; ) for (int T; ; ) if (a) T * a; else T * a; T * p;", "for (int T; ; ) if (a) for (char T; ; ) if (b) T * 1; else T * 2; else T * 3; T * p;",
+    "for (int T; ; ) for (typedef int T; ; ) if (a) \{ T x; \} T * p;", "for (int T; ; ) for (typedef int T; ; ) if (a) \{ T x; \} else \{ T y; \} T * p;",
+    "int U; for (typedef char U; ; ) if (a) \{ U x; \} U * a;", "int U; for (typedef char U; ; ) if (a) ; else \{ U x; \} U * a;", "for (typedef int U; ; ) if (a) ; U: ;",
+    "for (int T; ; ) \{ if (a) b; T * 2; \} T * p;", "for (int T; ; ) \{ for (int a; ; ) if (a) b; T * 2; \} T * p;", "for (int T; ; ) \{ \{ if (a) b; \} if (b) T * 1; else T * 2; \} T * p;",
+    "for (int T; ; ) if (a) \{ ; \} T * p;", "for (int T; ; ) if (a) \{ int T; T * 2; \} else \{ T * 3; \} T * p;", "\{ for (int T; ; ) if (a) b; \} T * p;",
+    "int T; for (int i; ; ) ; if (a) ; T * a;", "int T; for (int i; ; ) if (a) ; b; T * a;", "int T; for (int i; ; ) if (a) ; T * a;", "for (int i; ; ) if (a) ; T * p;", "for (int; ; ) if (a) ; T * p;", "for (int i; ; ) if (a) ; i;",
+    "for (int T; ; ) do T * 1; while (T); T * p;", "for (int T; ; ) do \{ if (a) b; \} while (T); T * p;", "for (int T; ; ) do if (a) ; else T; while (T); T * p;", "do for (int T; ; ) if (a) T * 2; while ((T)-1); T * p;", "for (int T; ; ) do for (int a; ; ) ; while (T); T * p;",
+    "for (int T; ; ) do if (T) ; while (T); T * p;", "for (int T; ; ) do for (int a; ; ) if (a) ; while (T); T * p;", "for (int T; ; ) if (a) do for (; ; ) if (a) ; while (T); T * p;",
+    "for (int T; ; ) do if (T) ; while ((T)-1); (T)-1;", "for (int T; ; ) do while (a) if (b) ; while ((T)-1); T * p;", "for (int T; ; ) do for (typedef int T; ; ) if (a) ; while ((T)-1); T * p;",
+    "for (int T; ; ) if (a) ; else do if (b) ; while ((T)-1); T * p;", "for (int T; ; ) if (a) do if (b) ; while ((T)-1); else (T)-1; T * p;", "for (int T; ; ) do do if (a) ; while ((T)-1); while ((T)-1); T * p;",
+    "for (int a; ; ) for (int T; ; ) do if (a) ; while ((T)-1); T * p;", "int U; for (typedef char U; ; ) do if (a) ; while ((U)-1); U * a;",
+    "for (int T; ; ) \{ int T; T * 2; \} T * p;", "for (int i; ; ) \{ int T; if (a) b; T * 2; \} T * p;", "for (int T(int T); ; ) T(1); T * p;", "for (_Static_assert(1, \"\"); ; ) if (a) ; T * p;", "for (extern int a; ; ) a; T * p;", "for (int g(void) \{ \} ; ; ) ;",
+    "for (int T; ; ) if (a) b; else T * 2", "for (int T; ; ) if (a) b; else int x;", "for (int T; int x; ) ;", "for (int T; ; T * p) ; T * T;", "for (int T = 0) ;")
+
+[test(description = "the scope of a declaration in a `for`: its names are seen to the loop's end, in every `else` branch and `do` condition too, and not by the word after the loop, whichever statement the body ends in")]
+def test_thin_for_scopes(t : T?) {
+    var counts = int3(0)
+    for (body in FOR_SCOPE_ROWS) {
+        compare(t, "typedef char T; int a, b; void f(void) \{ {body} \} T z;", Entry.UNIT, counts)
+    }
+    t |> equal(counts, int3(58, 5, 1), "in class, refused by both, refused by name")
+}
+
+[test(description = "a parser whose last read failed with a `for`'s scope suspended reads the next text with no scope suspended")]
+def test_thin_read_again(t : T?) {
+    var rd, lr : CThinParser
+    let stopped = "typedef int T; void f(void) \{ for (int T; ; ) if (1) ; asm(\"\"); \}"
+    reading(rd, stopped, Entry.UNIT, false)
+    t |> equal(reading(lr, stopped, Entry.UNIT, true), "error: t.c:1:56: asm is not parsed")
+    t |> equal(lr.lexer.suspended, 1)
+    let text = "typedef int T; T a; void f(void) \{ T * x; \}"
+    t |> equal(reading(lr, text, Entry.UNIT, true), reading(rd, text, Entry.UNIT, false))
 }
 
 let private TEXT_ROWS = fixed_array(
@@ -228,9 +302,9 @@ let private TEXT_ROWS = fixed_array(
     ("void f(int *[*]) \{\}", "1:13: variable length array must be bound in function definition"), ("void f(int (*)[*][*]) \{\}", "1:18: variable length array must be bound in function definition"), ("void f(int a, int b[*]) \{\}", "1:19: variable length array must be bound in function definition"), ("int x \{\}", "1:7: expected ';' after top level declarator, got '\{'"),
     ("typedef int f(void) \{\}", "1:21: expected ';' after top level declarator, got '\{'"), ("int f; int f(int a[*]) \{ int b", "1:18: variable length array must be bound in function definition"),
     ("void f(int a) \{ int a; \}", "1:21: redefinition of 'a'"), ("void f(void) \{ \{ int a; a: ; \} \}", "1:25: a label is not parsed"), ("typedef int T; void f(void) \{ T: ; \}", "1:31: a label is not parsed"),
-    ("void f(void) \{ while (1) ; \}", "1:16: a loop is not parsed"), ("void f(void) \{ do ; while (1); \}", "1:16: a loop is not parsed"), ("void f(void) \{ for (;;) ; \}", "1:16: a loop is not parsed"),
+    ("void f(void) \{ int i; for (__extension__ __extension__ int i; ; ) ; \}", "1:28: a declaration after __extension__ in a for loop is not parsed"), ("void f(void) \{ for (int i, i; ; ) ; \}", "1:28: redefinition of 'i'"),
     ("void f(void) \{ switch (1) ; \}", "1:16: a switch statement is not parsed"), ("void f(void) \{ case 1: ; \}", "1:16: a case label is not parsed"), ("void f(void) \{ default: ; \}", "1:16: a default label is not parsed"),
-    ("void f(void) \{ goto a; \}", "1:16: a goto statement is not parsed"), ("void f(void) \{ break; \}", "1:16: a break statement is not parsed"), ("void f(void) \{ continue; \}", "1:16: a continue statement is not parsed"),
+    ("void f(void) \{ goto a; \}", "1:16: a goto statement is not parsed"),
     ("void f(void) \{ (\{ 1; \}); \}", "1:17: a statement expression is not parsed"), ("void f(void) \{ __extension__ int a; \}", "1:16: a declaration after __extension__ in a block is not parsed"))
 
 [test(description = "the text and place of each error the mode raises itself, of the first of two, and of the driver's; the cursor at the end, every scope closed and every level left after it")]
@@ -377,6 +451,27 @@ def test_thin_level_rules(t : T?) {
     sort(names)
     t |> equal(join(names, " "), "ALIGNOF AMP ASSIGN_START CONST_START DEC EXCLAIM EXTENSION GNU_ALIGNOF INC MINUS PLUS SIZEOF STAR TILDE TYPE_START")
     t |> success(next > 0 && read > 0)
+}
+
+[test(description = "the scopes of a `for`'s declaration are suspended and seen again before a token is read: each empty rule for it stands only in states that reduce with none")]
+def test_thin_scope_rules(t : T?) {
+    let g <- thin_tables()
+    var stands : table<string; int>
+    for (state in range(g.t.nstates)) {
+        if (g.t.defaulted[state]) {
+            stands[g.t.rule_names[g.t.prods[g.t.defred[state]].lhs]]++
+            continue
+        }
+        for (term in range(g.t.nterms)) {
+            let a = g.t.action[state * g.t.nterms + term]
+            continue if (a >= 0)
+            let rule = g.t.rule_names[g.t.prods[reduce_prod(a)].lhs]
+            t |> success(rule != "branch_end" && rule != "else_start" && rule != "do_tail", "state {state} reduces {rule} with {g.t.term_names[term]} read")
+        }
+    }
+    for (rule in ["branch_end", "else_start", "do_tail"]) {
+        t |> success((stands?[rule] ?? 0) > 0, rule)
+    }
 }
 
 [test(description = "the mode's two modules name no bracket stack, no token re-decided after an action and no old grammar; the adapter reads the kind of no token beside the one it is given")]
