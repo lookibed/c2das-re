@@ -227,9 +227,113 @@ def check_continuing_classes {
     }
 }
 
+// the thin LR mode's `on_error` hook, and the modules whose functions it calls over a token
+let THIN_ERRORS = "frontend/c_thin_errors.das"
+
+let private TOKEN_MODULES <- ["frontend/c_parser.das", "frontend/c_tokens.das"]
+
+// the one line of the hook that names its token
+let private HELD_LINE = "let held = r.term == r.eof ? p.lexer.cp.last : p.lexer.tok.index"
+
+// the body of each function of `lines`, its comments and literals cut, by name; an overload's added to it
+def private bodies_of(lines : array<string>; var bodies : table<string; array<string>>) {
+    var name = ""
+    for (line in lines) {
+        if (starts_with(line, "def ")) {
+            let head = slice(line, starts_with(line, "def private ") ? 12 : 4)
+            name = slice(head, 0, find(head, "("))
+        } elif (empty(line) || line == "}") {
+            name = ""
+        }
+        if (!empty(name)) {
+            bodies[name] |> push(line)
+        }
+    }
+}
+
+// the identifier `text` ends with, "" for none
+def private last_word(text : string) : string {
+    var first = length(text)
+    peek_data(text) $(bytes) {
+        while (first > 0 && (is_alpha(int(bytes[first - 1])) || is_number(int(bytes[first - 1])) || int(bytes[first - 1]) == '_')) {
+            first--
+        }
+    }
+    return slice(text, first)
+}
+
+// each call in `line`: what stands before its `(`, a name, and its first arguments, to the next `(` or `)`
+def private calls_in(line : string) : array<tuple<name : string; passed : string>> {
+    let parts <- split(line, "(")
+    return <- [for (i in range(1, length(parts))); (name = last_word(parts[i - 1]), passed = split(parts[i], ")")[0])]
+}
+
+// whether `line` of a function reads the kind of a token beside the one it is given: of `toks[t - 1]` or `toks[t + 1]`,
+// or of `toks[n]` or `n`, where `beside` holds `n`, a name the function steps back or sets from such a token; or hands
+// such a token to a function of `bodies`
+def private reads_beside(line : string; bodies : table<string; array<string>>; var beside : table<string>) : bool {
+    for (part, i in split(line, "toks["), count()) {
+        let stop = i == 0 ? -1 : find(part, "]")
+        continue if (stop < 0)
+        let index = slice(part, 0, stop)
+        let away = find(index, " - ") >= 0 || find(index, " + ") >= 0 || key_exists(beside, index)
+        return true if (away && starts_with(slice(part, stop), "].kind"))
+    }
+    for (name in keys(beside)) {
+        return true if (find(line, " {name}.kind") >= 0 || find(line, "({name}.kind") >= 0)
+    }
+    for (call in calls_in(line)) {
+        return true if (key_exists(bodies, call.name) && (find(call.passed, ", t - ") >= 0 || find(call.passed, ", t + ") >= 0))
+    }
+    let assigned = find(line, " = ")
+    if (assigned > 0 && (find(line, " - 1", assigned) >= 0 || find(line, " + 1", assigned) >= 0)) {
+        beside |> insert(last_word(slice(line, 0, assigned)))
+    } elif (ends_with(line, "--")) {
+        beside |> insert(last_word(slice(line, 0, length(line) - 2)))
+    }
+    return false
+}
+
+//! Findings of the hook file `path`: it names no token but the held one, and no function of `modules` it reaches by
+//! calls reads the kind of a token beside the one it is given, or hands such a token on to another of them.
+def check_error_hook(path : string; modules : array<string>) {
+    let hook <- split(code_of(fread(path)), "\n")
+    for (line, line_no in hook, count(1)) {
+        continue if (strip(line) == HELD_LINE)
+        let other = replace(line, "toks[held]", "")
+        if (contains_word(other, "toks") || contains_word(other, "tok") || contains_word(other, "last") || contains_word(other, "pos") || find(line, "held -") >= 0 || find(line, "held +") >= 0) {
+            gate_finding(path, line_no, "names a token beside the held one: the hook reads the state, the held token and a place")
+        }
+    }
+    var inscope bodies : table<string; array<string>>
+    for (file in modules) {
+        bodies_of(split(code_of(fread(file)), "\n"), bodies)
+    }
+    var inscope reached : table<string>
+    for (line in hook) {
+        reach(path, line, bodies, reached)
+    }
+}
+
+// the functions of `bodies` that `line` calls, and those they call, each checked once as the hook `path`'s
+def private reach(path, line : string; bodies : table<string; array<string>>; var reached : table<string>) {
+    for (call in calls_in(line)) {
+        continue if (!key_exists(bodies, call.name) || key_exists(reached, call.name))
+        reached |> insert(call.name)
+        var inscope beside : table<string>
+        for (own in bodies?[call.name] ?? array<string>()) {
+            if (reads_beside(own, bodies, beside)) {
+                gate_finding(path, "reaches `{call.name}`, which reads a token beside the one it is given: `{strip(own)}`")
+            }
+            reach(path, own, bodies, reached)
+        }
+    }
+}
+
 [export]
 def main : int {
     check_tree(ROOT)
+    check_error_hook(THIN_ERRORS, TOKEN_MODULES)
     check_continuing_classes()
     check_int_lit_writers(ROOT)
     return gate_verdict(ROOT)
