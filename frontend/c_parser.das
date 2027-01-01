@@ -488,7 +488,7 @@ def private stop(var p : CParser; what : string) {
 //! is clang's parser's error, `clang` its text where it is not `expected <what>`
 def private fail(var p : CParser; expected : string; clang : string = "") {
     if (kind(p) == int(CTok.UNKNOWN)) {
-        stop(p, empty(clang) ? "expected {expected}" : clang)
+        stop(p, c_expected_text(p.unit, p.pos, expected, clang))
         return
     }
     let at_end = expected == "a declarator" ? c_tag_definition_at_end(p, p.pos) : ""
@@ -499,8 +499,17 @@ def private fail(var p : CParser; expected : string; clang : string = "") {
         p.pos = p.last
         return
     }
-    let got = kind(p) == int(CTok.EOF) ? "end of input" : "'{c_spelling(p.unit, p.pos)}'"
-    stop(p, "expected {expected}, got {got}")
+    stop(p, c_expected_text(p.unit, p.pos, expected, clang))
+}
+
+//! The text of the error at token `t` where `expected` is wanted: that and the token met, at a bad byte `clang`,
+//! clang's text, or where that is empty what is wanted alone.
+[cold_path]
+def c_expected_text(unit : CUnit; t : int; expected, clang : string) : string {
+    let k = unit.toks[t].kind
+    return empty(clang) ? "expected {expected}" : clang if (k == int(CTok.UNKNOWN))
+    let got = k == int(CTok.EOF) ? "end of input" : "'{c_spelling(unit, t)}'"
+    return "expected {expected}, got {got}"
 }
 
 //! the `;` that ends a construct at the cursor taken
@@ -529,6 +538,13 @@ def c_missing_semi(unit : CUnit; t : int; after : string) : string {
     let k = unit.toks[t].kind
     let extraneous = has_value(SEMI_WORDS_CHECKED, after) && (k == int(CTok.RPAREN) || k == int(CTok.RBRACKET))
     return "{c_where(unit, t)}: extraneous '{c_kind_name(k)}' before ';'" if (extraneous && unit.toks[t + 1].kind == int(CTok.SEMI))
+    return c_semi_wanted(unit, t, after)
+}
+
+//! `c_missing_semi` from token `t` alone: its error where no `extraneous` closer is in question.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def c_semi_wanted(unit : CUnit; t : int; after : string) : string {
+    let k = unit.toks[t].kind
     let at = k == int(CTok.COMMA) || k == int(CTok.COLON) ? c_where(unit, t) : c_missing_place(unit, t)
     return "{at}: expected ';' {after}"
 }
@@ -617,16 +633,22 @@ def c_missing_label_colon(unit : CUnit; t : int; after : string) : string {
 def c_missing_lparen(p : CParser; t : int; clang : string) : string {
     return "{c_error_where(p.unit, t)}: {clang}" if (starts_with(clang, "expected "))
     let k = t > 0 ? p.unit.toks[t - 1].kind : int(CTok.EOF)
+    return c_lparen_wanted(p.unit, t, k, clang == "do/while" ? clang : t > 0 ? c_spelling(p.unit, t - 1) : "")
+}
+
+//! `c_missing_lparen` from token `t` alone: `k` is the kind of the keyword the `(` belongs to, `word` what the error
+//! calls it.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def c_lparen_wanted(unit : CUnit; t, k : int; word : string) : string {
     if (k == int(CTok.ATTRIBUTE)) {
-        return "{c_missing_place(p.unit, t)}: expected '(' after 'attribute'"
+        return "{c_missing_place(unit, t)}: expected '(' after 'attribute'"
     } elif (k == int(CTok.ALIGNAS) || k == int(CTok.TYPES_COMPATIBLE)) {
-        return "{c_missing_place(p.unit, t)}: expected '('"
+        return "{c_missing_place(unit, t)}: expected '('"
     }
     let named = (k == int(CTok.IF) || k == int(CTok.SWITCH) || k == int(CTok.FOR) || k == int(CTok.WHILE) || k == int(CTok.TYPEOF)
         || k == int(CTok.VA_ARG) || k == int(CTok.OFFSETOF))
-    let word = clang == "do/while" ? clang : k == int(CTok.ASM) ? "asm" : named ? c_spelling(p.unit, t - 1) : ""
-    let after = empty(word) ? "" : " after '{word}'"
-    return "{c_error_where(p.unit, t)}: expected '('{after}"
+    let after = k == int(CTok.ASM) ? " after 'asm'" : named ? " after '{word}'" : ""
+    return "{c_error_where(unit, t)}: expected '('{after}"
 }
 
 // clang's error at an `__attribute__` that no `((` follows, the cursor past the keyword: `expected '(' after
@@ -681,9 +703,14 @@ def c_missing_rparen(p : CParser; t : int) : string {
 //! `sizeof`, `_Alignof` or `__alignof__` wants parentheses, at the end of the keyword (`c_missing_place`); a
 //! typedef name is `unexpected type name`; else `expected expression` at `t`.
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
-def c_missing_expression(p : CParser; t : int) : string {
+def c_missing_expression(p : CParser; t : int) : string =>
+    c_expression_wanted(p, t, t > 0 ? p.unit.toks[t - 1].kind : int(CTok.EOF))
+
+//! `c_missing_expression` from token `t` alone: `before` is the kind of the operator whose operand is missing, any
+//! other kind but `sizeof`, `_Alignof` and `__alignof__` for none.
+[arch(at="ARCHITECTURE_COMPILE_DIAGS.md#c-missing-semi"), cold_path]
+def c_expression_wanted(p : CParser; t, before : int) : string {
     let k = p.unit.toks[t].kind
-    let before = t > 0 ? p.unit.toks[t - 1].kind : int(CTok.EOF)
     if ((before == int(CTok.SIZEOF) || before == int(CTok.ALIGNOF) || before == int(CTok.GNU_ALIGNOF)) && k != int(CTok.ALIGNAS) && type_starts_at(p, t)) {
         let word = before == int(CTok.SIZEOF) ? "sizeof" : before == int(CTok.ALIGNOF) ? "_Alignof" : "__alignof"
         return "{c_missing_place(p.unit, t)}: expected parentheses around type name in {word} expression"
@@ -842,7 +869,7 @@ def private tag_definition_before(p : CParser; at : int; words : bool) : string 
 }
 
 // the constructs whose `;` clang takes with `ExpectAndConsumeSemi`, which reads a stray `)` or `]` before it
-let private SEMI_WORDS_CHECKED = fixed_array("after expression", "after top level declarator", "at end of declaration", "after '_Static_assert'")
+let SEMI_WORDS_CHECKED = fixed_array("after expression", "after top level declarator", "at end of declaration", "after '_Static_assert'")
 
 //! the first error, `what`, where clang places a token missing before the cursor (`c_missing_place`)
 [arch(at="ARCHITECTURE_COMPILE_DIAGS.md#pp-compile-diags")]
@@ -2950,7 +2977,7 @@ enum CPlace {
 }
 
 //! clang's error at a bad byte where a `for`'s clause wants its `;`
-let private FOR_SEMI = "expected ';' in 'for' statement specifier"
+let FOR_SEMI = "expected ';' in 'for' statement specifier"
 
 let private FN_BODY = "expected function body after function declarator"
 
