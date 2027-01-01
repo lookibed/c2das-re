@@ -6,8 +6,8 @@ require daslib/strings_boost
 require ../c_thin_grammar.das
 
 //! The thin LR mode's error hook (`ARCHITECTURE_THIN.md#c-thin-errors`): in each cause class the text and place are the RD
-//! parser's; where the top state and the held token do not tell them the driver's words stand; no input that parses
-//! calls it.
+//! parser's; where the states on the stack and the held token do not tell them the driver's words stand; no input that
+//! parses calls it.
 
 // what the thin mode, or the RD parser, says of `text`, read as a unit, or as a type name where it starts with `#type `
 def private error_of(text : string; thin : bool) : string {
@@ -66,6 +66,26 @@ let private CLASSES <- [
         ("int b = __builtin_va_arg(a );", "1:27: expected ','"), ("int b = __builtin_offsetof(int);", "1:31: expected ','"), ("_Static_assert(1;", "1:17: expected ','"), ("int b = (1 ? 2);", "1:15: expected ':'"), ("int b[1);", "1:8: expected ']'")]),
     (name = "a `)` is missing", rows <- [
         ("int b = (1", "1:11: expected ')'"), ("int (a, b);", "1:7: expected ')'"), ("void f(int a, ... b);", "1:19: expected ')'"), ("int b = __builtin_types_compatible_p(int);", "1:41: expected ')'"), ("void f(int (+));", "1:13: expected ')'")]),
+    (name = "a statement's `;` is missing after an operand", rows <- [
+        ("void f(void) \{ 1 2; \}", "1:17: expected ';' after expression"), ("void f(int a) \{ a b; \}", "1:18: expected ';' after expression"), ("void f(int a) \{ ; a \}", "1:20: expected ';' after expression"), ("void f(int a) \{ \{ a.b @ \} \}", "1:22: expected ';' after expression"),
+        ("void f(int a) \{ if (a) a else ; \}", "1:25: expected ';' after expression"), ("void f(int a) \{ if (a) ; else a \}", "1:32: expected ';' after expression"), ("void f(void) \{ return \"a\" 1; \}", "1:26: expected ';' after return statement")]),
+    (name = "a `for`'s `;` or `)` is missing after an operand", rows <- [
+        ("void f(void) \{ for (1 2; ; ) ; \}", "1:23: expected ';' in 'for' statement specifier"), ("void f(void) \{ for (; 1 @; ) ; \}", "1:25: expected ';' in 'for' statement specifier"), ("void f(void) \{ for (int i = 1 2; ; ) ; \}", "1:31: expected ';' in 'for' statement specifier"),
+        ("void f(void) \{ for (int i = 1) ; \}", "1:30: expected ';' in 'for' statement specifier"), ("void f(void) \{ for (; ; 1 2) ; \}", "1:27: expected ')'")]),
+    (name = "a declaration's `;` is missing after an initializer, or before a body that is not the first declarator's", rows <- [
+        ("int b = 1 int c;", "1:10: expected ';' after top level declarator"), ("int b = 1", "1:10: expected ';' after top level declarator"), ("int b = sizeof(int)\n[1];", "1:20: expected ';' after top level declarator"), ("int a, b = 1 \{ \}", "1:13: expected ';' after top level declarator"),
+        ("__extension__ int b = 1 2;", "1:24: expected ';' after top level declarator"), ("void f(void) \{ int b = 1 \}", "1:25: expected ';' at end of declaration"), ("void f(void) \{ int b = 1, c = 2 : \}", "1:33: expected ';' at end of declaration"),
+        ("int a, f(void) \{ \}", "1:15: expected ';' after top level declarator"), ("void f(void) \{ int a, g(void) \{ \} \}", "1:30: expected ';' at end of declaration"), ("int b = sizeof(int) 1;", "1:20: expected ';' after top level declarator")]),
+    (name = "a bracket is open around an operand", rows <- [
+        ("int a = (1 2);", "1:12: expected ')'"), ("int a = (1, 2 3);", "1:15: expected ')'"), ("int a = f(1 2);", "1:13: expected ')'"), ("int a = f(1, -2 + 3 @);", "1:21: expected ')'"), ("void f(void) \{ if (1 2) ; \}", "1:22: expected ')'"), ("typeof(1 2) b;", "1:10: expected ')'"),
+        ("int a = b[1 2];", "1:13: expected ']'"), ("int b[1 2];", "1:9: expected ']'"), ("int b[1 static];", "1:9: expected ']'"), ("int a = (1 ? 2 3);", "1:16: expected ':'"), ("int a = __builtin_va_arg(b c);", "1:27: expected ','"), ("_Static_assert(1 2);", "1:17: expected ','"),
+        ("_Static_assert(1, \"a\" 2);", "1:23: expected ')'"), ("int a = __builtin_offsetof(int 1);", "1:31: expected ','"), ("int a = __builtin_types_compatible_p(int 1, int);", "1:42: expected ')'"), ("int a = (1 + sizeof(int) 2);", "1:26: expected ')'")]),
+    (name = "a parenthesis is open around a type name or in a declarator", rows <- [
+        ("int a = (int 1);", "1:14: expected ')'"), ("int a = (int *b)1;", "1:15: expected ')'"), ("typeof(int b) c;", "1:12: expected ')'"), ("int a = sizeof(int (* 1));", "1:23: expected ')'"), ("int a = sizeof(int (*b));", "1:22: type-id cannot have a name"),
+        ("int a = sizeof(int (*(*b)));", "1:24: type-id cannot have a name"), ("int (a 1);", "1:8: expected ')'"), ("int (*a[2] b);", "1:12: expected ')'"), ("void f(int (a b));", "1:15: expected ')'"), ("void f(int (*, int));", "1:14: expected ')'")]),
+    (name = "a type name has qualifiers and no type", rows <- [
+        ("int a = sizeof(const);", "1:21: {IMPLICIT_INT}"), ("int a = (const, int)1;", "1:15: {IMPLICIT_INT}"), ("int a = (const b)1;", "1:16: expected ')'"), ("int a = (const @)1;", "1:16: expected ')'"), ("_Atomic(const) a;", "1:14: expected a type"), ("_Atomic(const @) a;", "1:15: expected ')'"),
+        ("int a = __builtin_offsetof(const, b);", "1:33: expected a type"), ("int a = __builtin_va_arg(b, const *);", "1:35: expected a type"), ("int a = __builtin_types_compatible_p(const @, int);", "1:44: expected a type")]),
     (name = "the file ends in a block", rows <- [("int f(void) \{ return 0; \n", "1:25: expected '\}'"), ("int f(void) \{ \{", "1:16: expected '\}'"), ("int f(void) \{", "1:14: expected '\}'")])]
 
 [test(description = "in each cause class the thin mode refuses a token with the RD parser's text at its place")]
@@ -80,15 +100,21 @@ def test_thin_error_classes(t : T?) {
     }
 }
 
-// inputs whose error the RD parser tells by a token beside the held one or by what stands below the top state, with
-// the start of the driver's words
+// inputs whose error the RD parser tells by a token beside the held one, or by what the parser's states do not hold,
+// with the start of the driver's words
 let private UNTOLD_ROWS = fixed_array(
     ("int b = (1;);", "1:11: unexpected SEMI"), ("int b[1;];", "1:8: unexpected SEMI"), ("void f(void) \{ 1); \}", "1:17: unexpected RPAREN"), ("void f(void) \{ 1]; \}", "1:17: unexpected RBRACKET"), ("_Static_assert(1));", "1:18: unexpected RPAREN"),
     ("int b = sizeof(int static);", "1:20: unexpected STATIC"), ("typedef int T; int b = __builtin_offsetof(struct S, T static);", "1:55: unexpected STATIC"), ("struct ;", "1:8: unexpected SEMI"), ("__typeof__ a b;", "1:12: unexpected IDENTIFIER"), ("typedef int T; void f(void) \{ if (1) T x; \}", "1:40: unexpected IDENTIFIER"),
-    ("typedef int T; void f(void) \{ for (T : ; ; ) ; \}", "1:38: unexpected COLON"), ("int b = sizeof(int) 1;", "1:21: unexpected INT_CONSTANT"), ("const x;", "1:7: unexpected IDENTIFIER"),
-    ("_Atomic(1) b;", "1:9: unexpected INT_CONSTANT"))
+    ("typedef int T; void f(void) \{ for (T : ; ; ) ; \}", "1:38: unexpected COLON"), ("const x;", "1:7: unexpected IDENTIFIER"),
+    ("_Atomic(1) b;", "1:9: unexpected INT_CONSTANT"),
+    ("int enum ;", "1:10: unexpected SEMI"), ("int typeof(;", "1:12: unexpected SEMI"), ("int typeof ;", "1:12: unexpected SEMI"), ("void f(int struct S @);", "1:21: unexpected token kind"), ("void f(void (int enum ;));", "1:23: unexpected SEMI"), ("int a = sizeof(int enum ;);", "1:25: unexpected SEMI"), ("int _Atomic(1) b;", "1:13: unexpected INT_CONSTANT"),
+    ("typedef int a; int a @", "1:22: unexpected token kind"), ("int a @", "1:7: unexpected token kind"), ("int b, a @", "1:10: unexpected token kind"), ("int a(void) x", "1:13: unexpected IDENTIFIER"), ("void f(void) \{ int a(void) \{ \} \}", "1:28: unexpected LBRACE"), ("void f(void) \{ int a \{ \} \}", "1:22: unexpected LBRACE"),
+    ("void f(int a, int a @", "1:21: unexpected token kind"), ("void f(static int a @", "1:21: unexpected token kind"), ("void f(static int @", "1:19: unexpected token kind"),
+    ("int a = sizeof(int [*] @", "1:24: unexpected token kind"), ("int a = sizeof(int *(*)[*] @", "1:28: unexpected token kind"), ("int a = sizeof(int * const static", "1:28: unexpected STATIC"), ("int a = __builtin_types_compatible_p(int static, int);", "1:42: unexpected STATIC"),
+    ("int a = (1 + 2;);", "1:15: unexpected SEMI"), ("void f(void) \{ 1 + 2); \}", "1:21: unexpected RPAREN"), ("int a = 1);", "1:10: unexpected RPAREN"), ("int a = sizeof(const *);", "1:22: unexpected STAR"), ("int a = (const (*)(int))1;", "1:16: unexpected LPAREN"), ("int a = (const [2])1;", "1:16: unexpected LBRACKET"), ("#type const b", "1:7: unexpected IDENTIFIER"), ("void f(void) \{ _Atomic @; \}", "1:24: unexpected token kind"), ("int a[_Atomic (const 2)];", "1:22: unexpected INT_CONSTANT"),
+    ("void f(void) \{ struct S 1; \}", "1:25: unexpected INT_CONSTANT"), ("void f(void) \{ do if (1) ; @ \}", "1:28: unexpected token kind"))
 
-[test(description = "where the top state and the held token do not tell the RD parser's error the driver's words stand, at the token")]
+[test(description = "where the states and the held token do not tell the RD parser's error the driver's words stand, at the token")]
 def test_thin_error_untold(t : T?) {
     for (row in UNTOLD_ROWS) {
         let got = error_of(row._0, true)
@@ -105,7 +131,7 @@ def private counted_kernel(state : int) : array<string> {
     return <- invoke(g_kernel, state)
 }
 
-[test(description = "the hook reads the top state's rules first of all: over inputs that parse they are read not once, over one that does not once")]
+[test(description = "the hook reads the rules of a state first of all: over inputs that parse none is read, over one that does not some are")]
 def test_thin_hook_calls(t : T?) {
     g_kernel = c_thin_state_kernel
     c_thin_state_kernel = @@counted_kernel
@@ -115,14 +141,23 @@ def test_thin_hook_calls(t : T?) {
     }
     t |> equal(g_calls, 0)
     error_of("int b = 1 + ;", true)
-    t |> equal(g_calls, 1)
+    t |> success(g_calls > 0)
     c_thin_state_kernel = g_kernel
 }
 
 [test(description = "each part of a rule the hook looks for starts at a symbol and stands in a state of the grammar")]
 def test_thin_waits_stand(t : T?) {
-    var inscope parts <- [" level LPAREN level type_name RPAREN .", " do_tail WHILE . LPAREN", " SIZEOF level . sized", " ALIGNOF level . sized", " GNU_ALIGNOF level . sized"]
-    parts |> reserve(length(parts) + length(C_THIN_WAITS) + length(C_THIN_PAREN_WORDS))
+    var inscope parts <- [" level LPAREN level type_name RPAREN .", " do_tail WHILE . LPAREN", " SIZEOF level . sized", " ALIGNOF level . sized", " GNU_ALIGNOF level . sized",
+        " type_specs ::= type_nots .", " ndirect .", " direct .", " dspecs . init_decls", " decl_body ::= dspecs . init_decls", " for_scope . unextended", " DECL_START . declaration", " EXTENSION . declaration",
+        " atomic_open level_next . type_name", " COMMA level_next . type_name", " LPAREN level_next . type_name COMMA", " . type_name RPAREN", " array ::= array_head . assignment"]
+    parts |> reserve(length(parts) + length(C_THIN_WAITS) + length(C_THIN_STARTS) + length(C_THIN_PAREN_WORDS) + 16)
+    parts |> push_from(C_THIN_TYPED)
+    parts |> push_from(C_THIN_OTHER_ENDS)
+    parts |> push_from(C_THIN_PARAMETER)
+    parts |> push_from(C_THIN_UNCHECKED)
+    for (w in C_THIN_STARTS) {
+        parts |> push(w.items)
+    }
     for (w in C_THIN_WAITS) {
         parts |> push(w.items)
     }

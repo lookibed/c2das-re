@@ -57,7 +57,7 @@ In that class its tree, tables and cursor are the RD parser's. Every other const
 
 `_Alignas` is out because the RD parser takes it after some `(` and not after others, which no word class tells. An
 in-class input with an error is refused at the token the table driver holds, with the RD parser's text and place where
-the top state tells them and in the driver's words elsewhere (`#c-thin-errors`). A function
+the states on the stack tell them and in the driver's words elsewhere (`#c-thin-errors`). A function
 definition in a block is such an error, at its `{`.
 
 The rules of the refused statements stand behind their keywords' rules. A label is a rule, a name and a `:` before a
@@ -113,32 +113,50 @@ per word, and the search only for a word right after such a branch.
 changes no state of the parser and gives the driver a text and a place, or nothing, and then the driver's words stand
 at the token. It reads three things:
 
-- the top state's rules with their dots, which dasBison writes as words for the option `state_items`, and the names of
-  the terminals the driver expects. A state has no number here, so a changed grammar renumbers states and moves no text;
-  `tests/test_c_thin_errors.das` holds each part of a rule the hook looks for to a state of the grammar;
+- the rules of the states on the parser's stack with their dots, which dasBison writes as words for the option
+  `state_items`, and the names of the terminals the driver expects. A state has no number here, so a changed grammar
+  renumbers states and moves no text; `tests/test_c_thin_errors.das` holds each part of a rule the hook looks for to a
+  state of the grammar;
 - the held token;
 - the place of the end of the token before it, where clang puts a missing token (`c_missing_place`).
 
-It reads no kind, spelling or start of any other token. The state holds what the RD parser learns from the keyword
-before: `IF . LPAREN` is the `(` after `if`. `REVIEW.das` checks the hook and every function of `c_parser.das` and
-`c_tokens.das` its calls reach. The RD parser's own functions that look beside the token (`c_missing_semi`,
-`c_missing_lparen`, `c_missing_expression`) do so first and then call one that takes what they found
+It reads no kind, spelling or start of any other token, and no node of the tree. The state holds what the RD parser
+learns from the keyword before: `IF . LPAREN` is the `(` after `if`. `REVIEW.das` checks the hook and every function of
+`c_parser.das` and `c_tokens.das` its calls reach. The RD parser's own functions that look beside the token
+(`c_missing_semi`, `c_missing_lparen`, `c_missing_expression`) do so first and then call one that takes what they found
 (`c_semi_wanted`, `c_lparen_wanted`, `c_expression_wanted`); the hook calls these.
 
-The answers, in order: a postfix operator after `sizeof` of a type name; the `}` a file's end wants; an expression,
-where an integer constant is expected; a keyword's `(`; and `C_THIN_WAITS`, the first row whose part of a rule the
-state holds. A row is for a state that waits for one thing whatever stands below it. The driver's words stand where that
-is not enough:
+The answers of the top state, in order: a postfix operator after `sizeof` of a type name; the `}` a file's end wants; an
+expression, where an integer constant is expected; a keyword's `(`; and `C_THIN_WAITS`, the first row whose part of a
+rule the state holds. A row is for a state that waits for one thing whatever stands below it.
+
+A top state that ends an operand, a type name or a declarator waits for nothing of its own, and the stack tells what the
+construct around it does. The symbols a state's rule has read lie above the state the rule starts at, so the walk
+(`waited_below`) steps down by their number, from start to start. In each it puts the dot past the symbol just read and
+looks in `C_THIN_WAITS` again: after `LPAREN . expr RPAREN` an `expr` leaves `. RPAREN`. `C_THIN_STARTS` is for a state where
+a statement or a clause of a `for` starts, whose rule with the operand is not among the state's own. A declaration's `;` is
+named by the state under its specifiers: file scope, a `for`, a block.
+
+The driver's words stand where the states are not enough, which is where two inputs leave one stack and the RD parser
+has two answers:
 
 - a token beside the held one decides: the one after a `;`, `)` or `]` that could be a slip (`unexpected ';' before
-  ')'`, `extraneous ')' before ';'`), the spelling of `typeof`, the keyword of a `struct` or `union` with no tag, the type
-  name a branch starts with, and the name after specifiers with no type specifier;
-- the state ends an operand or a declarator that could go on, so what is missing is told by the states below;
+  ')'`, `extraneous ')' before ';'`), the one before a storage class or function specifier where a `)` is wanted, the
+  spelling of `typeof`, the keyword of a `struct` or `union` with no tag, the type name a branch starts with, and the name
+  after specifiers with no type specifier;
+- a declarator's name is not declared yet, or its arrays are not checked: `int a @` is a missing `;` or a redefinition of
+  `a`, a missing function body if `a` is a function, and a type name's `[*]` is an error before its `)`. Inside the
+  declarator's own parentheses the `)` comes first, and the hook answers;
+- a parameter's specifiers hold a word the RD parser refuses once it has read the declarator;
+- a type name's qualifiers stand before a declarator and no type: the error is at the declarator's end. In `[_Atomic (const`
+  the RD parser takes the `(` for the specifier's, and the stack shows a qualifier and a cast;
 - an action or the scan raises the error, in its own words: the `{` after a declarator that starts no function, the
-  initializer of a typedef.
+  initializer of a typedef;
+- a second type specifier is open (`clashed`): `int enum ;` is refused at the `;`, where the RD parser has raised the clash at
+  `enum`. The stack shows the clash and not the keyword's start, so no answer inside that specifier is given.
 
 An error the RD parser raises earlier than the token, at a declarator's name or at a specifier, is one the tables have
-not seen: `int enum ;` is refused at the `;`.
+not seen.
 
 ## Entries {#c-thin-entries}
 
