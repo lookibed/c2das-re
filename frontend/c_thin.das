@@ -416,12 +416,13 @@ def c_thin_statement_open(var lx : CThinLexer) {
     lx.statement_scopes++
 }
 
-//! `for` statement `n`, the scope of its declaration closed, suspended or not.
+//! `for` statement `n`, the scope of its declaration closed, suspended or not. No scope is left counted as suspended: a
+//! branch's end, a `do`'s tail or a block's item list sets the count before the next word is scanned.
 [arch(at="ARCHITECTURE_THIN.md#c-thin-suspended")]
 def c_thin_statement_close(var lx : CThinLexer; n : int) : int {
     c_scope_close(lx.cp)
     lx.statement_scopes--
-    lx.suspended = lx.suspended > 0 ? lx.statement_scopes : 0
+    lx.suspended = 0
     return n
 }
 
